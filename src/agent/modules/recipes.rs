@@ -17,8 +17,8 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value as JsonValue;
 use serde_json::json;
-use serde_norway::Value as YamlValue;
 
 use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, write_under};
@@ -107,7 +107,7 @@ actions!(Action [payload user] => {
         #[serde(default)]
         templates: BTreeMap<String, String>,
         #[serde(default)]
-        values: BTreeMap<String, YamlValue>,
+        values: BTreeMap<String, JsonValue>,
     } => {
         let source = crate::catalog::verification::verify_source(&payload.recipe, &payload.templates,
             payload.source.as_ref(), payload.allow_unpinned_images)?;
@@ -124,7 +124,7 @@ actions!(Action [payload user] => {
     Context {
         recipe_path: PathBuf,
         #[serde(default)]
-        values: BTreeMap<String, YamlValue>,
+        values: BTreeMap<String, JsonValue>,
     } => {
         let recipe = AppRecipe::load(payload.recipe_path)?;
         let context = recipe.context_for_agent(&payload.values)?;
@@ -133,7 +133,7 @@ actions!(Action [payload user] => {
     ContextInline {
         recipe: String,
         #[serde(default)]
-        values: BTreeMap<String, YamlValue>,
+        values: BTreeMap<String, JsonValue>,
     } => {
         let recipe = AppRecipe::load_str(&payload.recipe)?;
         let context = recipe.context_for_agent(&payload.values)?;
@@ -144,7 +144,7 @@ actions!(Action [payload user] => {
 /// The `bundle_dir` the recipe renders with (its value or default), which a
 /// pinned kube unit's `Yaml=` must point into: there is no installed bundle
 /// to check against when only rendering.
-fn bundle_dir(recipe: &AppRecipe, values: &BTreeMap<String, YamlValue>) -> Option<PathBuf> {
+fn bundle_dir(recipe: &AppRecipe, values: &BTreeMap<String, JsonValue>) -> Option<PathBuf> {
     let parameter = recipe.parameters.iter().find(|p| p.key == "bundle_dir")?;
     parameter
         .json_value(values)

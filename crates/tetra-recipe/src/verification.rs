@@ -4,6 +4,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 
 use crate::{RenderedResource, ResourceKind};
@@ -190,9 +191,13 @@ pub fn verify_images(
                 "Yaml" if section == "Kube" => {
                     let yaml = bundled_yaml(resources, value, bundle_dir)?;
                     yaml_seen = true;
-                    for document in serde_norway::Deserializer::from_str(&yaml.contents) {
-                        let value = serde_norway::Value::deserialize(document)?;
-                        check_yaml(&value)?;
+                    // Anything that won't parse into JSON (non-string keys,
+                    // duplicate keys, non-finite floats) is refused rather
+                    // than skipped.
+                    let documents: Vec<JsonValue> = crate::yaml::from_str_multiple(&yaml.contents)
+                        .context("kube YAML must parse")?;
+                    for value in &documents {
+                        check_yaml(value)?;
                     }
                 }
                 key if section == "Service" && key.starts_with("Exec") => {
@@ -273,34 +278,26 @@ fn resource_section(line: &str) -> &'static str {
 /// YAML with `sigs.k8s.io/yaml` (YAML to JSON, then `encoding/json`), which
 /// matches field names case-insensitively, so `Image:` and `IMAGE:` are
 /// image fields too.
-fn check_yaml(value: &serde_norway::Value) -> Result<()> {
-    use serde_norway::Value;
+fn check_yaml(value: &JsonValue) -> Result<()> {
     match value {
-        Value::Mapping(map) => {
+        // Tags (`!custom image:`) are dropped by the parser, so they can't
+        // hide a key's name.
+        JsonValue::Object(map) => {
             for (key, value) in map {
-                // A tag (`!custom image:`) does not change the key's name.
-                let key = match key {
-                    Value::Tagged(tagged) => &tagged.value,
-                    key => key,
-                };
                 // Only ASCII case matters: of the runes Go folds to ASCII
                 // letters (`K`, `ſ`), none is in `image`.
-                if key
-                    .as_str()
-                    .is_some_and(|key| key.eq_ignore_ascii_case("image"))
-                {
+                if key.eq_ignore_ascii_case("image") {
                     check_image(value.as_str().context("kube image must be a string")?)?;
                 } else {
                     check_yaml(value)?;
                 }
             }
         }
-        Value::Sequence(items) => {
+        JsonValue::Array(items) => {
             for item in items {
                 check_yaml(item)?;
             }
         }
-        Value::Tagged(tagged) => check_yaml(&tagged.value)?,
         _ => {}
     }
     Ok(())

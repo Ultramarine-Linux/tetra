@@ -65,8 +65,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde_json::Value as JsonValue;
 use serde_json::json;
-use serde_norway::Value as YamlValue;
 
 use crate::actions;
 use crate::agent::apps_account::{AppsAccount, HostPaths, Owner};
@@ -541,10 +541,10 @@ impl AppBundle {
     /// mounts) receive the real bundle directory unless the caller supplied
     /// one. Values for undeclared parameters are dropped by the renderer, so
     /// injecting unconditionally is safe for recipes without the parameter.
-    fn inject_dir(&self, values: &mut BTreeMap<String, YamlValue>) {
+    fn inject_dir(&self, values: &mut BTreeMap<String, JsonValue>) {
         values
             .entry("bundle_dir".to_owned())
-            .or_insert_with(|| YamlValue::String(self.dir.display().to_string()));
+            .or_insert_with(|| JsonValue::String(self.dir.display().to_string()));
     }
 
     /// Read and parse `<dir>/app.json`.
@@ -889,7 +889,7 @@ fn redact_secrets(manifest: &mut AppManifest) {
     let is_secret = secrets(manifest);
     for (key, value) in &mut manifest.values {
         if is_secret(key) {
-            *value = YamlValue::String(REDACTED.to_owned());
+            *value = JsonValue::String(REDACTED.to_owned());
         }
     }
     if let crate::types::AppRecipeSource::Inline { recipe, templates } = &mut manifest.recipe {

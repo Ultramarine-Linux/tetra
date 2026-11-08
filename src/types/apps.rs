@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_norway::Value as YamlValue;
+use serde_json::Value as JsonValue;
 
 use crate::agent::module_support::SelinuxOptions;
 use crate::catalog::{AppRecipe, RenderedResource};
@@ -165,7 +165,7 @@ impl AppRecipeSource {
     /// Generated values are added to `values` first, so callers store them.
     pub fn render(
         &self,
-        values: &mut BTreeMap<String, YamlValue>,
+        values: &mut BTreeMap<String, JsonValue>,
     ) -> Result<(AppRecipe, Vec<RenderedResource>)> {
         let recipe = self.load()?;
         let Self::Inline { templates, .. } = self else {
@@ -232,7 +232,7 @@ pub struct AppCreateRequest {
     pub templates_dir: Option<PathBuf>,
     pub values_path: Option<PathBuf>,
     #[serde(default)]
-    pub values: BTreeMap<String, YamlValue>,
+    pub values: BTreeMap<String, JsonValue>,
     #[serde(default)]
     pub selinux: Option<SelinuxOptions>,
     #[serde(default = "default_true")]
@@ -285,7 +285,7 @@ pub struct AppUpdateRequest {
     pub recipe_path: Option<PathBuf>,
     pub templates_dir: Option<PathBuf>,
     #[serde(default)]
-    pub values: BTreeMap<String, YamlValue>,
+    pub values: BTreeMap<String, JsonValue>,
     #[serde(default)]
     pub selinux: Option<SelinuxOptions>,
     #[serde(default = "default_true")]
@@ -367,7 +367,7 @@ pub struct AppManifest {
     pub recipe_version: String,
     pub recipe: AppRecipeSource,
     #[serde(default)]
-    pub values: BTreeMap<String, YamlValue>,
+    pub values: BTreeMap<String, JsonValue>,
     /// Keys that were `Secret` parameters at any render. Redaction uses this
     /// snapshot, so editing a recipe file cannot declassify a stored value.
     #[serde(default)]

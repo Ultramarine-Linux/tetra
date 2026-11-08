@@ -25,6 +25,7 @@
 //! recipes can be published without shipping a new Tetra build.
 
 pub mod verification;
+pub mod yaml;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,7 +37,6 @@ use anyhow::{Context, Result, bail};
 use rand::{RngExt, distr::Alphanumeric};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use serde_norway::Value as YamlValue;
 use tera::{Context as TeraContext, Tera};
 
 /// A parsed recipe: metadata plus the parameter and resource declarations that
@@ -128,10 +128,10 @@ pub struct Parameter {
     /// Optional placeholder text for the dashboard input field.
     pub placeholder: Option<String>,
     /// Default value used when the operator omits the parameter. Kept as a
-    /// `YamlValue` so any scalar (string/bool/int) can serve as a default
+    /// `JsonValue` so any scalar (string/bool/int) can serve as a default
     /// without a separate per-type field.
     #[serde(default)]
-    pub default: Option<YamlValue>,
+    pub default: Option<JsonValue>,
     /// Inclusive lower bound for `Integer` parameters.
     pub min: Option<i64>,
     /// Inclusive upper bound for `Integer` parameters.
@@ -147,9 +147,8 @@ pub struct Parameter {
 }
 
 impl Parameter {
-    pub fn json_value(&self, values: &BTreeMap<String, YamlValue>) -> Result<JsonValue> {
+    pub fn json_value(&self, values: &BTreeMap<String, JsonValue>) -> Result<JsonValue> {
         let value = values.get(&self.key).or(self.default.as_ref()).cloned();
-        let value = value.map(yaml_to_json).transpose()?;
         let value = value.or_else(|| self.generate.map(Into::into).map(JsonValue::String));
         let value = if value.is_none() && self.required {
             bail!("missing required parameter `{}`", self.key);
@@ -368,25 +367,15 @@ impl RenderOptions {
 ///
 /// Returns an empty map when `path` is `None` so callers can uniformly rely on
 /// recipe defaults and generators for any un-supplied parameters.
-pub fn load_values<P: AsRef<Path>>(path: Option<P>) -> Result<BTreeMap<String, YamlValue>> {
+pub fn load_values<P: AsRef<Path>>(path: Option<P>) -> Result<BTreeMap<String, JsonValue>> {
     let Some(path) = path else {
         return Ok(BTreeMap::new());
     };
     let path = path.as_ref();
     let text = fs::read_to_string(path)
         .with_context(|| format!("failed to read values `{}`", path.display()))?;
-    serde_norway::from_str(&text)
+    yaml::from_str(&text)
         .with_context(|| format!("failed to parse values YAML `{}`", path.display()))
-}
-
-/// Bridge a `serde_norway::Value` into a `serde_json::Value`.
-///
-/// Tera's context expects JSON values, while recipe defaults and operator
-/// values arrive as YAML. Going through `serde_json::to_value` round-trips
-/// scalars/maps/sequences losslessly for the types this module handles.
-#[inline]
-fn yaml_to_json(value: YamlValue) -> Result<JsonValue> {
-    serde_json::to_value(value).context("failed to convert YAML value to template value")
 }
 
 /// Evaluate a resource's `condition` predicate against the render context.
@@ -496,7 +485,7 @@ impl AppRecipe {
     /// Used by the agent `render_inline` / `context_inline` actions, where the
     /// recipe body arrives over the wire rather than from the local filesystem.
     pub fn load_str(text: &str) -> Result<Self> {
-        let recipe: Self = serde_norway::from_str(text).context("failed to parse recipe YAML")?;
+        let recipe: Self = yaml::from_str(text).context("failed to parse recipe YAML")?;
         recipe.validate()?;
         Ok(recipe)
     }
@@ -504,9 +493,9 @@ impl AppRecipe {
     /// Read, parse, and validate a recipe from a YAML file on disk.
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
-        let file = fs::File::open(path)
+        let text = fs::read_to_string(path)
             .with_context(|| format!("failed to open recipe `{}`", path.display()))?;
-        let recipe: Self = serde_norway::from_reader(file)
+        let recipe: Self = yaml::from_str(&text)
             .with_context(|| format!("failed to load recipe YAML `{}`", path.display()))?;
         recipe.validate()?;
         Ok(recipe)
@@ -563,7 +552,7 @@ impl AppRecipe {
     /// `templates_dir`. Used by the CLI and the agent `recipes.render` action.
     pub fn render<P: AsRef<Path>>(
         &self,
-        values: &BTreeMap<String, YamlValue>,
+        values: &BTreeMap<String, JsonValue>,
         templates_dir: P,
     ) -> Result<Vec<RenderedResource>> {
         self.render_with_loader(values, |template| {
@@ -582,7 +571,7 @@ impl AppRecipe {
     /// as this module understands the recipe schema.
     pub fn render_with_templates(
         &self,
-        values: &BTreeMap<String, YamlValue>,
+        values: &BTreeMap<String, JsonValue>,
         templates: &BTreeMap<String, String>,
     ) -> Result<Vec<RenderedResource>> {
         self.render_with_loader(values, |template| {
@@ -606,7 +595,7 @@ impl AppRecipe {
     /// is useful for cross-unit references such as `Volume=` mounts.
     fn render_with_loader<S: AsRef<str>>(
         &self,
-        values: &BTreeMap<String, YamlValue>,
+        values: &BTreeMap<String, JsonValue>,
         load_template: impl Fn(&str) -> Result<S>,
     ) -> Result<Vec<RenderedResource>> {
         let context = self.build_context(values)?;
@@ -658,7 +647,7 @@ impl AppRecipe {
     /// Backs the `recipes.context` and `recipes.context_inline` actions, which let
     /// the dashboard preview what values a render *would* use (after defaults,
     /// generators, and validation) without actually rendering any templates.
-    pub fn context_for_agent(&self, values: &BTreeMap<String, YamlValue>) -> Result<JsonValue> {
+    pub fn context_for_agent(&self, values: &BTreeMap<String, JsonValue>) -> Result<JsonValue> {
         let context = self.build_context(values)?;
         let object: JsonMap<String, JsonValue> = context.into_iter().collect();
         Ok(JsonValue::Object(object))
@@ -685,13 +674,13 @@ impl AppRecipe {
     /// Pin generated values (such as `random_32` secrets) into `values`, so
     /// they are stored with the app and stay the same across updates instead
     /// of being generated afresh on every render.
-    pub fn fill_generated(&self, values: &mut BTreeMap<String, YamlValue>) {
+    pub fn fill_generated(&self, values: &mut BTreeMap<String, JsonValue>) {
         for parameter in &self.parameters {
             if let Some(generator) = parameter.generate
                 && parameter.default.is_none()
                 && !values.contains_key(&parameter.key)
             {
-                values.insert(parameter.key.clone(), YamlValue::String(generator.into()));
+                values.insert(parameter.key.clone(), JsonValue::String(generator.into()));
             }
         }
     }
@@ -706,7 +695,7 @@ impl AppRecipe {
 
     fn build_context(
         &self,
-        values: &BTreeMap<String, YamlValue>,
+        values: &BTreeMap<String, JsonValue>,
     ) -> Result<BTreeMap<String, JsonValue>> {
         let ctx = [
             (
@@ -748,7 +737,7 @@ mod tests {
     use super::*;
 
     fn nextcloud_recipe() -> AppRecipe {
-        serde_norway::from_str(
+        yaml::from_str(
             r#"
 recipe_id: nextcloud
 name: Nextcloud
@@ -791,7 +780,7 @@ resources:
 
     #[test]
     fn parses_and_checks_links() {
-        let yaml = serde_norway::to_string(&nextcloud_recipe()).unwrap();
+        let yaml = serde_saphyr::to_string(&nextcloud_recipe()).unwrap();
         // Unset links stay out of the serialized recipe (and the template
         // context built from it).
         assert!(!yaml.contains("homepage"));
@@ -832,9 +821,9 @@ resources:
         let values = BTreeMap::from([
             (
                 "domain".into(),
-                YamlValue::String("cloud.example.com".into()),
+                JsonValue::String("cloud.example.com".into()),
             ),
-            ("enable_redis".into(), YamlValue::Bool(false)),
+            ("enable_redis".into(), JsonValue::Bool(false)),
         ]);
 
         let context = recipe.build_context(&values).unwrap();
@@ -859,7 +848,7 @@ resources:
 
         let values = BTreeMap::from([(
             "domain".into(),
-            YamlValue::String("cloud.example.com".into()),
+            JsonValue::String("cloud.example.com".into()),
         )]);
 
         let rendered = nextcloud_recipe()
@@ -885,7 +874,7 @@ resources:
             "<h1>{{ site_title }}</h1>\n",
         )
         .unwrap();
-        let recipe: AppRecipe = serde_norway::from_str(
+        let recipe: AppRecipe = yaml::from_str(
             r#"
 recipe_id: nginx-site
 name: Nginx static site
@@ -940,7 +929,7 @@ resources:
         )]);
         let values = BTreeMap::from([(
             "proxies".into(),
-            YamlValue::String(r#"10.0.0.0/8 "a\b" 100%h"#.into()),
+            JsonValue::String(r#"10.0.0.0/8 "a\b" 100%h"#.into()),
         )]);
         let rendered = recipe.render_with_templates(&values, &templates).unwrap();
         assert_eq!(
@@ -953,11 +942,11 @@ resources:
     fn string_values_cannot_add_unit_file_lines() {
         let recipe = nextcloud_recipe();
         for bad in ["x\n[Container]\nPodmanArgs=--privileged", "x\r", "x\0"] {
-            let values = BTreeMap::from([("domain".into(), YamlValue::String(bad.into()))]);
+            let values = BTreeMap::from([("domain".into(), JsonValue::String(bad.into()))]);
             let error = recipe.build_context(&values).unwrap_err();
             assert!(error.to_string().contains("single line"), "{error}");
         }
-        let values = BTreeMap::from([("domain".into(), YamlValue::String("a b".into()))]);
+        let values = BTreeMap::from([("domain".into(), JsonValue::String("a b".into()))]);
         recipe.build_context(&values).unwrap();
     }
 
@@ -1006,7 +995,7 @@ resources:
 
     #[test]
     fn renders_recipe_with_inline_template_bundle() {
-        let recipe: AppRecipe = serde_norway::from_str(
+        let recipe: AppRecipe = yaml::from_str(
             r#"
 recipe_id: nginx-site
 name: Nginx static site
