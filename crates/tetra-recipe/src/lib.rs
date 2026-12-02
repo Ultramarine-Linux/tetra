@@ -735,7 +735,8 @@ impl AppRecipe {
         ];
         let ctx = ctx.into_iter().map(Ok);
         ctx.chain(
-            (self.parameters.iter())
+            self.parameters
+                .iter()
                 .map(|parameter| Ok((parameter.key.clone(), parameter.json_value(values)?))),
         )
         .collect()

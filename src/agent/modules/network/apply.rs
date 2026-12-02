@@ -265,7 +265,7 @@ pub struct Change<'a> {
     pub path: &'a Path,
     pub uuid: &'a str,
     pub contents: &'a [u8],
-    /// The profile's certificate directory ([`super::certs`]), pruned to
+    /// The profile's certificate directory ([`certs`]), pruned to
     /// what the profile on disk names once the change settles.
     pub certs: Option<&'a Path>,
     /// PEM files (in `certs`) the new keyfile names, written just before
@@ -1399,7 +1399,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(response["confirmation_required"], false);
-        assert_eq!(response["gateways_after"], serde_json::json!(["fe80::1"]));
+        assert_eq!(response["gateways_after"], json!(["fe80::1"]));
     }
 
     #[test]
@@ -1426,7 +1426,7 @@ mod tests {
 
     /// PEM files for a TLS profile, in `dir`.
     fn pem_files(dir: &Path) -> Vec<certs::PemFile> {
-        let mut settings: crate::types::Wired8021x = serde_json::from_value(serde_json::json!({
+        let mut settings: crate::types::Wired8021x = serde_json::from_value(json!({
             "eap": "tls",
             "identity": "host",
             "client_cert": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",

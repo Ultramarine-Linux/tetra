@@ -119,24 +119,33 @@ impl Mod for ReverseProxyModule {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct SiteRequest {
+    #[serde(default = "default_config_dir")]
+    config_dir: PathBuf,
+    domain: String,
+    upstream: String,
+    #[serde(default = "default_tls")]
+    tls: bool,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    reload: bool,
+}
+
+impl SiteRequest {
+    fn site(&self) -> Result<SiteMetadata> {
+        SiteMetadata::new(&self.domain, &self.upstream, self.tls)
+    }
+}
+
 actions!(Action [payload user] => {
     List {
         #[serde(default = "default_config_dir")]
         config_dir: PathBuf,
     } => Ok(json!({ "config_dir": payload.config_dir, "sites": list_sites(&payload.config_dir)? })),
-    Render {
-        #[serde(default = "default_config_dir")]
-        config_dir: PathBuf,
-        domain: String,
-        upstream: String,
-        #[serde(default = "default_tls")]
-        tls: bool,
-        #[serde(default)]
-        dry_run: bool,
-        #[serde(default)]
-        reload: bool,
-    } => {
-        let site = SiteMetadata::new(&payload.domain, &payload.upstream, payload.tls)?;
+    Render: SiteRequest => {
+        let site = payload.site()?;
         Ok(json!({
             "config_dir": payload.config_dir,
             "filename": site_filename(&site.domain)?,
@@ -146,20 +155,9 @@ actions!(Action [payload user] => {
             "reload": payload.reload,
         }))
     },
-    Write {
-        #[serde(default = "default_config_dir")]
-        config_dir: PathBuf,
-        domain: String,
-        upstream: String,
-        #[serde(default = "default_tls")]
-        tls: bool,
-        #[serde(default)]
-        dry_run: bool,
-        #[serde(default)]
-        reload: bool,
-    } => {
+    Write: SiteRequest => {
         let config_dir = &payload.config_dir;
-        let site = SiteMetadata::new(&payload.domain, &payload.upstream, payload.tls)?;
+        let site = payload.site()?;
         let filename = site_filename(&site.domain)?;
         let path = safe_join(config_dir, &filename)?;
         ensure_managed(&path)?;
@@ -282,11 +280,7 @@ fn validate_upstream(upstream: &str) -> Result<String> {
         .and_then(|port| port.parse::<u16>().ok())
         .context("upstream must include a host and port, such as 127.0.0.1:8080")?;
     ensure!(
-        ![
-            crate::auth::access::CADDY_ADMIN_PORT,
-            crate::auth::access::SETUP_UPSTREAM_PORT
-        ]
-        .contains(&port),
+        ![crate::auth::access::CADDY_ADMIN_PORT, SETUP_UPSTREAM_PORT].contains(&port),
         "upstream port {port} is reserved for Caddy's admin API or the setup"
     );
 
@@ -674,14 +668,14 @@ mod tests {
 
     #[test]
     fn renders_caddy_site() {
-        let response = Render {
+        let response = Render(SiteRequest {
             config_dir: default_config_dir(),
             domain: "app.example.com".into(),
             upstream: "127.0.0.1:8080".into(),
             tls: true,
             dry_run: false,
             reload: false,
-        }
+        })
         .handle(None)
         .unwrap();
 
@@ -894,11 +888,11 @@ mod tests {
         // `list` sees them in its directory, which is where `agent-serve`
         // migrates to: `DEFAULT_CONFIG_DIR` unless a request names another.
         let listed = ReverseProxyModule
-            .handle("list", serde_json::json!({ "config_dir": sites }), None)
+            .handle("list", json!({ "config_dir": sites }), None)
             .unwrap();
         assert_eq!(listed["sites"].as_array().unwrap().len(), 1);
         assert_eq!(listed["sites"][0]["domain"], "app.example.com");
-        let default: List = serde_json::from_value(serde_json::json!({})).unwrap();
+        let default: List = serde_json::from_value(json!({})).unwrap();
         assert_eq!(default.config_dir, Path::new(DEFAULT_CONFIG_DIR));
         // Once moved, there is nothing left to do.
         assert_eq!(
@@ -931,13 +925,15 @@ mod tests {
     #[test]
     fn write_and_delete_leave_unmanaged_files_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let write = |domain: &str| Write {
-            config_dir: dir.path().to_path_buf(),
-            domain: domain.into(),
-            upstream: "127.0.0.1:9999".into(),
-            tls: true,
-            dry_run: false,
-            reload: false,
+        let write = |domain: &str| {
+            Write(SiteRequest {
+                config_dir: dir.path().to_path_buf(),
+                domain: domain.into(),
+                upstream: "127.0.0.1:9999".into(),
+                tls: true,
+                dry_run: false,
+                reload: false,
+            })
         };
         let delete = |domain: &str| Delete {
             config_dir: dir.path().to_path_buf(),
@@ -972,14 +968,14 @@ mod tests {
     fn dry_run_write_does_not_create_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("demo_example_com.caddyfile");
-        let response = Write {
+        let response = Write(SiteRequest {
             config_dir: dir.path().to_path_buf(),
             domain: "demo.example.com".into(),
             upstream: "127.0.0.1:3972".into(),
             tls: true,
             dry_run: true,
             reload: false,
-        }
+        })
         .handle(None)
         .unwrap();
 

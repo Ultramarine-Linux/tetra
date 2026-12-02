@@ -13,7 +13,7 @@ use crate::actions;
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, apply_selinux, run_for};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, relabel_written, run_for};
 use crate::types::{DryRunRequest, NfsConfigRequest, NfsWriteConfigRequest};
 
 /// NFS module entry point registered under feature `nfs`.
@@ -66,17 +66,7 @@ actions!(Action [payload user] => {
         // Default relabel target is the exports file path; callers
         // wanting to label the exported directory pass an explicit
         // `path` inside the selinux object (e.g. `/srv/export`).
-        let selinux = apply_selinux(
-            payload.selinux.as_ref(),
-            Some(&payload.path),
-            payload.dry_run,
-        )?;
-        Ok(json!({
-            "path": payload.path,
-            "written": !payload.dry_run,
-            "dry_run": payload.dry_run,
-            "selinux": selinux,
-        }))
+        relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
     },
     Reload: DryRunRequest => {
         Ok(run_for(&INFO, "reload", user, "exportfs", ["-ra"], payload.dry_run)?.into_json())

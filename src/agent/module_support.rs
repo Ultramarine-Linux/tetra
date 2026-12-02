@@ -590,6 +590,22 @@ pub fn restorecon(path: &Path, flags: &[&str], dry_run: bool) -> Result<Vec<Valu
     Ok(vec![run_dry("restorecon", &args, dry_run)?.into_json()])
 }
 
+/// # Errors
+/// See [`apply_selinux`].
+pub fn relabel_written(
+    path: &Path,
+    selinux: Option<&SelinuxOptions>,
+    dry_run: bool,
+) -> Result<Value> {
+    let selinux = apply_selinux(selinux, Some(path), dry_run)?;
+    Ok(json!({
+        "path": path,
+        "written": !dry_run,
+        "dry_run": dry_run,
+        "selinux": selinux,
+    }))
+}
+
 pub const REDACTED: &str = "********";
 
 #[must_use]

@@ -11,7 +11,7 @@
 //! Tetra writes the account's files as root and hands them to the account
 //! ([`Owner`]). Since the account (and so any app container's root) owns
 //! that tree, nothing below the home is used by path: every operation goes
-//! through [`Tree`](crate::agent::tree::Tree), which resolves paths from the
+//! through [`Tree`], which resolves paths from the
 //! home's descriptor with `openat2` and never follows a symlink, and
 //! ownership and modes are set with `fchown`/`fchmod` on open descriptors.
 //!
@@ -443,7 +443,7 @@ fn has_equivalence(subs: &str, path: &str, target: &str) -> bool {
 type ChownFn = dyn Fn(BorrowedFd<'_>, &Path, u32, u32) -> io::Result<()> + Send + Sync;
 
 /// Hands files and directories Tetra creates (as root) to the apps account,
-/// through their open descriptors ([`Tree`](crate::agent::tree::Tree)).
+/// through their open descriptors [`Tree`].
 #[derive(Clone)]
 pub struct Owner {
     uid: u32,

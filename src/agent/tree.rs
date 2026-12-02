@@ -628,16 +628,18 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(OsString, Kind)>> {
     Ok(entries)
 }
 
+fn open_subdir(fd: &OwnedFd, name: &OsStr, path: &Path) -> Result<OwnedFd> {
+    rfs::openat2(fd, name, DIRECTORY, Mode::empty(), RESOLVE)
+        .map_err(io::Error::from)
+        .with_context(|| format!("failed to open `{}`", path.display()))
+}
+
 /// Remove everything in the open directory `fd` (shown as `path`).
 fn empty_dir(fd: &OwnedFd, path: &Path) -> Result<()> {
     for (name, kind) in entries(fd, path)? {
         let child = path.join(&name);
         if kind == Kind::Dir {
-            let dir =
-                rfs::openat2(fd, &name, DIRECTORY, Mode::empty(), RESOLVE).map_err(|errno| {
-                    anyhow::Error::from(io::Error::from(errno))
-                        .context(format!("failed to open `{}`", child.display()))
-                })?;
+            let dir = open_subdir(fd, &name, &child)?;
             empty_dir(&dir, &child)?;
         }
         let flags = if kind == Kind::Dir {
@@ -669,12 +671,7 @@ fn collect_files(
             Kind::File => files.push(relative.join(&name)),
             Kind::Dir => {
                 let child = path.join(&name);
-                let dir = rfs::openat2(fd, &name, DIRECTORY, Mode::empty(), RESOLVE).map_err(
-                    |errno| {
-                        anyhow::Error::from(io::Error::from(errno))
-                            .context(format!("failed to open `{}`", child.display()))
-                    },
-                )?;
+                let dir = open_subdir(fd, &name, &child)?;
                 collect_files(&dir, &child, &relative.join(&name), files)?;
             }
             Kind::Symlink | Kind::Other => {}
@@ -696,12 +693,12 @@ mod tests {
     fn reads_are_capped() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("big");
-        let file = fs::File::create(&path).unwrap();
+        let file = File::create(&path).unwrap();
         file.set_len(MAX_READ.saturating_add(1)).unwrap();
         let tree = Tree::trusted(dir.path());
         let error = tree.read(&path).unwrap_err();
         assert!(error.to_string().contains("larger than"), "{error:#}");
-        fs::File::create(&path).unwrap().set_len(MAX_READ).unwrap();
+        File::create(&path).unwrap().set_len(MAX_READ).unwrap();
         assert_eq!(
             tree.read(&path).unwrap().len(),
             usize::try_from(MAX_READ).unwrap()

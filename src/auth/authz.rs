@@ -9,7 +9,7 @@
 //!   plus whatever an administrator granted them, stored per UID in
 //!   `/var/lib/tetra/auth/grants.json`. `system_services` (systemd units and
 //!   their journal) is administrator-only unless granted.
-//! - Actions that are root-equivalent are [`Requirement::AdminOnly`] and can
+//! - Actions that are root-equivalent are [`AdminOnly`] and can
 //!   never be granted: managing users, reading or writing files (the files
 //!   module runs as root on any path), changing settings and
 //!   SELinux, mounting or configuring storage, and anything that manages
@@ -27,7 +27,7 @@
 //!   eligible administrator exists, and actions in
 //!   [`SETUP_OWN_ACCOUNTS_ONLY`] only on accounts the session created.
 //! - Every signed-in user may open their own web shell (`shell.open`, as
-//!   [`Requirement::Authenticated`]); it runs as that user, never as root.
+//!   [`Authenticated`]); it runs as that user, never as root.
 //!   The setup session may not.
 //! - Remote controllers (the outbound mTLS control plane) may run everything;
 //!   their actions are recorded in the audit log.
@@ -66,31 +66,31 @@ impl Page {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Launcher => "Services",
-            Self::SystemServices => "System services",
-            Self::Apps => "Apps",
-            Self::Containers => "Containers",
-            Self::Storage => "Storage",
-            Self::Sharing => "Sharing",
-            Self::Network => "Network",
-            Self::VirtualMachines => "Virtual machines",
-            Self::Settings => "Settings",
-            Self::Users => "Users",
+            Launcher => "Services",
+            SystemServices => "System services",
+            Apps => "Apps",
+            Containers => "Containers",
+            Storage => "Storage",
+            Sharing => "Sharing",
+            Network => "Network",
+            VirtualMachines => "Virtual machines",
+            Settings => "Settings",
+            Users => "Users",
             Self::Files => "Files",
         }
     }
 
     pub const ALL: [Self; 11] = [
-        Self::Launcher,
-        Self::SystemServices,
-        Self::Apps,
-        Self::Containers,
-        Self::Storage,
-        Self::Sharing,
-        Self::Network,
-        Self::VirtualMachines,
-        Self::Settings,
-        Self::Users,
+        Launcher,
+        SystemServices,
+        Apps,
+        Containers,
+        Storage,
+        Sharing,
+        Network,
+        VirtualMachines,
+        Settings,
+        Users,
         Self::Files,
     ];
 }
@@ -826,7 +826,7 @@ mod tests {
         }
         assert!(!SETUP_OWN_ACCOUNTS_ONLY.contains(&("users", "create")));
         assert_eq!(
-            admin_only_field("users", &serde_json::json!({"home": "/root"})),
+            admin_only_field("users", &json!({"home": "/root"})),
             Some("home")
         );
     }
@@ -997,7 +997,7 @@ mod tests {
         let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             written["grants"],
-            serde_json::json!({
+            json!({
                 "1000": {"future_page": "manage", "network": "superpower", "sharing": "manage"},
                 "1001": {"future_page": {"level": "view", "scope": ["x"]}}
             })
@@ -1032,13 +1032,13 @@ mod tests {
 
     #[test]
     fn path_overrides_are_admin_only_fields() {
-        let payload = serde_json::json!({"filename": "x", "files_base_dir": "/etc"});
+        let payload = json!({"filename": "x", "files_base_dir": "/etc"});
         assert_eq!(
             admin_only_field("quadlets", &payload),
             Some("files_base_dir")
         );
         assert_eq!(
-            admin_only_field("quadlets", &serde_json::json!({"filename": "x"})),
+            admin_only_field("quadlets", &json!({"filename": "x"})),
             None
         );
         assert_eq!(requirement("recipes", "render"), AdminOnly);
@@ -1052,12 +1052,12 @@ mod tests {
             BTreeMap::from([(Apps, View), (SystemServices, View)]),
         );
         for module in ["apps", "quadlets"] {
-            let default = serde_json::json!({});
-            let apps = serde_json::json!({ "scope": "apps" });
+            let default = json!({});
+            let apps = json!({ "scope": "apps" });
             assert_eq!(unmet_field(&apps_only, module, &default), None);
             assert_eq!(unmet_field(&apps_only, module, &apps), None);
             for scope in ["system", "all"] {
-                let payload = serde_json::json!({ "scope": scope });
+                let payload = json!({ "scope": scope });
                 assert_eq!(
                     unmet_field(&apps_only, module, &payload),
                     Some(("scope", page(SystemServices, View))),
@@ -1070,7 +1070,7 @@ mod tests {
                 );
             }
             // A grant does not lift the administrator-only fields.
-            let path = serde_json::json!({ "base_dir": "/etc" });
+            let path = json!({ "base_dir": "/etc" });
             assert_eq!(
                 unmet_field(&system, module, &path).map(|f| f.0),
                 Some("base_dir")
@@ -1082,11 +1082,11 @@ mod tests {
     fn running_as_root_is_admin_only_in_every_module() {
         for module in ["podman", "virtual_machines", "selinux"] {
             for run_as in ["root", "both"] {
-                let payload = serde_json::json!({ "run_as": run_as });
+                let payload = json!({ "run_as": run_as });
                 assert_eq!(admin_only_field(module, &payload), Some("run_as"));
             }
             for run_as in ["user", "apps"] {
-                let payload = serde_json::json!({ "run_as": run_as });
+                let payload = json!({ "run_as": run_as });
                 assert_eq!(admin_only_field(module, &payload), None);
             }
         }
@@ -1094,24 +1094,21 @@ mod tests {
 
     #[test]
     fn container_environments_are_admin_only() {
-        let show = serde_json::json!({ "name": "db", "show_env": true });
+        let show = json!({ "name": "db", "show_env": true });
         assert_eq!(admin_only_field("podman", &show), Some("show_env"));
-        let hide = serde_json::json!({ "name": "db", "show_env": false });
+        let hide = json!({ "name": "db", "show_env": false });
         assert_eq!(admin_only_field("podman", &hide), None);
-        assert_eq!(
-            admin_only_field("podman", &serde_json::json!({ "name": "db" })),
-            None
-        );
+        assert_eq!(admin_only_field("podman", &json!({ "name": "db" })), None);
     }
 
     #[test]
     fn sharing_config_paths_are_pinned_for_non_admins() {
-        let shadow = serde_json::json!({"path": "/etc/shadow"});
+        let shadow = json!({"path": "/etc/shadow"});
         assert_eq!(admin_only_field("samba", &shadow), Some("path"));
         assert_eq!(admin_only_field("nfs", &shadow), Some("path"));
-        let samba = serde_json::json!({"path": "/etc/samba/smb.conf"});
+        let samba = json!({"path": "/etc/samba/smb.conf"});
         assert_eq!(admin_only_field("samba", &samba), None);
-        let exports = serde_json::json!({"path": "/etc/exports", "contents": ""});
+        let exports = json!({"path": "/etc/exports", "contents": ""});
         assert_eq!(admin_only_field("nfs", &exports), None);
         assert_eq!(admin_only_field("nfs", &samba), Some("path"));
     }

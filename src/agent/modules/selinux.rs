@@ -171,7 +171,9 @@ const fn boolean_value(value: bool) -> &'static str {
 /// `selinux_status`). Lines without a `Key: value` pair are dropped.
 fn parse_sestatus(stdout: &str) -> Value {
     Value::Object(
-        (stdout.lines().filter_map(|line| line.split_once(':')))
+        stdout
+            .lines()
+            .filter_map(|line| line.split_once(':'))
             .map(|(key, value)| (normalize_key(key), Value::String(value.trim().to_owned())))
             .collect(),
     )
@@ -182,7 +184,9 @@ fn parse_sestatus(stdout: &str) -> Value {
 /// `enabled` normalizes the raw string (`on`/`1`/`true`) to a boolean so
 /// callers do not have to re-parse it; the original `value` is preserved too.
 fn parse_getsebool(stdout: &str) -> Vec<Value> {
-    (stdout.lines().filter_map(|line| line.split_once("-->")))
+    stdout
+        .lines()
+        .filter_map(|line| line.split_once("-->"))
         .map(|(name, value)| {
             json!({
                 "name": name.trim(),
@@ -200,7 +204,9 @@ fn parse_getsebool(stdout: &str) -> Vec<Value> {
 /// `user:role:type:level` quadruple. The first printed line is a column
 /// header and the second is a `----` separator; both are filtered out below.
 fn parse_semanage_fcontext(stdout: &str) -> Vec<Value> {
-    (stdout.lines().map(str::trim))
+    stdout
+        .lines()
+        .map(str::trim)
         .filter(|line| !line.is_empty())
         // Drop the column header and the underline separator that semanage
         // prints at the top of its output.
@@ -307,7 +313,7 @@ mod tests {
         std::process::Command::new(tool)
             .status()
             .err()
-            .is_none_or(|error| error.kind() != std::io::ErrorKind::NotFound)
+            .is_none_or(|error| error.kind() != io::ErrorKind::NotFound)
     }
 
     #[test]

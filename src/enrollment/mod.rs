@@ -359,7 +359,7 @@ fn prompt(label: &str, default: &str) -> String {
     } else {
         print!("{label} [{default}]: ");
     }
-    std::mem::drop(std::io::stdout().flush());
+    drop(std::io::stdout().flush());
     let mut value = String::new();
     if std::io::stdin().read_line(&mut value).is_err() {
         return default.to_owned();

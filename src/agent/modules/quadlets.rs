@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn apps_scope_is_the_default_and_lives_in_the_apps_home() {
-        let list: List = serde_json::from_value(serde_json::json!({})).unwrap();
+        let list: List = serde_json::from_value(json!({})).unwrap();
         assert_eq!(list.scope, AppScope::Apps);
         let home = AppsAccount::resolve().home;
         assert_eq!(
@@ -631,7 +631,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        serde_json::from_value::<List>(serde_json::json!({ "scope": "user" })).unwrap_err();
+        serde_json::from_value::<List>(json!({ "scope": "user" })).unwrap_err();
     }
 
     #[test]

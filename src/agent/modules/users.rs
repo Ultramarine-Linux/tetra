@@ -170,7 +170,7 @@ actions!(Action [payload user] => {
             display,
             payload.dry_run,
         )?;
-        Ok(serde_json::json!(result))
+        Ok(json!(result))
     },
     SetAuthorizedKeys {
         name: String,
@@ -513,7 +513,7 @@ mod tests {
             let error = UsersModule
                 .handle(
                     action,
-                    serde_json::json!({"name": "--help", "keys": [], "dry_run": true}),
+                    json!({"name": "--help", "keys": [], "dry_run": true}),
                     None,
                 )
                 .unwrap_err();
@@ -522,13 +522,13 @@ mod tests {
                 "{action}: {error}"
             );
         }
-        let set_password = serde_json::json!({
+        let set_password = json!({
             "name": "--help", "password_hash": "$y$x", "dry_run": true
         });
         UsersModule
             .handle("set_password", set_password, None)
             .unwrap_err();
-        let groups = serde_json::json!({
+        let groups = json!({
             "name": "alice", "groups": ["wheel,root"], "dry_run": true
         });
         UsersModule.handle("update", groups, None).unwrap_err();

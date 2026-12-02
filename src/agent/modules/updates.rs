@@ -3,7 +3,7 @@
 //!
 //! The policy is stored in `/var/lib/tetra/updates.json`, with the same
 //! versioned-header and rollback rules as the auth files
-//! ([`crate::auth::store`]). For now it only enables or disables the timer
+//! ([`store`]). For now it only enables or disables the timer
 //! that applies updates on this install variant:
 //!
 //! - **bootc** (image-based, `/run/ostree-booted` exists):
@@ -38,7 +38,7 @@ use crate::auth::store::{self, Extra, Header, Record};
 pub struct UpdatesModule;
 
 /// [`UpdatesModule`] with its files at other [`Paths`], such as the ones an
-/// [`AuthConfig`](crate::auth::AuthConfig) configures.
+/// [`AuthConfig`] configures.
 #[derive(Clone, Debug)]
 pub struct UpdatesWithPaths(Paths);
 
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn the_auth_config_places_the_files() {
-        let config = crate::auth::AuthConfig::system("/srv/tetra".into());
+        let config = AuthConfig::system("/srv/tetra".into());
         let paths = Paths::for_config(&config);
         assert_eq!(paths.policy, Path::new("/srv/tetra/updates.json"));
         assert_eq!(paths.systemd_dir, config.systemd_dir);

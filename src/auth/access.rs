@@ -10,7 +10,7 @@
 //! **Domain mode** covers custom domains and Tailscale `*.ts.net` names; Caddy
 //! obtains certificates automatically, with the HTTP-01 challenge by default
 //! or DNS-01 through one of terra-caddy's DNS provider modules
-//! ([`super::dns`]). For `*.ts.net` names Caddy asks tailscaled instead,
+//! ([`dns`]). For `*.ts.net` names Caddy asks tailscaled instead,
 //! which `remote_access.tailscale_up` permits and forwards the tailnet (and,
 //! with Funnel, the internet) to Caddy for. DNS credentials are never stored here. **IP mode** serves the dashboard on an
 //! IP address with Caddy's internal CA. Browsers do not allow WebAuthn on IP

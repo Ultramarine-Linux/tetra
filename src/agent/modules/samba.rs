@@ -13,7 +13,7 @@ use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::modules::Mod;
 use crate::{
-    agent::module_support::{apply_selinux, run_for},
+    agent::module_support::{relabel_written, run_for},
     prelude::*,
     types::{DryRunRequest, SambaConfigRequest, SambaWriteConfigRequest},
 };
@@ -70,17 +70,7 @@ actions!(Action [payload user] => {
         // The default relabel target is the config file path; callers
         // wanting to label the share directory pass an explicit `path`
         // inside the selinux object pointing at e.g. `/srv/media`.
-        let selinux = apply_selinux(
-            payload.selinux.as_ref(),
-            Some(&payload.path),
-            payload.dry_run,
-        )?;
-        Ok(json!({
-            "path": payload.path,
-            "written": !payload.dry_run,
-            "dry_run": payload.dry_run,
-            "selinux": selinux,
-        }))
+        relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
     },
     Reload: DryRunRequest => smb_unit("reload", user, &["reload-or-restart"], payload.dry_run),
     Enable: DryRunRequest => smb_unit("enable", user, &["enable", "--now"], payload.dry_run),

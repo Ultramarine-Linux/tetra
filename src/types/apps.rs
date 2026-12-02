@@ -186,7 +186,7 @@ fn read_recipe(path: &Path) -> Result<String> {
     use std::os::unix::fs::OpenOptionsExt as _;
 
     let context = || format!("failed to read recipe `{}`", path.display());
-    let file = std::fs::OpenOptions::new()
+    let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)

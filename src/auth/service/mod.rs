@@ -248,7 +248,7 @@ const fn client_name(client: ClientKind) -> &'static str {
 }
 
 /// Owner of pending state that belongs to a user, for
-/// [`passkey::Pending`](super::passkey::Pending).
+/// [`passkey::Pending`](Pending).
 fn user_owner(uid: u32) -> String {
     format!("uid:{uid}")
 }

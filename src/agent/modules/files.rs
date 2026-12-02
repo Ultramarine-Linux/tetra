@@ -10,7 +10,7 @@
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, apply_selinux};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, relabel_written};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
@@ -48,15 +48,7 @@ actions!(Action [payload user] => {
         // Skip the actual write in dry-run; the SELinux plan below is
         // still computed and echoed back so callers can preview it.
         payload.write()?;
-        // `apply_selinux` is a no-op when no options are supplied, so
-        // calling it unconditionally is safe. It returns a list of
-        // command-result objects (empty when nothing was requested).
-        let selinux = apply_selinux(
-            payload.selinux.as_ref(),
-            Some(&payload.path),
-            payload.dry_run,
-        )?;
-        Ok(json!({ "path": payload.path, "written": !payload.dry_run, "dry_run": payload.dry_run, "selinux": selinux }))
+        relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
     }
 });
 

@@ -52,7 +52,7 @@ use crate::auth::{
 pub struct RemoteAccessModule;
 
 /// [`RemoteAccessModule`] with its files at other [`Paths`], such as the
-/// ones an [`AuthConfig`](crate::auth::AuthConfig) configures.
+/// ones an [`AuthConfig`] configures.
 #[derive(Clone, Debug)]
 pub struct RemoteAccessWithPaths(Paths);
 

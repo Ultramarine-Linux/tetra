@@ -409,7 +409,7 @@ impl AppDirs {
     }
 
     /// The same roots, for writes: files go to the scope's owner (see
-    /// [`Owner::for_apps`](crate::agent::apps_account::Owner::for_apps)).
+    /// [`Owner::for_apps`](Owner::for_apps)).
     fn owned(self, scope: AppScope, dry_run: bool) -> Result<Self> {
         let owner = scope_owner(scope, dry_run, &[&self.base_dir, &self.files_root])?;
         Ok(Self {
@@ -1016,7 +1016,7 @@ resources:
     template: files/index.html.tera
 "#;
 
-    fn demo_templates() -> serde_json::Value {
+    fn demo_templates() -> Value {
         json!({
             "containers/demo.container.tera": "[Container]\nContainerName={{ app_id }}\nImage=example/demo:latest@sha256:1111111111111111111111111111111111111111111111111111111111111111\n",
             "files/index.html.tera": "<h1>{{ app_id }}</h1>\n",
@@ -1073,7 +1073,7 @@ resources:
         let files = tempfile::tempdir().unwrap();
         dispatch("create", create_payload(base.path(), files.path())).unwrap();
         let manifest_path = files.path().join("demo").join(APP_MANIFEST);
-        let mut manifest: serde_json::Value =
+        let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest["name"] = json!("other");
         fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
@@ -1093,7 +1093,7 @@ resources:
         let files = tempfile::tempdir().unwrap();
         dispatch("create", create_payload(base.path(), files.path())).unwrap();
         let manifest_path = files.path().join("demo").join(APP_MANIFEST);
-        let mut manifest: serde_json::Value =
+        let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest["version"] = json!(999);
         fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
@@ -1485,13 +1485,13 @@ resources:
     template: site.container.tera
 ";
 
-    fn site_templates() -> serde_json::Value {
+    fn site_templates() -> Value {
         json!({
             "site.container.tera": "[Container]\nImage=docker.io/library/nginx:alpine@sha256:a3554c0d0b48177b1413c26e01f695334428020d9df01243fbae3e11cfd17417\nPublishPort={{ http_port }}:80\nVolume={{ bundle_dir }}/html:/usr/share/nginx/html:ro\n",
         })
     }
 
-    fn site_payload(base_dir: &Path, files_base_dir: &Path, values: &serde_json::Value) -> Value {
+    fn site_payload(base_dir: &Path, files_base_dir: &Path, values: &Value) -> Value {
         json!({
             "name": "site",
             "base_dir": base_dir,
@@ -1533,7 +1533,7 @@ resources:
         // `bundle_dir` in stored values) re-adds it, so old installs keep
         // rendering the right path. No recipe is resent: the stored one is used.
         let manifest_path = bundle_dir.join(APP_MANIFEST);
-        let mut manifest: serde_json::Value =
+        let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest["values"]
             .as_object_mut()
@@ -1587,7 +1587,7 @@ resources:
     /// Swap the recipe of the stored manifest of `demo` for an on-disk one.
     fn plant_file_recipe(files: &Path, recipe_path: &Path, templates_dir: &Path) {
         let manifest_path = files.join("demo").join(APP_MANIFEST);
-        let mut manifest: serde_json::Value =
+        let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest["recipe"] = json!({
             "source": "file",
