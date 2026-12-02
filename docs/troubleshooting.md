@@ -130,9 +130,11 @@ login returns a Tetra session token; send that token on every later request.
 
 ## Recipe rendering
 
-### `render` fails with "failed to read template"
+### `render` fails with "failed to read `<templates-dir>/...`"
 
-Template paths in the recipe are relative to `--templates-dir`. Verify that the
+Template paths in the recipe are relative to `--templates-dir`, and every
+resource's template is read up front, even one whose `condition` is false.
+Symlinks below the templates directory are not followed. Verify that the
 template file exists under that directory:
 
 ```sh

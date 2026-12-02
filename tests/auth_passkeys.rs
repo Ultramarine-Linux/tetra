@@ -157,8 +157,7 @@ async fn discoverable_login(
 
 #[tokio::test]
 async fn passkeys_are_unavailable_without_a_domain() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
     for op in ["auth.passkey_begin"] {
@@ -210,8 +209,7 @@ async fn passkeys_are_unavailable_without_a_domain() {
 #[tokio::test]
 async fn access_set_writes_the_dashboard_site_and_needs_an_admin() {
     use tetra::agent::modules::reverse_proxy::DASHBOARD_SITE_FILE;
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
     fails(
@@ -267,8 +265,7 @@ async fn access_set_writes_the_dashboard_site_and_needs_an_admin() {
 
 #[tokio::test]
 async fn a_passkey_alone_logs_in() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -300,8 +297,7 @@ async fn a_passkey_alone_logs_in() {
 
 #[tokio::test]
 async fn passkey_logins_check_account_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -342,8 +338,7 @@ async fn passkey_logins_check_account_state() {
 
 #[tokio::test]
 async fn registration_from_the_wrong_origin_fails() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -362,8 +357,7 @@ async fn registration_from_the_wrong_origin_fails() {
 
 #[tokio::test]
 async fn removed_passkeys_no_longer_log_in() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -389,8 +383,7 @@ async fn removed_passkeys_no_longer_log_in() {
 
 #[tokio::test]
 async fn usernameless_and_unknown_users_get_a_discoverable_challenge() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let begin = ok(
@@ -424,8 +417,7 @@ async fn usernameless_and_unknown_users_get_a_discoverable_challenge() {
 
 #[tokio::test]
 async fn passkey_begin_does_not_reveal_which_users_have_passkeys() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -465,8 +457,7 @@ async fn passkey_begin_does_not_reveal_which_users_have_passkeys() {
 
 #[tokio::test]
 async fn one_address_cannot_block_passkey_logins_for_others() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -474,7 +465,7 @@ async fn one_address_cannot_block_passkey_logins_for_others() {
     register(&host.service, &alice, &mut key, ORIGIN)
         .await
         .unwrap();
-    for _ in 0..tetra::auth::passkey::MAX_PENDING {
+    for _ in 0..tetra::auth::pending::MAX_PENDING {
         ok(
             &host.service,
             Dashboard,
@@ -492,8 +483,7 @@ async fn one_address_cannot_block_passkey_logins_for_others() {
 
 #[tokio::test]
 async fn registration_asks_for_a_discoverable_credential() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -513,8 +503,7 @@ async fn registration_asks_for_a_discoverable_credential() {
 
 #[tokio::test]
 async fn discoverable_login_is_the_primary_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -540,8 +529,7 @@ async fn discoverable_login_is_the_primary_path() {
 
 #[tokio::test]
 async fn a_password_lockout_does_not_block_passkey_logins() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     set_domain(&host.service, &admin).await;
     let alice = login(&host.service, "alice").await;

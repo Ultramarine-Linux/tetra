@@ -17,7 +17,8 @@ use serde_json::json;
 use crate::actions;
 use crate::agent::apps_account::{APPS_USER, AppsAccount};
 use crate::agent::dispatcher::RunAs;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional, run_for};
+use crate::agent::host_command::run_for;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 

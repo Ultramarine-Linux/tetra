@@ -13,7 +13,8 @@
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, run_for};
+use crate::agent::host_command::run_for;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 

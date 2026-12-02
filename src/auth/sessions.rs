@@ -66,16 +66,6 @@ pub struct SessionPolicy {
     pub setup_lifetime: i64,
 }
 
-impl Default for SessionPolicy {
-    fn default() -> Self {
-        Self {
-            lifetime: 12 * 3600,
-            idle: 3600,
-            setup_lifetime: 2 * 3600,
-        }
-    }
-}
-
 /// A stored session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
@@ -136,15 +126,6 @@ struct SessionsFile {
     extra: Extra,
 }
 
-impl Record for SessionsFile {
-    fn header(&self) -> &Header {
-        &self.header
-    }
-    fn header_mut(&mut self) -> &mut Header {
-        &mut self.header
-    }
-}
-
 struct State {
     sessions: HashMap<String, Session>,
     /// Sessions from a newer build, written back unchanged until they expire.
@@ -158,6 +139,25 @@ pub struct SessionStore {
     path: PathBuf,
     policy: SessionPolicy,
     state: Mutex<State>,
+}
+
+impl Default for SessionPolicy {
+    fn default() -> Self {
+        Self {
+            lifetime: 12 * 3600,
+            idle: 3600,
+            setup_lifetime: 2 * 3600,
+        }
+    }
+}
+
+impl Record for SessionsFile {
+    fn header(&self) -> &Header {
+        &self.header
+    }
+    fn header_mut(&mut self) -> &mut Header {
+        &mut self.header
+    }
 }
 
 /// Hash a token for lookup and storage.

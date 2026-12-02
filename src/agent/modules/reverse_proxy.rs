@@ -25,8 +25,12 @@ use crate::actions;
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, run_for, safe_join};
+use crate::agent::host_command::run_for;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
+use crate::agent::tree::safe_join;
 pub use crate::auth::dns::DnsValue;
+
+pub use crate::auth::access::{SETUP_PORT, SETUP_UPSTREAM_PORT};
 
 /// Agent module that manages Caddy reverse proxy snippets.
 ///
@@ -70,10 +74,6 @@ const SITE_EXTENSION: &str = "caddyfile";
 /// we didn't write.
 const MANAGED_HEADER: &str = "# Managed by Tetra reverse_proxy";
 
-fn default_config_dir() -> PathBuf {
-    PathBuf::from(DEFAULT_CONFIG_DIR)
-}
-
 /// In-memory and on-disk representation of a managed site. Serialized as
 /// JSON into a `# tetra: ...` comment header in the snippet so `list_sites`
 /// can recover the original parameters without re-parsing the Caddy block.
@@ -82,41 +82,6 @@ struct SiteMetadata {
     domain: String,
     upstream: String,
     tls: bool,
-}
-impl SiteMetadata {
-    fn new(domain: &str, upstream: &str, tls: bool) -> Result<Self> {
-        Ok(Self {
-            domain: validate_domain(domain)?,
-            upstream: validate_upstream(upstream)?,
-            tls,
-        })
-    }
-
-    /// Render a single site snippet.
-    ///
-    /// The `# tetra: {metadata}` line embeds `SiteMetadata` as JSON so
-    /// `list_sites` can round-trip the original parameters. TLS off uses an
-    /// `http://` site address, which serves the site over plain HTTP without
-    /// provisioning a certificate. (`auto_https` is a global option and Caddy
-    /// rejects it inside a site block.)
-    fn render(&self) -> Result<String> {
-        let metadata = serde_json::to_string(self)?;
-        let scheme = if self.tls { "" } else { "http://" };
-        Ok(format!(
-            "{MANAGED_HEADER}\n# tetra: {metadata}\n{scheme}{} {{\n\treverse_proxy {}\n}}\n",
-            self.domain, self.upstream
-        ))
-    }
-}
-
-impl Mod for ReverseProxyModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,11 +98,58 @@ struct SiteRequest {
     reload: bool,
 }
 
-impl SiteRequest {
-    fn site(&self) -> Result<SiteMetadata> {
-        SiteMetadata::new(&self.domain, &self.upstream, self.tls)
-    }
+/// Where released versions (up to 0.2.3) kept app sites, as `<name>.caddy`.
+pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/tetra-sites";
+
+/// Filename of the dashboard's own site.
+///
+/// Written by Tetra's `access.set` operation rather than by a module action.
+/// It does not start with the `MANAGED_HEADER` line, so `list` (which reports
+/// app sites) skips it, and `write` and `delete` refuse its name. The `00-` prefix keeps
+/// it first in the import order.
+pub const DASHBOARD_SITE_FILE: &str = "00-ultramarine-dashboard.caddyfile";
+const DASHBOARD_HEADER: &str = "# Managed by Tetra access.set: Ultramarine Server dashboard";
+
+/// How the dashboard site gets its certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DashboardTls {
+    /// Caddy's automatic HTTPS (Let's Encrypt, or Tailscale for `ts.net`),
+    /// with the HTTP-01 challenge.
+    Automatic,
+    /// Caddy's local CA (`tls internal`), for IP mode.
+    Internal,
+    /// Automatic HTTPS with the DNS-01 challenge through a caddy-dns module.
+    Dns {
+        /// The module, such as `cloudflare`.
+        provider: &'static str,
+        /// The provider block's settings and secret placeholders; never a
+        /// credential.
+        fields: Vec<(&'static str, DnsValue)>,
+    },
 }
+
+/// The dashboard's site block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardSite {
+    /// Caddy site address, such as `server.example.com`,
+    /// `https://192.0.2.10` or `https://[2001:db8::1]:8443`.
+    pub address: String,
+    pub tls: DashboardTls,
+    /// Where the dashboard container listens, such as `127.0.0.1:3972`.
+    pub upstream: String,
+    /// Directory of the launcher's public page, served under `/public/`
+    /// without a login. Tetra removes the page while it is disabled, so the
+    /// route then answers 404.
+    pub public_root: Option<PathBuf>,
+}
+
+/// Mode of the sites Tetra writes itself: Caddy runs as `caddy` and only
+/// needs to read them.
+const SITE_MODE: u32 = 0o644;
+
+/// Filename of the OOBE's site, written while setup is incomplete.
+pub const SETUP_SITE_FILE: &str = "00-ultramarine-setup.caddyfile";
+const SETUP_HEADER: &str = "# Managed by Tetra setup: Ultramarine Server setup (OOBE)";
 
 actions!(Action [payload user] => {
     List {
@@ -207,6 +219,52 @@ actions!(Action [payload user] => {
         dry_run: bool,
     } => reload_caddy("reload", payload.dry_run, user)
 });
+
+fn default_config_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_CONFIG_DIR)
+}
+
+impl SiteMetadata {
+    fn new(domain: &str, upstream: &str, tls: bool) -> Result<Self> {
+        Ok(Self {
+            domain: validate_domain(domain)?,
+            upstream: validate_upstream(upstream)?,
+            tls,
+        })
+    }
+
+    /// Render a single site snippet.
+    ///
+    /// The `# tetra: {metadata}` line embeds `SiteMetadata` as JSON so
+    /// `list_sites` can round-trip the original parameters. TLS off uses an
+    /// `http://` site address, which serves the site over plain HTTP without
+    /// provisioning a certificate. (`auto_https` is a global option and Caddy
+    /// rejects it inside a site block.)
+    fn render(&self) -> Result<String> {
+        let metadata = serde_json::to_string(self)?;
+        let scheme = if self.tls { "" } else { "http://" };
+        Ok(format!(
+            "{MANAGED_HEADER}\n# tetra: {metadata}\n{scheme}{} {{\n\treverse_proxy {}\n}}\n",
+            self.domain, self.upstream
+        ))
+    }
+}
+
+impl Mod for ReverseProxyModule {
+    fn info(&self) -> ModuleInfo {
+        INFO
+    }
+
+    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
+        Action::from_payload(action, payload)?.handle(user)
+    }
+}
+
+impl SiteRequest {
+    fn site(&self) -> Result<SiteMetadata> {
+        SiteMetadata::new(&self.domain, &self.upstream, self.tls)
+    }
+}
 
 /// Reload Caddy when asked. A failed reload is reported next to the change
 /// (which already happened) rather than failing the action.
@@ -365,9 +423,6 @@ fn list_sites(config_dir: &Path) -> Result<Vec<Value>> {
     Ok(sites)
 }
 
-/// Where released versions (up to 0.2.3) kept app sites, as `<name>.caddy`.
-pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/tetra-sites";
-
 /// Move the app sites `write` left in `legacy_dir` to `config_dir`.
 ///
 /// `tetra agent-serve` passes [`LEGACY_CONFIG_DIR`] and
@@ -435,33 +490,6 @@ fn reload_caddy(action: &str, dry_run: bool, user: Option<&str>) -> Result<Value
     .into_json())
 }
 
-/// Filename of the dashboard's own site.
-///
-/// Written by Tetra's `access.set` operation rather than by a module action.
-/// It does not start with the `MANAGED_HEADER` line, so `list` (which reports
-/// app sites) skips it, and `write` and `delete` refuse its name. The `00-` prefix keeps
-/// it first in the import order.
-pub const DASHBOARD_SITE_FILE: &str = "00-ultramarine-dashboard.caddyfile";
-const DASHBOARD_HEADER: &str = "# Managed by Tetra access.set: Ultramarine Server dashboard";
-
-/// How the dashboard site gets its certificate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DashboardTls {
-    /// Caddy's automatic HTTPS (Let's Encrypt, or Tailscale for `ts.net`),
-    /// with the HTTP-01 challenge.
-    Automatic,
-    /// Caddy's local CA (`tls internal`), for IP mode.
-    Internal,
-    /// Automatic HTTPS with the DNS-01 challenge through a caddy-dns module.
-    Dns {
-        /// The module, such as `cloudflare`.
-        provider: &'static str,
-        /// The provider block's settings and secret placeholders; never a
-        /// credential.
-        fields: Vec<(&'static str, DnsValue)>,
-    },
-}
-
 /// One `key value` line of a DNS provider block. Keys are lowercase words;
 /// secrets become a `{env.NAME}` placeholder and settings a quoted literal
 /// that cannot close the quote or a block.
@@ -493,21 +521,6 @@ fn render_dns_field(key: &str, value: &DnsValue) -> Result<String> {
         }
     };
     Ok(format!("\t\t\t{key} {value}\n"))
-}
-
-/// The dashboard's site block.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DashboardSite {
-    /// Caddy site address, such as `server.example.com`,
-    /// `https://192.0.2.10` or `https://[2001:db8::1]:8443`.
-    pub address: String,
-    pub tls: DashboardTls,
-    /// Where the dashboard container listens, such as `127.0.0.1:3972`.
-    pub upstream: String,
-    /// Directory of the launcher's public page, served under `/public/`
-    /// without a login. Tetra removes the page while it is disabled, so the
-    /// route then answers 404.
-    pub public_root: Option<PathBuf>,
 }
 
 impl DashboardSite {
@@ -574,15 +587,6 @@ pub fn write_dashboard_site(config_dir: &Path, contents: &str) -> Result<Value> 
     let changed = crate::auth::store::replace_if_changed(&path, contents.as_bytes(), SITE_MODE)?;
     Ok(json!({ "path": path, "contents": contents, "changed": changed }))
 }
-
-/// Mode of the sites Tetra writes itself: Caddy runs as `caddy` and only
-/// needs to read them.
-const SITE_MODE: u32 = 0o644;
-
-/// Filename of the OOBE's site, written while setup is incomplete.
-pub const SETUP_SITE_FILE: &str = "00-ultramarine-setup.caddyfile";
-const SETUP_HEADER: &str = "# Managed by Tetra setup: Ultramarine Server setup (OOBE)";
-pub use crate::auth::access::{SETUP_PORT, SETUP_UPSTREAM_PORT};
 
 /// The OOBE's site: HTTPS on [`SETUP_PORT`] for any address or name the
 /// browser uses, with a certificate from Caddy's internal CA, proxied to the

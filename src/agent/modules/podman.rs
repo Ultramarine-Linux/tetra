@@ -17,11 +17,11 @@
 
 use crate::actions;
 use crate::agent::dispatcher::RunAs;
-use crate::agent::module_support::{
-    ModuleInfo, ModuleStatus, NamedPayload, REDACTED, positional, run_for,
-};
+use crate::agent::host_command::run_for;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, REDACTED, positional};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::types::NamedPayload;
 
 /// Marker type for the podman module. Stateless; all behavior lives in the
 /// [`Mod`] impl and the static [`INFO`] descriptor.

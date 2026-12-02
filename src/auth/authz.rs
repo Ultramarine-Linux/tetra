@@ -41,6 +41,13 @@ use crate::types::{EXPORTS_PATH, SAMBA_CONFIG_PATH};
 
 use super::store::{self, Cached, Extra, Header, Record, StoreLock, Tolerant};
 
+use Level::{Manage, View};
+use Page::{
+    Apps, Containers, Launcher, Network, Settings, Sharing, Storage, SystemServices, Users,
+    VirtualMachines,
+};
+use Requirement::{AdminOnly, Authenticated};
+
 /// A dashboard page that permissions are grouped by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,40 +68,6 @@ pub enum Page {
     Files,
 }
 
-impl Page {
-    /// Name shown in the dashboard's grant editor.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Launcher => "Services",
-            SystemServices => "System services",
-            Apps => "Apps",
-            Containers => "Containers",
-            Storage => "Storage",
-            Sharing => "Sharing",
-            Network => "Network",
-            VirtualMachines => "Virtual machines",
-            Settings => "Settings",
-            Users => "Users",
-            Self::Files => "Files",
-        }
-    }
-
-    const ALL: [Self; 11] = [
-        Launcher,
-        SystemServices,
-        Apps,
-        Containers,
-        Storage,
-        Sharing,
-        Network,
-        VirtualMachines,
-        Settings,
-        Users,
-        Self::Files,
-    ];
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
@@ -108,17 +81,6 @@ pub enum Requirement {
     Authenticated,
     Page(Page, Level),
     AdminOnly,
-}
-
-use Level::{Manage, View};
-use Page::{
-    Apps, Containers, Launcher, Network, Settings, Sharing, Storage, SystemServices, Users,
-    VirtualMachines,
-};
-use Requirement::{AdminOnly, Authenticated};
-
-const fn page(page: Page, level: Level) -> Requirement {
-    Requirement::Page(page, level)
 }
 
 /// `(module, action, requirement)` for every module action.
@@ -366,6 +328,85 @@ const RESTRICTED_FIELDS: &[(&str, &str, &[&str], Requirement)] = &[
     ("quadlets", "scope", &["apps"], page(SystemServices, View)),
 ];
 
+/// A user's effective non-admin permissions: the default plus grants.
+pub type Permissions = BTreeMap<Page, Level>;
+
+/// Who is asking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Principal {
+    User {
+        uid: u32,
+        username: String,
+        admin: bool,
+        permissions: Permissions,
+    },
+    Setup,
+    RemoteController,
+}
+
+/// One user's grants as stored: page names as written, so pages and levels
+/// from a newer build survive a rewrite. Only the entries this build
+/// understands grant anything ([`known_permissions`]).
+type StoredGrants = BTreeMap<String, Tolerant<Level>>;
+
+/// Stored grants, keyed by UID.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct GrantsFile {
+    #[serde(flatten)]
+    header: Header,
+    #[serde(default)]
+    pub grants: BTreeMap<u32, StoredGrants>,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+/// `grants.json`.
+#[derive(Debug, Clone)]
+pub struct GrantStore {
+    path: PathBuf,
+    /// The grants last read: they are checked on every request of a user
+    /// who is not an administrator.
+    cache: Cached<BTreeMap<u32, Permissions>>,
+}
+
+impl Page {
+    /// Name shown in the dashboard's grant editor.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Launcher => "Services",
+            SystemServices => "System services",
+            Apps => "Apps",
+            Containers => "Containers",
+            Storage => "Storage",
+            Sharing => "Sharing",
+            Network => "Network",
+            VirtualMachines => "Virtual machines",
+            Settings => "Settings",
+            Users => "Users",
+            Self::Files => "Files",
+        }
+    }
+
+    const ALL: [Self; 11] = [
+        Launcher,
+        SystemServices,
+        Apps,
+        Containers,
+        Storage,
+        Sharing,
+        Network,
+        VirtualMachines,
+        Settings,
+        Users,
+        Self::Files,
+    ];
+}
+
+const fn page(page: Page, level: Level) -> Requirement {
+    Requirement::Page(page, level)
+}
+
 /// The restricted fields set in a `module` payload, with what each needs.
 fn restricted_fields<'a>(
     module: &'a str,
@@ -434,26 +475,10 @@ pub fn grantable(page: Page, level: Level) -> bool {
         .any(|(_, _, requirement)| *requirement == Requirement::Page(page, level))
 }
 
-/// A user's effective non-admin permissions: the default plus grants.
-pub type Permissions = BTreeMap<Page, Level>;
-
 /// Permissions every non-admin has.
 #[must_use]
 fn default_permissions() -> Permissions {
     BTreeMap::from([(Launcher, View)])
-}
-
-/// Who is asking.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Principal {
-    User {
-        uid: u32,
-        username: String,
-        admin: bool,
-        permissions: Permissions,
-    },
-    Setup,
-    RemoteController,
 }
 
 impl Principal {
@@ -489,11 +514,6 @@ impl Principal {
     }
 }
 
-/// One user's grants as stored: page names as written, so pages and levels
-/// from a newer build survive a rewrite. Only the entries this build
-/// understands grant anything ([`known_permissions`]).
-type StoredGrants = BTreeMap<String, Tolerant<Level>>;
-
 /// The page a stored key names, if this build knows it (earlier names
 /// included).
 fn parse_page(key: &str) -> Option<Page> {
@@ -514,17 +534,6 @@ fn known_permissions(stored: &StoredGrants) -> Permissions {
     permissions
 }
 
-/// Stored grants, keyed by UID.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct GrantsFile {
-    #[serde(flatten)]
-    header: Header,
-    #[serde(default)]
-    pub grants: BTreeMap<u32, StoredGrants>,
-    #[serde(flatten)]
-    extra: Extra,
-}
-
 impl Record for GrantsFile {
     fn header(&self) -> &Header {
         &self.header
@@ -532,15 +541,6 @@ impl Record for GrantsFile {
     fn header_mut(&mut self) -> &mut Header {
         &mut self.header
     }
-}
-
-/// `grants.json`.
-#[derive(Debug, Clone)]
-pub struct GrantStore {
-    path: PathBuf,
-    /// The grants last read: they are checked on every request of a user
-    /// who is not an administrator.
-    cache: Cached<BTreeMap<u32, Permissions>>,
 }
 
 impl GrantStore {

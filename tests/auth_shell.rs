@@ -31,8 +31,7 @@ fn redeem(service: &AuthService, ticket: &str) -> Result<ShellGrant, ErrorCode> 
 
 #[tokio::test]
 async fn a_ticket_opens_the_users_own_shell_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
     assert_eq!(issued["expires_at"], TEST_EPOCH + TICKET_TTL);
@@ -72,8 +71,7 @@ async fn a_ticket_opens_the_users_own_shell_once() {
 
 #[tokio::test]
 async fn tickets_expire() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
     host.clock.advance(TICKET_TTL);
@@ -85,8 +83,7 @@ async fn tickets_expire() {
 
 #[tokio::test]
 async fn tickets_die_with_their_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
 
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
@@ -129,8 +126,7 @@ async fn tickets_die_with_their_session() {
 
 #[tokio::test]
 async fn tickets_are_bound_to_the_account() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
 
     // Renamed: the session (and its ticket) belonged to `alice`.
     let token = login(&host.service, "alice").await;
@@ -158,8 +154,7 @@ async fn tickets_are_bound_to_the_account() {
 
 #[tokio::test]
 async fn only_the_dashboards_user_sessions_get_tickets() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     // The setup session never gets a shell.
     let setup = setup_token(&host).await;
     fails(
@@ -214,12 +209,11 @@ async fn only_the_dashboards_user_sessions_get_tickets() {
 
 #[tokio::test]
 async fn pending_tickets_are_bounded_per_user() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let first = ticket(&host.service, &token).await;
     let mut last = Value::Null;
-    for _ in 0..tetra::auth::passkey::MAX_PER_OWNER {
+    for _ in 0..tetra::auth::pending::MAX_PER_OWNER {
         last = ticket(&host.service, &token).await;
     }
     assert_eq!(
@@ -231,8 +225,7 @@ async fn pending_tickets_are_bounded_per_user() {
 
 #[tokio::test]
 async fn a_running_shell_keeps_its_session_alive_while_used() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let idle = SessionPolicy::default().idle;
     let token = login(&host.service, "alice").await;
     let grant = redeem(
@@ -257,8 +250,7 @@ async fn a_running_shell_keeps_its_session_alive_while_used() {
 
 #[tokio::test]
 async fn shells_are_recorded_in_the_action_log() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let grant = redeem(
         &host.service,

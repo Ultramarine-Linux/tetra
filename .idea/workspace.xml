@@ -14,7 +14,136 @@
     </cargoProject>
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="cd2b1615-6588-4609-b7c6-36b375e3cc26" name="Changes" comment="a lot of stuff was pub that did not need to be" />
+    <list default="true" id="cd2b1615-6588-4609-b7c6-36b375e3cc26" name="Changes" comment="a lot of stuff was pub that did not need to be">
+      <change afterPath="$PROJECT_DIR$/.idea/jsonSchemas.xml" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/crates/tetra-recipe/tests/verification.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/rustfmt.toml" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/host.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/host_command.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/app_scope.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/bundle.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/install.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/mod.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/ports.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/secrets.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/systemd.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/apps/tests.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/config_file.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/network/host.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/network/mod.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/network/ops.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/network/tests.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/modules/user_sessions.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/selinux.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/mod.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/pty/fake.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/pty/mod.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/pty/spawn.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/pty/tests.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/pty/units.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/server.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/shell/tests.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/websocket/connection.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/websocket/frame.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/websocket/mod.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/websocket/renewal.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/agent/websocket/tests.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/pending.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/service/access_ops/caddy.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/service/access_ops/handlers.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/service/access_ops/mod.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/service/caller.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/service/runtime.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/auth/throttle.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/cli.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/enrollment/enroll.rs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/src/enrollment/tests.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/tetra.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/tetra.iml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Cargo.lock" beforeDir="false" afterPath="$PROJECT_DIR$/Cargo.lock" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/crates/tetra-recipe/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/crates/tetra-recipe/Cargo.toml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/crates/tetra-recipe/src/lib.rs" beforeDir="false" afterPath="$PROJECT_DIR$/crates/tetra-recipe/src/lib.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/agent-protocol.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/agent-protocol.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/architecture.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/architecture.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/recipes.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/recipes.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/troubleshooting.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/troubleshooting.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/schema.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/tests/fixtures/schema.yaml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/apps_account.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/apps_account.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/dev_listener.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/dev_listener.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/dispatcher.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/dispatcher.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/local_protocol.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/local_protocol.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/local_socket.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/local_socket.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/mod.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/module_support.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/module_support.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/apps.rs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/files.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/files.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network.rs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/apply.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/apply.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/checkpoint.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/checkpoint.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/keyfile.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/keyfile.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/nfs.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/nfs.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/podman.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/podman.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/power.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/power.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/quadlets.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/quadlets.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/recipes.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/recipes.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/remote_access.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/remote_access.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/reverse_proxy.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/reverse_proxy.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/samba.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/samba.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/selinux.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/selinux.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/services.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/services.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/settings.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/settings.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/storage.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/storage.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/updates.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/updates.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/users.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/users.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/virtual_machines.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/virtual_machines.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/shell.rs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/shell/pty.rs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/transport.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/transport.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/tree.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/tree.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/websocket.rs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/access.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/access.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/accounts.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/accounts.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/authz.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/authz.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/dns.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/dns.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/host.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/host.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/launcher.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/launcher.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/mod.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/passkey.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/passkey.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/seal.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/seal.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/service/access_ops.rs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/service/account.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/service/account.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/service/login.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/service/login.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/service/mod.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/service/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/service/oobe.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/service/oobe.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/sessions.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/sessions.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/setup.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/setup.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/shell.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/shell.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/store.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/store.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/testing.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/testing.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/catalog.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/catalog.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/enrollment/mod.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/enrollment/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/enrollment/renewal.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/enrollment/renewal.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/main.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/main.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/apps.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/apps.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/files.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/files.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/mod.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/network.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/network.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/shares.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/shares.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/agent_dispatcher.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/agent_dispatcher.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_authorization.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_authorization.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_launcher.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_launcher.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_login.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_login.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_oobe.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_oobe.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_passkeys.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_passkeys.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_setup.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_setup.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/auth_shell.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/auth_shell.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/common/mod.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/common/mod.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/fixtures/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/tests/fixtures/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/recipe_verification.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/recipe_verification.rs" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -23,66 +152,78 @@
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
+  <component name="GitHubPullRequestSearchHistory">{
+  &quot;lastFilter&quot;: {
+    &quot;state&quot;: &quot;OPEN&quot;,
+    &quot;assignee&quot;: &quot;halfcyan&quot;
+  }
+}</component>
+  <component name="GithubPullRequestsUISettings">{
+  &quot;selectedUrlAndAccountId&quot;: {
+    &quot;url&quot;: &quot;https://github.com/Ultramarine-Linux/tetra&quot;,
+    &quot;accountId&quot;: &quot;4e5c3487-c40d-4edf-88f8-e5442a93b0d8&quot;
+  }
+}</component>
   <component name="MacroExpansionManager">
     <option name="directoryName" value="a3BCOtmG" />
   </component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="2.017849966599008" />
-      <entry key="MS500" value="4.8784946075027955" />
-      <entry key="S2" value="6.357476666063262" />
-      <entry key="S5" value="6.746778856065789" />
-      <entry key="S10" value="7.325321022942353" />
-      <entry key="S30" value="11.703002342364558" />
-      <entry key="S60" value="17.100973604569383" />
-      <entry key="M2" value="27.532331417545905" />
-      <entry key="M5" value="47.80753708141906" />
-      <entry key="M10" value="75.04635694354995" />
-      <entry key="M15" value="105.93893588906408" />
-      <entry key="M30" value="187.9615262466678" />
-      <entry key="H1" value="278.59466414498985" />
-      <entry key="H2" value="348.3846985944084" />
-      <entry key="H4" value="392.0629098361555" />
-      <entry key="D1" value="433.95406401249494" />
-      <entry key="W1" value="441.6933554362004" />
+      <entry key="MS100" value="1.3895962947721248" />
+      <entry key="MS500" value="4.1604862949029435" />
+      <entry key="S2" value="6.508279367269192" />
+      <entry key="S5" value="7.325910447275188" />
+      <entry key="S10" value="7.650055187845824" />
+      <entry key="S30" value="8.490258953631642" />
+      <entry key="S60" value="11.47352055092695" />
+      <entry key="M2" value="20.53824724931176" />
+      <entry key="M5" value="47.319569923813674" />
+      <entry key="M10" value="84.49031675565908" />
+      <entry key="M15" value="118.79502846753225" />
+      <entry key="M30" value="208.46759788364398" />
+      <entry key="H1" value="316.15934126287436" />
+      <entry key="H2" value="405.3827226852354" />
+      <entry key="H4" value="463.72827376653004" />
+      <entry key="D1" value="521.3526943638444" />
+      <entry key="W1" value="532.1687878108357" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
-      <entry key="MS500" value="0.0" />
-      <entry key="S2" value="0.0" />
-      <entry key="S5" value="1.0992523245628808E-207" />
-      <entry key="S10" value="3.327497947338927E-104" />
-      <entry key="S30" value="4.229118698208937E-35" />
-      <entry key="S60" value="1.1334190748266087E-17" />
-      <entry key="M2" value="7.001273119324307E-9" />
-      <entry key="M5" value="0.0015071778438830875" />
-      <entry key="M10" value="0.09390691807317858" />
-      <entry key="M15" value="0.3743119744522581" />
-      <entry key="M30" value="1.4963599351492671" />
-      <entry key="H1" value="2.9952069383206026" />
-      <entry key="H2" value="4.238839889637454" />
-      <entry key="H4" value="5.042995552811504" />
-      <entry key="D1" value="5.828712998300152" />
-      <entry key="W1" value="5.975225152041665" />
+      <entry key="MS500" value="3.123269539053069E-180" />
+      <entry key="S2" value="1.3293898739353534E-45" />
+      <entry key="S5" value="1.1206266505180047E-18" />
+      <entry key="S10" value="1.0585965475656933E-9" />
+      <entry key="S30" value="0.0010191626305648077" />
+      <entry key="S60" value="0.03192432662664644" />
+      <entry key="M2" value="0.1786737995252467" />
+      <entry key="M5" value="0.5023059139889535" />
+      <entry key="M10" value="0.7398259669374615" />
+      <entry key="M15" value="0.9744196967321899" />
+      <entry key="M30" value="1.9280077213306683" />
+      <entry key="H1" value="3.4370144204576105" />
+      <entry key="H2" value="4.838736036219634" />
+      <entry key="H4" value="5.802498806011122" />
+      <entry key="D1" value="6.781903168424425" />
+      <entry key="W1" value="6.968356824977947" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="1.9718088970868715" />
-      <entry key="MS500" value="4.855458294065796" />
-      <entry key="S2" value="6.349934525836785" />
-      <entry key="S5" value="6.743576424904195" />
-      <entry key="S10" value="7.323616213593887" />
-      <entry key="S30" value="11.702194031331203" />
-      <entry key="S60" value="17.10039471061259" />
-      <entry key="M2" value="27.531835514854787" />
-      <entry key="M5" value="47.80851838972026" />
-      <entry key="M10" value="75.13674168746704" />
-      <entry key="M15" value="106.3052035221275" />
-      <entry key="M30" value="189.44331001953407" />
-      <entry key="H1" value="281.57581529748063" />
-      <entry key="H2" value="352.6137536394212" />
-      <entry key="H4" value="397.10012920669203" />
-      <entry key="D1" value="439.7816711253488" />
-      <entry key="W1" value="447.6684188001288" />
+      <entry key="MS100" value="1.3693464546329954" />
+      <entry key="MS500" value="4.139893936015778" />
+      <entry key="S2" value="6.484714439979946" />
+      <entry key="S5" value="7.311558010499223" />
+      <entry key="S10" value="7.6417500825478415" />
+      <entry key="S30" value="8.488149517373694" />
+      <entry key="S60" value="11.503172501414308" />
+      <entry key="M2" value="20.71414074898605" />
+      <entry key="M5" value="47.819165069489195" />
+      <entry key="M10" value="85.22712510808346" />
+      <entry key="M15" value="119.76420790003581" />
+      <entry key="M30" value="210.38473355089386" />
+      <entry key="H1" value="319.5842461287803" />
+      <entry key="H2" value="410.212320233548" />
+      <entry key="H4" value="469.5251479803314" />
+      <entry key="D1" value="528.1334819250004" />
+      <entry key="W1" value="539.136980426044" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{
@@ -94,29 +235,29 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "CidrDebugProfileConversion": "true",
-    "ModuleVcsDetector.initialDetectionPerformed": "true",
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "RunOnceActivity.rust.reset.selective.auto.import": "true",
-    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
-    "codeWithMe.voiceChat.enabledByDefault": "false",
-    "git-widget-placeholder": "main",
-    "last_opened_file_path": "/home/cypress/.cargo/bin",
-    "node.js.detected.package.eslint": "true",
-    "node.js.detected.package.tslint": "true",
-    "node.js.selected.package.eslint": "(autodetect)",
-    "node.js.selected.package.tslint": "(autodetect)",
-    "nodejs_package_manager_path": "npm",
-    "org.rust.cargo.project.model.PROJECT_DISCOVERY": "true",
-    "org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon": "",
-    "settings.editor.selected.configurable": "language.rust",
-    "vue.rearranger.settings.migration": "true"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;CidrDebugProfileConversion&quot;: &quot;true&quot;,
+    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.rust.reset.selective.auto.import&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
+    &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;main&quot;,
+    &quot;last_opened_file_path&quot;: &quot;/home/cypress/.cargo/bin&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;org.rust.cargo.project.model.PROJECT_DISCOVERY&quot;: &quot;true&quot;,
+    &quot;org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon&quot;: &quot;&quot;,
+    &quot;settings.editor.selected.configurable&quot;: &quot;language.rust&quot;,
+    &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
-}]]></component>
+}</component>
   <component name="RsExternalLinterProjectSettings">
     <option name="tool" value="Clippy" />
   </component>

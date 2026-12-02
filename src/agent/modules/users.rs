@@ -41,7 +41,8 @@ use nix::{
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, option_arg, run_for};
+use crate::agent::host_command::{option_arg, run_for};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
@@ -87,16 +88,6 @@ const INFO: ModuleInfo = ModuleInfo {
         "add_admin",
     ],
 };
-
-impl Mod for UsersModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
 
 actions!(Action [payload user] => {
     List => Ok(json!({ "users": parse_passwd(&read_file("/etc/passwd")?) })),
@@ -163,7 +154,7 @@ actions!(Action [payload user] => {
         validate_password_hash(&payload.password_hash)?;
         let line = format!("{}:{}\n", payload.name, payload.password_hash);
         let display = format!("chpasswd --encrypted <<< '{}:<password hash>'", payload.name);
-        let result = crate::agent::module_support::run_command_with_input(
+        let result = crate::agent::host_command::run_command_with_input(
             "chpasswd",
             &["--encrypted"],
             line.as_bytes(),
@@ -189,7 +180,7 @@ actions!(Action [payload user] => {
             write_authorized_keys(&account.dir, account.uid, account.gid, contents.as_bytes())?;
         }
         // Default labels (ssh_home_t), so sshd may read the file.
-        let selinux = crate::agent::module_support::restorecon(
+        let selinux = crate::agent::selinux::restorecon(
             &account.dir.join(".ssh"),
             &["-R"],
             payload.dry_run,
@@ -213,6 +204,16 @@ actions!(Action [payload user] => {
         )?.into_json())
     },
 });
+
+impl Mod for UsersModule {
+    fn info(&self) -> ModuleInfo {
+        INFO
+    }
+
+    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
+        Action::from_payload(action, payload)?.handle(user)
+    }
+}
 
 /// Accept only portable account and group names: 1 to [`MAX_NAME_LEN`]
 /// characters from `A-Z a-z 0-9 _ . -`, not starting with `-` or `.`, not

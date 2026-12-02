@@ -45,18 +45,18 @@ use crate::auth::{
 
 use super::shell::{ShellServer, is_shell_open};
 
-/// Largest WebSocket message or frame a client may send (file writes
-/// included). Tungstenite's default is 64 MiB, per in-flight request.
-pub(crate) const MAX_MESSAGE_BYTES: usize = 16 << 20;
-
 /// How long a client may take to finish the WebSocket handshake.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Server-side WebSocket limits for Tetra's listeners.
+/// Server-side WebSocket limits for Tetra's listeners: a message or frame a
+/// client sends (file writes included) is at most
+/// [`MAX_READ`](super::tree::MAX_READ). Tungstenite's default is 64 MiB, per
+/// in-flight request.
 pub(crate) fn websocket_config() -> WebSocketConfig {
+    let max = usize::try_from(super::tree::MAX_READ).unwrap_or(usize::MAX);
     WebSocketConfig::default()
-        .max_message_size(Some(MAX_MESSAGE_BYTES))
-        .max_frame_size(Some(MAX_MESSAGE_BYTES))
+        .max_message_size(Some(max))
+        .max_frame_size(Some(max))
 }
 
 /// Whether a handshake's `Origin` header matters.

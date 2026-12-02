@@ -53,7 +53,7 @@ impl SystemdCreds {
         // Bounded like every other host command; the child is always
         // reaped, and a failed write (EPIPE when it exits early) is reported
         // after its status, whose stderr says more.
-        let (output, written) = crate::agent::module_support::output_with_timeout(
+        let (output, written) = crate::agent::host_command::output_with_timeout(
             Command::new("systemd-creds").args(args),
             Some(input),
         )

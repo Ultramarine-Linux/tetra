@@ -57,6 +57,53 @@ pub enum Tolerant<T> {
     Unknown(Value),
 }
 
+/// Version header present at the top level of every stored file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Header {
+    /// Schema of the build that last wrote the file.
+    pub schema: u32,
+    /// Oldest schema that can safely read the file.
+    pub compat: u32,
+}
+
+/// A top-level stored file.
+pub trait Record: Serialize + DeserializeOwned {
+    /// Oldest schema that can read what this build writes. Raise it only in
+    /// the "contract" release, after a release that already understood the
+    /// new shape.
+    const COMPAT: u32 = 1;
+
+    fn header(&self) -> &Header;
+    fn header_mut(&mut self) -> &mut Header;
+}
+
+/// Exclusive advisory lock on a store directory, held for one
+/// read-modify-write cycle. Released on drop.
+pub struct StoreLock {
+    _lock: Flock<File>,
+}
+
+/// `(inode, size, mtime, mtime_nsec)` of a file, `None` while it is missing.
+/// Every write renames a new file into place, so it changes the inode.
+type FileStamp = Option<(u64, u64, i64, i64)>;
+
+/// What store files were parsed into, one per key `K`, kept until their
+/// file changes.
+///
+/// A change is seen in the file's inode, size and mtime. Writers in this process
+/// also [`invalidate`](Self::invalidate) the key once they wrote, so a read
+/// never returns what a finished write replaced. Clones share the cache.
+/// Read-modify-write cycles read the file itself, under the [`StoreLock`].
+pub struct Cached<T: ?Sized, K = ()> {
+    state: Arc<Mutex<CacheState<T, K>>>,
+}
+
+struct CacheState<T: ?Sized, K> {
+    /// Counts invalidations, so a value read before one is not kept.
+    generation: u64,
+    entries: BTreeMap<K, (FileStamp, Arc<T>)>,
+}
+
 impl<T> Tolerant<T> {
     /// The value, if this build understands it.
     #[must_use]
@@ -80,15 +127,6 @@ impl<T> From<T> for Tolerant<T> {
     }
 }
 
-/// Version header present at the top level of every stored file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Header {
-    /// Schema of the build that last wrote the file.
-    pub schema: u32,
-    /// Oldest schema that can safely read the file.
-    pub compat: u32,
-}
-
 impl Default for Header {
     fn default() -> Self {
         Self {
@@ -96,17 +134,6 @@ impl Default for Header {
             compat: 1,
         }
     }
-}
-
-/// A top-level stored file.
-pub trait Record: Serialize + DeserializeOwned {
-    /// Oldest schema that can read what this build writes. Raise it only in
-    /// the "contract" release, after a release that already understood the
-    /// new shape.
-    const COMPAT: u32 = 1;
-
-    fn header(&self) -> &Header;
-    fn header_mut(&mut self) -> &mut Header;
 }
 
 /// Read `path`, returning `None` when it does not exist.
@@ -282,12 +309,6 @@ pub fn private_dir(path: &Path) -> Result<()> {
         .with_context(|| format!("failed to restrict `{}`", path.display()))
 }
 
-/// Exclusive advisory lock on a store directory, held for one
-/// read-modify-write cycle. Released on drop.
-pub struct StoreLock {
-    _lock: Flock<File>,
-}
-
 impl StoreLock {
     /// Block until the lock for `dir` is held.
     ///
@@ -310,10 +331,6 @@ impl StoreLock {
     }
 }
 
-/// `(inode, size, mtime, mtime_nsec)` of a file, `None` while it is missing.
-/// Every write renames a new file into place, so it changes the inode.
-type FileStamp = Option<(u64, u64, i64, i64)>;
-
 fn stamp(path: &Path) -> Result<FileStamp> {
     match fs::metadata(path) {
         Ok(meta) => Ok(Some((
@@ -325,23 +342,6 @@ fn stamp(path: &Path) -> Result<FileStamp> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("failed to read `{}`", path.display())),
     }
-}
-
-/// What store files were parsed into, one per key `K`, kept until their
-/// file changes.
-///
-/// A change is seen in the file's inode, size and mtime. Writers in this process
-/// also [`invalidate`](Self::invalidate) the key once they wrote, so a read
-/// never returns what a finished write replaced. Clones share the cache.
-/// Read-modify-write cycles read the file itself, under the [`StoreLock`].
-pub struct Cached<T: ?Sized, K = ()> {
-    state: Arc<Mutex<CacheState<T, K>>>,
-}
-
-struct CacheState<T: ?Sized, K> {
-    /// Counts invalidations, so a value read before one is not kept.
-    generation: u64,
-    entries: BTreeMap<K, (FileStamp, Arc<T>)>,
 }
 
 impl<T: ?Sized, K: Ord> Cached<T, K> {

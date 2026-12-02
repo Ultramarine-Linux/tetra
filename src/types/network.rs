@@ -1,22 +1,12 @@
 //! `network` module payloads.
 
-use crate::agent::module_support::SelinuxOptions;
 use crate::prelude::*;
+
+use super::SelinuxOptions;
 
 #[derive(Debug, Deserialize)]
 pub struct NetworkInterfaceRequest {
     pub interface: Option<String>,
-}
-
-impl NetworkInterfaceRequest {
-    #[must_use]
-    pub fn ip_args(&self) -> Vec<String> {
-        let mut args = vec!["-json".into(), "addr".into(), "show".into()];
-        if let Some(interface) = &self.interface {
-            args.extend(["dev".into(), interface.clone()]);
-        }
-        args
-    }
 }
 
 /// Payload for `network.get_config`. The path must name a `.nmconnection`
@@ -93,42 +83,6 @@ pub struct Wired8021x {
     /// Inner authentication for `peap` and `ttls` (default `mschapv2`).
     #[serde(default)]
     pub phase2: Option<Phase2Method>,
-}
-
-impl std::fmt::Debug for Wired8021x {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // PEM contents are not shown, only paths.
-        let shown = |value: &Option<String>| {
-            value
-                .as_deref()
-                .map(|value| if is_pem(value) { "<pem>" } else { value }.to_owned())
-        };
-        // The private key could be in any encoding (a BOM before the PEM,
-        // base64 DER, ...), so only a plain absolute path is shown.
-        let private_key = self.private_key.as_deref().map(|value| {
-            if Path::new(value).is_absolute() && !value.chars().any(char::is_control) {
-                value
-            } else {
-                "<redacted>"
-            }
-        });
-        f.debug_struct("Wired8021x")
-            .field("eap", &self.eap)
-            .field("identity", &self.identity)
-            .field("ca_cert", &shown(&self.ca_cert))
-            .field("client_cert", &shown(&self.client_cert))
-            .field("private_key", &private_key)
-            .field("domain_suffix_match", &self.domain_suffix_match)
-            .field("phase2", &self.phase2)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Whether an 802.1X certificate or key field holds PEM contents rather than
-/// a path.
-#[must_use]
-pub fn is_pem(value: &str) -> bool {
-    value.trim_start().starts_with("-----BEGIN ")
 }
 
 /// EAP method for [`Wired8021x`] (NetworkManager `802-1x.eap`).
@@ -212,17 +166,6 @@ pub struct IpConfig<M, A> {
     pub dns: Vec<A>,
 }
 
-impl<M: Default, A> Default for IpConfig<M, A> {
-    fn default() -> Self {
-        Self {
-            method: M::default(),
-            addresses: Vec::new(),
-            gateway: None,
-            dns: Vec::new(),
-        }
-    }
-}
-
 pub type Ipv4Config = IpConfig<Ipv4Method, std::net::Ipv4Addr>;
 pub type Ipv6Config = IpConfig<Ipv6Method, std::net::Ipv6Addr>;
 
@@ -275,6 +218,64 @@ pub enum WifiSecurity {
     /// WPA2 or WPA3 Enterprise (802.1X), with the same settings as
     /// [`Wired8021x`].
     WpaEnterprise(Box<Wired8021x>),
+}
+
+impl NetworkInterfaceRequest {
+    #[must_use]
+    pub fn ip_args(&self) -> Vec<String> {
+        let mut args = vec!["-json".into(), "addr".into(), "show".into()];
+        if let Some(interface) = &self.interface {
+            args.extend(["dev".into(), interface.clone()]);
+        }
+        args
+    }
+}
+
+impl std::fmt::Debug for Wired8021x {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // PEM contents are not shown, only paths.
+        let shown = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(|value| if is_pem(value) { "<pem>" } else { value }.to_owned())
+        };
+        // The private key could be in any encoding (a BOM before the PEM,
+        // base64 DER, ...), so only a plain absolute path is shown.
+        let private_key = self.private_key.as_deref().map(|value| {
+            if Path::new(value).is_absolute() && !value.chars().any(char::is_control) {
+                value
+            } else {
+                "<redacted>"
+            }
+        });
+        f.debug_struct("Wired8021x")
+            .field("eap", &self.eap)
+            .field("identity", &self.identity)
+            .field("ca_cert", &shown(&self.ca_cert))
+            .field("client_cert", &shown(&self.client_cert))
+            .field("private_key", &private_key)
+            .field("domain_suffix_match", &self.domain_suffix_match)
+            .field("phase2", &self.phase2)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whether an 802.1X certificate or key field holds PEM contents rather than
+/// a path.
+#[must_use]
+pub fn is_pem(value: &str) -> bool {
+    value.trim_start().starts_with("-----BEGIN ")
+}
+
+impl<M: Default, A> Default for IpConfig<M, A> {
+    fn default() -> Self {
+        Self {
+            method: M::default(),
+            addresses: Vec::new(),
+            gateway: None,
+            dns: Vec::new(),
+        }
+    }
 }
 
 impl std::fmt::Debug for WifiSecurity {

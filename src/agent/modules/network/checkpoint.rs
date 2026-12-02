@@ -13,7 +13,7 @@
 //! `busctl` is on every systemd host and its `--json=short` output is easy
 //! to parse, so this needs no D-Bus library.
 
-use crate::agent::module_support::{CommandResult, run};
+use crate::agent::host_command::{CommandResult, run};
 use crate::prelude::*;
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";

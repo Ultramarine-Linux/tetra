@@ -46,18 +46,6 @@ struct ShadowEntry {
     expires: Option<i64>,
 }
 
-impl ShadowEntry {
-    fn state(&self, today: i64) -> ShadowState {
-        if self.locked {
-            ShadowState::Locked
-        } else if self.expires.is_some_and(|days| today >= days) {
-            ShadowState::Expired
-        } else {
-            ShadowState::Active
-        }
-    }
-}
-
 type ShadowTable = HashMap<String, ShadowEntry>;
 
 /// A host account as seen by Tetra.
@@ -70,15 +58,6 @@ pub struct Account {
     /// Names of every group the account belongs to, primary group included.
     pub groups: Vec<String>,
     pub shadow: ShadowState,
-}
-
-impl Account {
-    #[must_use]
-    pub fn is_admin(&self) -> bool {
-        self.groups
-            .iter()
-            .any(|group| ADMIN_GROUPS.contains(&group.as_str()))
-    }
 }
 
 /// Source of host accounts. [`SystemAccounts`] in production.
@@ -103,6 +82,45 @@ pub struct SystemAccounts {
     pub passwd: PathBuf,
     pub shadow: PathBuf,
     shadow_cache: Cached<ShadowTable>,
+}
+
+/// Why an account may not log in. Logged, never shown to the client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ineligible {
+    SystemAccount,
+    NoLoginShell,
+    Locked,
+    Expired,
+    Excluded,
+}
+
+/// The login rules, loaded from `/etc/login.defs` and `/etc/shells`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginPolicy {
+    pub uid_min: u32,
+    pub shells: Vec<String>,
+    pub excluded: Vec<String>,
+}
+
+impl ShadowEntry {
+    fn state(&self, today: i64) -> ShadowState {
+        if self.locked {
+            ShadowState::Locked
+        } else if self.expires.is_some_and(|days| today >= days) {
+            ShadowState::Expired
+        } else {
+            ShadowState::Active
+        }
+    }
+}
+
+impl Account {
+    #[must_use]
+    pub fn is_admin(&self) -> bool {
+        self.groups
+            .iter()
+            .any(|group| ADMIN_GROUPS.contains(&group.as_str()))
+    }
 }
 
 impl Default for SystemAccounts {
@@ -191,16 +209,6 @@ impl AccountSource for SystemAccounts {
     }
 }
 
-/// Why an account may not log in. Logged, never shown to the client.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ineligible {
-    SystemAccount,
-    NoLoginShell,
-    Locked,
-    Expired,
-    Excluded,
-}
-
 impl std::fmt::Display for Ineligible {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -211,14 +219,6 @@ impl std::fmt::Display for Ineligible {
             Self::Excluded => "account is excluded from dashboard login",
         })
     }
-}
-
-/// The login rules, loaded from `/etc/login.defs` and `/etc/shells`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoginPolicy {
-    pub uid_min: u32,
-    pub shells: Vec<String>,
-    pub excluded: Vec<String>,
 }
 
 impl LoginPolicy {

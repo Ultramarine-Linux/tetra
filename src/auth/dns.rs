@@ -46,6 +46,61 @@ pub struct Field {
     pub optional: bool,
 }
 
+const API_TOKEN: &[Field] = &[secret("api_token")];
+const PORKBUN: &[Field] = &[secret("api_key"), secret("api_secret_key")];
+const DESEC: &[Field] = &[secret("token")];
+const ROUTE53: &[Field] = &[
+    setting("access_key_id"),
+    secret("secret_access_key"),
+    optional_setting("region"),
+];
+const OVH: &[Field] = &[
+    setting("endpoint"),
+    setting("application_key"),
+    secret("application_secret"),
+    secret("consumer_key"),
+];
+const GANDI: &[Field] = &[secret("bearer_token")];
+const POWERDNS: &[Field] = &[setting("server_url"), secret("api_token")];
+const RFC2136: &[Field] = &[
+    setting("server"),
+    setting("key_name"),
+    setting("key_alg"),
+    secret("key"),
+];
+const ACMEDNS: &[Field] = &[
+    setting("server_url"),
+    setting("subdomain"),
+    setting("username"),
+    secret("password"),
+];
+
+/// DNS provider credentials, keyed as in the module's Caddy config. Never
+/// printed: `Debug` shows only the keys.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DnsCredentials(pub BTreeMap<String, String>);
+
+/// What Tetra seals: the provider together with its credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDnsCredentials {
+    pub provider: DnsProvider,
+    pub credentials: DnsCredentials,
+}
+
+const MAX_SECRET_LEN: usize = 4096;
+const MAX_SETTING_LEN: usize = 512;
+
+/// A value in the site's `dns` provider block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DnsValue {
+    /// A secret: Caddy's runtime placeholder for this environment variable
+    /// (see `env_var`), never the credential.
+    Env(String),
+    /// A setting, written literally (quoted).
+    Literal(String),
+}
+
 const fn secret(name: &'static str) -> Field {
     Field {
         name,
@@ -106,56 +161,11 @@ impl DnsProvider {
     }
 }
 
-const API_TOKEN: &[Field] = &[secret("api_token")];
-const PORKBUN: &[Field] = &[secret("api_key"), secret("api_secret_key")];
-const DESEC: &[Field] = &[secret("token")];
-const ROUTE53: &[Field] = &[
-    setting("access_key_id"),
-    secret("secret_access_key"),
-    optional_setting("region"),
-];
-const OVH: &[Field] = &[
-    setting("endpoint"),
-    setting("application_key"),
-    secret("application_secret"),
-    secret("consumer_key"),
-];
-const GANDI: &[Field] = &[secret("bearer_token")];
-const POWERDNS: &[Field] = &[setting("server_url"), secret("api_token")];
-const RFC2136: &[Field] = &[
-    setting("server"),
-    setting("key_name"),
-    setting("key_alg"),
-    secret("key"),
-];
-const ACMEDNS: &[Field] = &[
-    setting("server_url"),
-    setting("subdomain"),
-    setting("username"),
-    secret("password"),
-];
-
-/// DNS provider credentials, keyed as in the module's Caddy config. Never
-/// printed: `Debug` shows only the keys.
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct DnsCredentials(pub BTreeMap<String, String>);
-
 impl std::fmt::Debug for DnsCredentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_set().entries(self.0.keys()).finish()
     }
 }
-
-/// What Tetra seals: the provider together with its credentials.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredDnsCredentials {
-    pub provider: DnsProvider,
-    pub credentials: DnsCredentials,
-}
-
-const MAX_SECRET_LEN: usize = 4096;
-const MAX_SETTING_LEN: usize = 512;
 
 /// Check `credentials` against `provider`'s keys and values.
 ///
@@ -202,16 +212,6 @@ pub fn validate(provider: DnsProvider, credentials: &DnsCredentials) -> Result<(
 #[must_use]
 fn env_var(key: &str) -> String {
     format!("TETRA_DNS_{}", key.to_ascii_uppercase())
-}
-
-/// A value in the site's `dns` provider block.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DnsValue {
-    /// A secret: Caddy's runtime placeholder for this environment variable
-    /// (see `env_var`), never the credential.
-    Env(String),
-    /// A setting, written literally (quoted).
-    Literal(String),
 }
 
 /// `(key, value)` pairs for the site's `dns` block: an environment variable

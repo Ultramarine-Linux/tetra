@@ -42,6 +42,13 @@ const SOCKET_MODE: u32 = 0o660;
 /// need a handful.
 pub(crate) const MAX_CONNECTIONS: usize = 64;
 
+/// A listening socket [`accept_loop`] takes connections from.
+pub(crate) trait Listener: Sync {
+    type Connection;
+
+    fn accept(&self) -> impl Future<Output = io::Result<Self::Connection>> + Send;
+}
+
 /// Return the systemd-activated listener if one was passed to this process,
 /// otherwise bind `path`.
 pub fn listener(path: &Path) -> Result<UnixListener> {
@@ -143,24 +150,50 @@ pub(crate) fn transient_accept_error(error: &io::Error) -> bool {
     )
 }
 
-/// Accept local clients forever, identifying each by its peer credentials
-/// under `peers` and running the session protocol on the connection.
-pub async fn serve(listener: UnixListener, server: LocalServer, peers: PeerPolicy) -> Result<()> {
+impl Listener for UnixListener {
+    type Connection = (tokio::net::UnixStream, tokio::net::unix::SocketAddr);
+
+    fn accept(&self) -> impl Future<Output = io::Result<Self::Connection>> + Send {
+        Self::accept(self)
+    }
+}
+
+/// Accept connections from `listener` forever, at most [`MAX_CONNECTIONS`]
+/// open at once, and run the future `handle` makes for each on a task of its
+/// own. `label` names a client in logs.
+pub(crate) async fn accept_loop<L, H, F>(label: &str, listener: &L, mut handle: H) -> Result<()>
+where
+    L: Listener,
+    H: FnMut(L::Connection) -> F,
+    F: Future<Output = ()> + Send + 'static,
+{
     let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let stream = match listener.accept().await {
-            Ok((stream, _)) => stream,
+        let connection = match listener.accept().await {
+            Ok(connection) => connection,
             Err(error) if transient_accept_error(&error) => {
-                eprintln!("failed to accept local client: {error}");
+                eprintln!("failed to accept {label}: {error}");
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 continue;
             }
-            Err(error) => return Err(error).context("failed to accept local client"),
+            Err(error) => return Err(error).with_context(|| format!("failed to accept {label}")),
         };
         let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
-            eprintln!("refusing a local client: {MAX_CONNECTIONS} connections are open");
+            eprintln!("refusing {label}: {MAX_CONNECTIONS} connections are open");
             continue;
         };
+        let session = handle(connection);
+        tokio::spawn(async move {
+            session.await;
+            drop(permit);
+        });
+    }
+}
+
+/// Accept local clients forever, identifying each by its peer credentials
+/// under `peers` and running the session protocol on the connection.
+pub async fn serve(listener: UnixListener, server: LocalServer, peers: PeerPolicy) -> Result<()> {
+    accept_loop("a local client", &listener, |(stream, _)| {
         let cred = stream.peer_cred().ok();
         let peer = cred.map_or_else(
             || "unix:unknown".to_owned(),
@@ -173,13 +206,13 @@ pub async fn serve(listener: UnixListener, server: LocalServer, peers: PeerPolic
         );
         let server = server.clone();
         let peers = peers.clone();
-        tokio::spawn(async move {
-            // Resolves account names, so off the accept loop.
+        async move {
+            // resolves account names, so off the accept loop
             let client = cred.and_then(|cred| peers.classify(cred.uid()));
             server.handle(stream, client, peer).await;
-            drop(permit);
-        });
-    }
+        }
+    })
+    .await
 }
 
 #[cfg(test)]

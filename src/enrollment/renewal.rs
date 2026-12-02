@@ -43,6 +43,20 @@ pub struct ClientFiles {
     pub key: PathBuf,
 }
 
+/// Validity window of a client certificate, in Unix seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lifetime {
+    not_before: i64,
+    not_after: i64,
+}
+
+/// A renewal in flight: the freshly generated key and the CSR sent for it.
+#[derive(Debug)]
+pub struct Request {
+    key_pair: KeyPair,
+    pub csr: String,
+}
+
 impl ClientFiles {
     /// The client files `transport` uses, or `None` when it has no client
     /// certificate (an incomplete config).
@@ -128,13 +142,6 @@ fn remove_if_present(path: &Path) -> Result<()> {
     crate::auth::store::remove(path)
 }
 
-/// Validity window of a client certificate, in Unix seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lifetime {
-    not_before: i64,
-    not_after: i64,
-}
-
 impl Lifetime {
     /// Read the leaf certificate's validity from the PEM file at `path`.
     pub fn read(path: &Path) -> Result<Self> {
@@ -181,13 +188,6 @@ fn unix_time(seconds: i64) -> SystemTime {
     UNIX_EPOCH
         .checked_add(Duration::from_secs(u64::try_from(seconds).unwrap_or(0)))
         .unwrap_or(UNIX_EPOCH)
-}
-
-/// A renewal in flight: the freshly generated key and the CSR sent for it.
-#[derive(Debug)]
-pub struct Request {
-    key_pair: KeyPair,
-    pub csr: String,
 }
 
 impl Request {

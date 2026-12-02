@@ -15,8 +15,7 @@ fn published_code(host: &TestHost) -> String {
 
 #[tokio::test]
 async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     assert_eq!(host.service.hello().await.unwrap()["setup_required"], true);
     let code = host.service.publish_setup_code().unwrap().unwrap();
     assert_eq!(published_code(&host), code);
@@ -115,8 +114,7 @@ async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
 
 #[tokio::test]
 async fn wrong_codes_are_rate_limited() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     for _ in 0..3 {
         fails(
@@ -153,8 +151,7 @@ async fn wrong_codes_are_rate_limited() {
 
 #[tokio::test]
 async fn the_code_survives_restarts() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let restarted = host.restart().unwrap();
     assert_eq!(restarted.publish_setup_code().unwrap().unwrap(), code);
@@ -170,8 +167,7 @@ async fn the_code_survives_restarts() {
 
 #[tokio::test]
 async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let token = ok(
         &host.service,
@@ -255,8 +251,7 @@ async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
 
 #[tokio::test]
 async fn setup_mode_applies_even_when_an_admin_already_exists() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = common::host(dir.path());
+    let host = common::host();
     assert_eq!(host.service.hello().await.unwrap()["setup_required"], true);
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let redeemed = ok(
@@ -302,8 +297,7 @@ async fn setup_mode_applies_even_when_an_admin_already_exists() {
 
 #[tokio::test]
 async fn the_setup_code_is_stored_sealed() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let stored = std::fs::read_to_string(host.config.auth_dir().join("setup-code.json")).unwrap();
     assert!(!stored.contains(&code));
@@ -311,8 +305,7 @@ async fn the_setup_code_is_stored_sealed() {
 
 #[tokio::test]
 async fn the_console_can_complete_setup_when_an_admin_exists() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let token = ok(
         &host.service,

@@ -34,10 +34,8 @@ use serde_json::json;
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
-use crate::agent::module_support::{
-    Commands, ModuleInfo, ModuleStatus, NoPayload, drop_in, install_drop_in, parse_action, run,
-    unit_enabled,
-};
+use crate::agent::host_command::{Commands, drop_in, install_drop_in, run, unit_enabled};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, NoPayload, parse_action};
 use crate::auth::{
     access::{AccessConfig, HTTPS_PORT},
     seal::{Sealer, SystemdCreds},
@@ -55,14 +53,6 @@ pub struct RemoteAccessModule;
 /// ones an [`AuthConfig`] configures.
 #[derive(Clone, Debug)]
 pub struct RemoteAccessWithPaths(Paths);
-
-impl RemoteAccessModule {
-    /// The module with its files at `paths`.
-    #[must_use]
-    pub const fn with_paths(paths: Paths) -> RemoteAccessWithPaths {
-        RemoteAccessWithPaths(paths)
-    }
-}
 
 const INFO: ModuleInfo = ModuleInfo {
     name: "remote_access",
@@ -116,6 +106,59 @@ pub struct Paths {
     pub systemd_dir: PathBuf,
     /// The access configuration, for the dashboard's address.
     pub access: PathBuf,
+}
+
+/// A credential in a payload. Its `Debug` output is redacted so it cannot
+/// end up in a log through a `{:?}`.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Credential(String);
+
+/// An action and its payload. Not declared with `actions!`, whose handlers
+/// cannot see the module's [`Paths`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Status(NoPayload),
+    TailscaleUp(TailscaleUp),
+    TailscaleDisable(Disable),
+    CloudflaredSetToken(CloudflaredSetToken),
+    CloudflaredDisable(Disable),
+}
+
+#[derive(Debug, Deserialize)]
+struct TailscaleUp {
+    auth_key: Credential,
+    /// Share Caddy on the tailnet (`tailscale serve`).
+    #[serde(default = "crate::types::default_true")]
+    serve: bool,
+    /// Publish Caddy on the internet (`tailscale funnel`). Only when
+    /// explicitly set.
+    #[serde(default)]
+    funnel: bool,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CloudflaredSetToken {
+    token: Credential,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Disable {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+impl RemoteAccessModule {
+    /// The module with its files at `paths`.
+    #[must_use]
+    pub const fn with_paths(paths: Paths) -> RemoteAccessWithPaths {
+        RemoteAccessWithPaths(paths)
+    }
 }
 
 impl Default for Paths {
@@ -191,55 +234,10 @@ fn handle(paths: &Paths, action: &str, payload: Value) -> Result<Value> {
     }
 }
 
-/// A credential in a payload. Its `Debug` output is redacted so it cannot
-/// end up in a log through a `{:?}`.
-#[derive(Clone, Deserialize)]
-#[serde(transparent)]
-pub struct Credential(String);
-
 impl std::fmt::Debug for Credential {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Credential(..)")
     }
-}
-
-/// An action and its payload. Not declared with `actions!`, whose handlers
-/// cannot see the module's [`Paths`].
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    Status(NoPayload),
-    TailscaleUp(TailscaleUp),
-    TailscaleDisable(Disable),
-    CloudflaredSetToken(CloudflaredSetToken),
-    CloudflaredDisable(Disable),
-}
-
-#[derive(Debug, Deserialize)]
-struct TailscaleUp {
-    auth_key: Credential,
-    /// Share Caddy on the tailnet (`tailscale serve`).
-    #[serde(default = "crate::types::default_true")]
-    serve: bool,
-    /// Publish Caddy on the internet (`tailscale funnel`). Only when
-    /// explicitly set.
-    #[serde(default)]
-    funnel: bool,
-    #[serde(default)]
-    dry_run: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct CloudflaredSetToken {
-    token: Credential,
-    #[serde(default)]
-    dry_run: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct Disable {
-    #[serde(default)]
-    dry_run: bool,
 }
 
 fn validate_credential(what: &str, value: &Credential) -> Result<()> {

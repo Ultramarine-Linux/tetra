@@ -65,8 +65,7 @@ async fn password_step(service: &tetra::auth::AuthService, username: &str) -> Va
 
 #[tokio::test]
 async fn password_login_issues_a_working_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     assert!(token.starts_with("tts_"));
     let info = ok(
@@ -85,8 +84,7 @@ async fn password_login_issues_a_working_session() {
 
 #[tokio::test]
 async fn adding_a_second_factor_needs_a_recent_login() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let stale = login(&host.service, "alice").await;
     // Still inside the session's idle timeout, but past the re-auth window.
     host.clock
@@ -121,8 +119,7 @@ async fn adding_a_second_factor_needs_a_recent_login() {
 
 #[tokio::test]
 async fn wrong_passwords_and_unknown_users_look_the_same() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     for (username, password) in [("alice", "wrong"), ("nobody", "hunter2"), ("alice", "")] {
         fails(
             &host.service,
@@ -138,8 +135,7 @@ async fn wrong_passwords_and_unknown_users_look_the_same() {
 
 #[tokio::test]
 async fn ineligible_accounts_cannot_log_in_even_with_the_right_password() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     host.accounts.add("daemon", 2, &[]);
     host.accounts.add("svc", 1002, &[]);
     host.accounts
@@ -167,8 +163,7 @@ async fn ineligible_accounts_cannot_log_in_even_with_the_right_password() {
 
 #[tokio::test]
 async fn expired_passwords_are_reported() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     host.passwords.expire("alice");
     fails(
         &host.service,
@@ -183,8 +178,7 @@ async fn expired_passwords_are_reported() {
 
 #[tokio::test]
 async fn every_operation_but_login_needs_a_token() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     for op in [
         "session.info",
         "module.dispatch",
@@ -214,8 +208,7 @@ async fn every_operation_but_login_needs_a_token() {
 
 #[tokio::test]
 async fn totp_is_required_once_enrolled_and_codes_are_single_use() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let now = host.clock_now();
     let (secret, _) = enroll_totp(&host.service, &token, now).await;
@@ -251,8 +244,7 @@ async fn totp_is_required_once_enrolled_and_codes_are_single_use() {
 
 #[tokio::test]
 async fn expired_passwords_of_ineligible_accounts_look_wrong() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     host.accounts.add("root", 0, &[]);
     host.passwords.set("root", "hunter2");
     host.passwords.expire("root");
@@ -269,8 +261,7 @@ async fn expired_passwords_of_ineligible_accounts_look_wrong() {
 
 #[tokio::test]
 async fn wrong_second_factor_codes_are_limited_per_account_across_logins() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let (secret, recovery_codes) = enroll_totp(&host.service, &token, host.clock_now()).await;
     host.clock.advance(30);
@@ -342,8 +333,7 @@ async fn wrong_second_factor_codes_are_limited_per_account_across_logins() {
 
 #[tokio::test]
 async fn second_factor_attempts_are_limited_and_pending_logins_expire() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let (secret, _) = enroll_totp(&host.service, &token, host.clock_now()).await;
     host.clock.advance(30);
@@ -388,8 +378,7 @@ async fn second_factor_attempts_are_limited_and_pending_logins_expire() {
 
 #[tokio::test]
 async fn recovery_codes_work_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let (_, codes) = enroll_totp(&host.service, &token, host.clock_now()).await;
     assert_eq!(codes.len(), 10);
@@ -428,8 +417,7 @@ async fn recovery_codes_work_once() {
 
 #[tokio::test]
 async fn totp_secrets_are_encrypted_and_files_are_root_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let (secret, codes) = enroll_totp(&host.service, &token, host.clock_now()).await;
 
@@ -451,8 +439,7 @@ async fn totp_secrets_are_encrypted_and_files_are_root_only() {
 
 #[tokio::test]
 async fn disabling_totp_needs_a_current_code() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let (secret, _) = enroll_totp(&host.service, &token, host.clock_now()).await;
     fails(
@@ -482,8 +469,7 @@ async fn disabling_totp_needs_a_current_code() {
 
 #[tokio::test]
 async fn sessions_expire_and_can_be_revoked() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     ok(
         &host.service,
@@ -540,8 +526,7 @@ async fn sessions_expire_and_can_be_revoked() {
 
 #[tokio::test]
 async fn users_see_and_revoke_only_their_own_sessions() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let first = login(&host.service, "alice").await;
     let second = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
@@ -605,8 +590,7 @@ async fn users_see_and_revoke_only_their_own_sessions() {
 
 #[tokio::test]
 async fn tokens_only_work_for_the_client_they_were_issued_to() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     fails(
         &host.service,
@@ -621,8 +605,7 @@ async fn tokens_only_work_for_the_client_they_were_issued_to() {
 
 #[tokio::test]
 async fn locking_or_deleting_an_account_ends_its_sessions() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     host.accounts
         .update("alice", |account| account.shadow = ShadowState::Locked);
@@ -664,8 +647,7 @@ async fn locking_or_deleting_an_account_ends_its_sessions() {
 
 #[tokio::test]
 async fn sessions_survive_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     host.service.flush_sessions().unwrap();
     let restarted = host.restart().unwrap();
@@ -681,8 +663,7 @@ async fn sessions_survive_a_restart() {
 
 #[tokio::test]
 async fn console_reset_removes_the_second_factor_and_logs_the_user_out() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     enroll_totp(&host.service, &token, host.clock_now()).await;
 
@@ -721,8 +702,7 @@ async fn console_reset_removes_the_second_factor_and_logs_the_user_out() {
 
 #[tokio::test]
 async fn stored_records_keep_fields_from_a_newer_release() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let path = host.config.auth_dir().join("users/1000.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -740,8 +720,7 @@ async fn stored_records_keep_fields_from_a_newer_release() {
 
 #[tokio::test]
 async fn unknown_operations_and_bad_params_are_rejected() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let token = login(&host.service, "alice").await;
     let response = call(&host.service, Dashboard, Some(&token), "nope", json!({})).await;
     assert_eq!(response.error.unwrap().code, ErrorCode::UnknownOperation);

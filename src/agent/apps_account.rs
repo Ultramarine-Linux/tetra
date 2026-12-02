@@ -25,7 +25,7 @@ use std::{os::fd::BorrowedFd, path::Component, sync::Arc};
 
 use nix::unistd::User;
 
-use crate::agent::{module_support::Commands, tree::Tree};
+use crate::agent::{host_command::Commands, tree::Tree};
 use crate::prelude::*;
 
 /// The account user apps run as.
@@ -104,6 +104,43 @@ const SUBID_MAX: u64 = 600_100_000;
 /// Fedora's `SUB_UID_COUNT`/`SUB_GID_COUNT`: one full 16-bit namespace.
 const SUBID_COUNT: u64 = 65_536;
 
+/// The account's IDs and home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppsAccount {
+    pub uid: u32,
+    pub gid: u32,
+    pub home: PathBuf,
+}
+
+/// Host files [`AppsAccount::provision`] reads, so tests can point them at
+/// a temporary directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPaths {
+    pub subuid: PathBuf,
+    pub subgid: PathBuf,
+    /// logind's linger flags (`/var/lib/systemd/linger/<user>`).
+    pub linger_dir: PathBuf,
+    /// The policy's local file-context equivalences (`semanage fcontext
+    /// -a -e`), or `None` on a host without SELinux.
+    pub selinux_subs: Option<PathBuf>,
+    /// Where Tetra records that the account's storage was labeled.
+    pub storage_labels_stamp: PathBuf,
+}
+
+type ChownFn = dyn Fn(BorrowedFd<'_>, &Path, u32, u32) -> io::Result<()> + Send + Sync;
+
+/// Hands files and directories Tetra creates (as root) to the apps account,
+/// through their open descriptors [`Tree`].
+#[derive(Clone)]
+pub struct Owner {
+    uid: u32,
+    gid: u32,
+    chown: Arc<ChownFn>,
+    /// Whether a home of Tetra's own that it did not just create may be
+    /// taken over: only for tests, whose fake chown leaves the home theirs.
+    adopt_existing: bool,
+}
+
 /// Warn when the apps account does not have its fixed UID and GID.
 ///
 /// That happens on a host where `ultramarine-apps` existed before the IDs
@@ -123,14 +160,6 @@ pub fn check_apps_account() {
         ),
         Err(error) => eprintln!("warning: cannot look up account `{APPS_USER}`: {error}"),
     }
-}
-
-/// The account's IDs and home.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppsAccount {
-    pub uid: u32,
-    pub gid: u32,
-    pub home: PathBuf,
 }
 
 impl AppsAccount {
@@ -341,26 +370,11 @@ pub fn runtime_dir(uid: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{uid}"))
 }
 
-/// Host files [`AppsAccount::provision`] reads, so tests can point them at
-/// a temporary directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostPaths {
-    pub subuid: PathBuf,
-    pub subgid: PathBuf,
-    /// logind's linger flags (`/var/lib/systemd/linger/<user>`).
-    pub linger_dir: PathBuf,
-    /// The policy's local file-context equivalences (`semanage fcontext
-    /// -a -e`), or `None` on a host without SELinux.
-    pub selinux_subs: Option<PathBuf>,
-    /// Where Tetra records that the account's storage was labeled.
-    pub storage_labels_stamp: PathBuf,
-}
-
 impl HostPaths {
     /// This host's.
     #[must_use]
     pub fn system() -> Self {
-        let selinux = Path::new("/sys/fs/selinux/enforce").exists();
+        let selinux = crate::agent::selinux::selinux_enabled();
         Self {
             subuid: PathBuf::from("/etc/subuid"),
             subgid: PathBuf::from("/etc/subgid"),
@@ -438,20 +452,6 @@ fn has_equivalence(subs: &str, path: &str, target: &str) -> bool {
         let mut fields = line.split_whitespace();
         fields.next() == Some(path) && fields.next() == Some(target)
     })
-}
-
-type ChownFn = dyn Fn(BorrowedFd<'_>, &Path, u32, u32) -> io::Result<()> + Send + Sync;
-
-/// Hands files and directories Tetra creates (as root) to the apps account,
-/// through their open descriptors [`Tree`].
-#[derive(Clone)]
-pub struct Owner {
-    uid: u32,
-    gid: u32,
-    chown: Arc<ChownFn>,
-    /// Whether a home of Tetra's own that it did not just create may be
-    /// taken over: only for tests, whose fake chown leaves the home theirs.
-    adopt_existing: bool,
 }
 
 impl std::fmt::Debug for Owner {
@@ -725,12 +725,12 @@ pub(crate) mod tests {
         let runner = |failing: bool| {
             let storage = storage.clone();
             move |program: &str, args: &[&str]| {
-                let command = crate::agent::module_support::command_display(program, args);
+                let command = crate::agent::host_command::command_display(program, args);
                 ensure!(
                     program != "restorecon" || (storage.is_dir() && !failing),
                     "`{command}` failed"
                 );
-                Ok(crate::agent::module_support::CommandResult {
+                Ok(crate::agent::host_command::CommandResult {
                     command,
                     status: Some(0),
                     stdout: String::new(),

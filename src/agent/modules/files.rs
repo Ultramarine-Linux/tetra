@@ -10,8 +10,10 @@
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, relabel_written};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::modules::Mod;
+use crate::agent::selinux::relabel_written;
+use crate::agent::tree::{read_text, write_text};
 use crate::prelude::*;
 
 use crate::types::{FileReadRequest, FileWriteRequest};
@@ -42,12 +44,12 @@ impl Mod for FilesModule {
 
 actions!(Action [payload user] => {
     Read: FileReadRequest => {
-        Ok(json!({ "path": payload.path, "contents": payload.read()? }))
+        Ok(json!({ "path": payload.path, "contents": read_text(&payload.path)? }))
     },
     Write: FileWriteRequest => {
         // Skip the actual write in dry-run; the SELinux plan below is
         // still computed and echoed back so callers can preview it.
-        payload.write()?;
+        write_text(&payload.path, &payload.contents, payload.dry_run)?;
         relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
     }
 });
@@ -55,8 +57,8 @@ actions!(Action [payload user] => {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::module_support::SelinuxOptions;
     use crate::agent::modules::Act;
+    use crate::types::SelinuxOptions;
 
     #[test]
     fn dry_run_write_does_not_create_file() {

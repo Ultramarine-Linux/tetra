@@ -99,6 +99,146 @@ pub enum DomainRoute {
     Path { prefix: String },
 }
 
+/// One stored entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub name: String,
+    /// A small `data:image/…;base64,` image or an icon name.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The URL as an administrator gave it. For catalog entries, the URL
+    /// last built from the route, used when no access configuration exists.
+    #[serde(default)]
+    pub url: String,
+    pub visibility: Tolerant<Visibility>,
+    #[serde(default)]
+    pub public: bool,
+    #[serde(default)]
+    pub source: Tolerant<Source>,
+    /// Set for catalog entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<CatalogRoute>,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+/// Who is looking at the launcher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Viewer {
+    pub username: String,
+    pub groups: Vec<String>,
+    pub admin: bool,
+}
+
+/// `launcher.set` `entry` parameter.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryInput {
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    pub url: String,
+    pub visibility: Visibility,
+    #[serde(default)]
+    pub public: bool,
+}
+
+/// A validated [`EntryInput`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Validated {
+    name: String,
+    icon: Option<String>,
+    url: String,
+    visibility: Visibility,
+    public: bool,
+}
+
+/// `launcher.json`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct LauncherFile {
+    #[serde(flatten)]
+    header: Header,
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+    /// Whether the public page is served. Off by default.
+    #[serde(default)]
+    pub public_page: bool,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+/// Why a change was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeError {
+    NotFound,
+    Invalid(String),
+}
+
+/// The launcher file and the public page directory.
+#[derive(Debug, Clone)]
+pub struct LauncherStore {
+    path: PathBuf,
+    public_dir: PathBuf,
+    /// The entries last read: `launcher.can_access` runs for every
+    /// `forward_auth` request.
+    cache: Cached<[Entry]>,
+}
+
+const PUBLIC_STYLE: &str = "body{margin:0;font-family:system-ui,sans-serif;background:#f6f7f9;color:#1c1e21}\
+main{max-width:48rem;margin:0 auto;padding:2rem 1rem}\
+h1{font-size:1.5rem;margin:0 0 1.5rem}\
+ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.75rem}\
+a{display:flex;align-items:center;gap:.75rem;padding:.75rem 1rem;border-radius:.5rem;background:#fff;color:inherit;text-decoration:none;box-shadow:0 1px 2px #0002}\
+a:hover{box-shadow:0 2px 6px #0003}\
+img,.initial{width:2rem;height:2rem;flex:none;border-radius:.375rem}\
+.initial{display:grid;place-items:center;background:#dfe3ea;font-weight:600}\
+p{color:#5f6368}\
+@media (prefers-color-scheme:dark){body{background:#17181b;color:#e8eaed}a{background:#24262b}.initial{background:#3a3d44}p{color:#9aa0a6}}";
+
+/// The public page: names, icons and URLs of public entries, nothing else.
+/// The page loads nothing from anywhere (its CSP allows only inline styles
+/// and `data:` images).
+#[must_use]
+fn public_html(entries: &[Entry], access: Option<&AccessConfig>) -> String {
+    let items = entries
+        .iter()
+        .filter(|entry| entry.public)
+        .map(|entry| {
+            let icon = match entry.icon.as_deref() {
+                Some(icon) if icon.starts_with("data:image/") => {
+                    format!("<img src=\"{}\" alt=\"\">", escape_html(icon))
+                }
+                _ => {
+                    let initial = entry.name.chars().next().unwrap_or('?').to_uppercase();
+                    format!(
+                        "<span class=\"initial\" aria-hidden=\"true\">{}</span>",
+                        escape_html(&initial.to_string())
+                    )
+                }
+            };
+            format!(
+                "<li><a href=\"{}\" rel=\"noopener noreferrer\">{icon}<span>{}</span></a></li>\n",
+                escape_html(&entry.resolved_url(access)),
+                escape_html(&entry.name),
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let body = if items.is_empty() {
+        "<p>No services are listed here.</p>\n".to_owned()
+    } else {
+        format!("<ul>\n{items}</ul>\n")
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">\n\
+<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"robots\" content=\"noindex\">\n\
+<title>Services</title>\n<style>{PUBLIC_STYLE}</style>\n</head>\n<body>\n<main>\n<h1>Services</h1>\n{body}</main>\n</body>\n</html>\n"
+    )
+}
+
 impl CatalogRoute {
     /// The app's URL under `access`.
     ///
@@ -149,38 +289,6 @@ fn is_path_segment(segment: &str) -> bool {
         && segment
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-}
-
-/// One stored entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Entry {
-    pub id: String,
-    pub name: String,
-    /// A small `data:image/…;base64,` image or an icon name.
-    #[serde(default)]
-    pub icon: Option<String>,
-    /// The URL as an administrator gave it. For catalog entries, the URL
-    /// last built from the route, used when no access configuration exists.
-    #[serde(default)]
-    pub url: String,
-    pub visibility: Tolerant<Visibility>,
-    #[serde(default)]
-    pub public: bool,
-    #[serde(default)]
-    pub source: Tolerant<Source>,
-    /// Set for catalog entries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route: Option<CatalogRoute>,
-    #[serde(flatten)]
-    extra: Extra,
-}
-
-/// Who is looking at the launcher.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Viewer {
-    pub username: String,
-    pub groups: Vec<String>,
-    pub admin: bool,
 }
 
 impl Entry {
@@ -234,29 +342,6 @@ impl Entry {
         }
         entry
     }
-}
-
-/// `launcher.set` `entry` parameter.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EntryInput {
-    pub name: String,
-    #[serde(default)]
-    pub icon: Option<String>,
-    pub url: String,
-    pub visibility: Visibility,
-    #[serde(default)]
-    pub public: bool,
-}
-
-/// A validated [`EntryInput`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Validated {
-    name: String,
-    icon: Option<String>,
-    url: String,
-    visibility: Visibility,
-    public: bool,
 }
 
 impl EntryInput {
@@ -361,20 +446,6 @@ fn validate_visibility(visibility: Visibility) -> Result<Visibility> {
     })
 }
 
-/// `launcher.json`.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct LauncherFile {
-    #[serde(flatten)]
-    header: Header,
-    #[serde(default)]
-    pub entries: Vec<Entry>,
-    /// Whether the public page is served. Off by default.
-    #[serde(default)]
-    pub public_page: bool,
-    #[serde(flatten)]
-    extra: Extra,
-}
-
 impl Record for LauncherFile {
     fn header(&self) -> &Header {
         &self.header
@@ -382,23 +453,6 @@ impl Record for LauncherFile {
     fn header_mut(&mut self) -> &mut Header {
         &mut self.header
     }
-}
-
-/// Why a change was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChangeError {
-    NotFound,
-    Invalid(String),
-}
-
-/// The launcher file and the public page directory.
-#[derive(Debug, Clone)]
-pub struct LauncherStore {
-    path: PathBuf,
-    public_dir: PathBuf,
-    /// The entries last read: `launcher.can_access` runs for every
-    /// `forward_auth` request.
-    cache: Cached<[Entry]>,
 }
 
 impl LauncherStore {
@@ -609,60 +663,6 @@ fn escape_html(text: &str) -> String {
         }
     }
     escaped
-}
-
-const PUBLIC_STYLE: &str = "body{margin:0;font-family:system-ui,sans-serif;background:#f6f7f9;color:#1c1e21}\
-main{max-width:48rem;margin:0 auto;padding:2rem 1rem}\
-h1{font-size:1.5rem;margin:0 0 1.5rem}\
-ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.75rem}\
-a{display:flex;align-items:center;gap:.75rem;padding:.75rem 1rem;border-radius:.5rem;background:#fff;color:inherit;text-decoration:none;box-shadow:0 1px 2px #0002}\
-a:hover{box-shadow:0 2px 6px #0003}\
-img,.initial{width:2rem;height:2rem;flex:none;border-radius:.375rem}\
-.initial{display:grid;place-items:center;background:#dfe3ea;font-weight:600}\
-p{color:#5f6368}\
-@media (prefers-color-scheme:dark){body{background:#17181b;color:#e8eaed}a{background:#24262b}.initial{background:#3a3d44}p{color:#9aa0a6}}";
-
-/// The public page: names, icons and URLs of public entries, nothing else.
-/// The page loads nothing from anywhere (its CSP allows only inline styles
-/// and `data:` images).
-#[must_use]
-fn public_html(entries: &[Entry], access: Option<&AccessConfig>) -> String {
-    let items = entries
-        .iter()
-        .filter(|entry| entry.public)
-        .map(|entry| {
-            let icon = match entry.icon.as_deref() {
-                Some(icon) if icon.starts_with("data:image/") => {
-                    format!("<img src=\"{}\" alt=\"\">", escape_html(icon))
-                }
-                _ => {
-                    let initial = entry.name.chars().next().unwrap_or('?').to_uppercase();
-                    format!(
-                        "<span class=\"initial\" aria-hidden=\"true\">{}</span>",
-                        escape_html(&initial.to_string())
-                    )
-                }
-            };
-            format!(
-                "<li><a href=\"{}\" rel=\"noopener noreferrer\">{icon}<span>{}</span></a></li>\n",
-                escape_html(&entry.resolved_url(access)),
-                escape_html(&entry.name),
-            )
-        })
-        .collect::<Vec<_>>()
-        .concat();
-    let body = if items.is_empty() {
-        "<p>No services are listed here.</p>\n".to_owned()
-    } else {
-        format!("<ul>\n{items}</ul>\n")
-    };
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">\n\
-<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"robots\" content=\"noindex\">\n\
-<title>Services</title>\n<style>{PUBLIC_STYLE}</style>\n</head>\n<body>\n<main>\n<h1>Services</h1>\n{body}</main>\n</body>\n</html>\n"
-    )
 }
 
 #[cfg(test)]

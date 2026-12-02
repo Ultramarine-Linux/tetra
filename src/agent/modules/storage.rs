@@ -13,9 +13,10 @@ use crate::actions;
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
-use crate::agent::module_support::{
-    ModuleInfo, ModuleStatus, SelinuxOptions, apply_selinux, option_arg, positional, run, run_for,
-};
+use crate::agent::host_command::{option_arg, run, run_for};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
+use crate::agent::selinux::apply_selinux;
+use crate::types::SelinuxOptions;
 
 /// Storage module entry point registered under feature `storage`.
 #[derive(Clone, Copy, Debug)]
@@ -39,16 +40,6 @@ const INFO: ModuleInfo = ModuleInfo {
     ],
     privileged_actions: &["mount", "unmount", "configure"],
 };
-
-impl Mod for StorageModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
 
 actions!(Action [payload user] => {
     List => Ok(json!({
@@ -123,6 +114,16 @@ actions!(Action [payload user] => {
         }))
     },
 });
+
+impl Mod for StorageModule {
+    fn info(&self) -> ModuleInfo {
+        INFO
+    }
+
+    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
+        Action::from_payload(action, payload)?.handle(user)
+    }
+}
 
 /// Discover ZFS without making its absence an error. Distributions may expose
 /// the tools in different locations, so invoking by PATH is preferable to

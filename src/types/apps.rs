@@ -4,12 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as JsonValue;
 
-use crate::agent::module_support::SelinuxOptions;
 use crate::catalog::verification::{RecipeSource, verify_source};
 use crate::catalog::{AppRecipe, RenderedResource};
 use crate::prelude::*;
 
-use super::{ServiceScope, default_true};
+use super::{SelinuxOptions, ServiceScope, default_true};
 
 /// Where an app, or a Quadlet of the `quadlets` module, is installed.
 ///
@@ -42,27 +41,6 @@ pub enum AppListScope {
     Apps,
     System,
     All,
-}
-
-impl AppListScope {
-    /// The scopes listed, in order.
-    #[must_use]
-    pub const fn scopes(self) -> &'static [AppScope] {
-        match self {
-            Self::Apps => &[AppScope::Apps],
-            Self::System => &[AppScope::System],
-            Self::All => &[AppScope::Apps, AppScope::System],
-        }
-    }
-}
-
-impl From<AppScope> for ServiceScope {
-    fn from(scope: AppScope) -> Self {
-        match scope {
-            AppScope::Apps => Self::Apps,
-            AppScope::System => Self::System,
-        }
-    }
 }
 
 /// Target of an `apps.remove` action.
@@ -107,108 +85,6 @@ pub enum AppRecipeSource {
     },
 }
 
-impl AppRecipeSource {
-    /// Snapshot disk bytes once, including all resource templates (even conditional
-    /// ones), so verification and rendering cannot observe different versions.
-    /// Inline bundles retain every supplied template, including unused entries.
-    ///
-    /// The paths are root's (a payload's, or a system-scope manifest's): the
-    /// recipe is read without blocking on a FIFO, and only if it is a regular
-    /// file; templates are resolved below `templates_dir` without following
-    /// a symlink.
-    pub fn snapshot(&self) -> Result<Self> {
-        match self {
-            Self::Inline { .. } => Ok(self.clone()),
-            Self::File {
-                recipe_path,
-                templates_dir,
-            } => {
-                let recipe = read_recipe(recipe_path)?;
-                let parsed = AppRecipe::load_str(&recipe)?;
-                let mut templates = BTreeMap::new();
-                for resource in parsed.resources {
-                    // Resolved without following a symlink below the
-                    // templates directory.
-                    let path =
-                        crate::agent::module_support::safe_join(templates_dir, &resource.template)?;
-                    let template =
-                        crate::agent::tree::Tree::trusted(templates_dir).read_to_string(&path)?;
-                    templates.insert(resource.template, template);
-                }
-                Ok(Self::Inline { recipe, templates })
-            }
-        }
-    }
-
-    /// Verify the exact snapshot and return provenance for the manifest.
-    pub fn verify(
-        &self,
-        source: Option<&RecipeSource>,
-        allow_unpinned: bool,
-    ) -> Result<RecipeSource> {
-        let Self::Inline { recipe, templates } = self else {
-            bail!("recipe verification requires a snapshot");
-        };
-        verify_source(recipe, templates, source, allow_unpinned)
-    }
-
-    /// Parse the recipe of a snapshot. A `File` source is refused: reading
-    /// its paths is [`snapshot`](Self::snapshot)'s job alone.
-    pub fn load(&self) -> Result<AppRecipe> {
-        match self {
-            Self::Inline { recipe, .. } => AppRecipe::load_str(recipe),
-            Self::File { .. } => bail!("an on-disk recipe must be snapshotted first"),
-        }
-    }
-
-    /// Render a snapshot with `values`, returning the parsed recipe alongside
-    /// the rendered resources so callers can record `recipe_id`/`version`.
-    /// Generated values are added to `values` first, so callers store them.
-    pub fn render(
-        &self,
-        values: &mut BTreeMap<String, JsonValue>,
-    ) -> Result<(AppRecipe, Vec<RenderedResource>)> {
-        let recipe = self.load()?;
-        let Self::Inline { templates, .. } = self else {
-            unreachable!("`load` refuses on-disk recipes");
-        };
-        recipe.fill_generated(values);
-        let resources = recipe.render_with_templates(values, templates)?;
-        Ok((recipe, resources))
-    }
-}
-
-/// Read the recipe file at `path`: a regular file of at most
-/// [`MAX_READ`](crate::agent::tree::MAX_READ) bytes, opened with
-/// `O_NONBLOCK` so a FIFO cannot hang the dispatch worker.
-fn read_recipe(path: &Path) -> Result<String> {
-    use std::io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    let context = || format!("failed to read recipe `{}`", path.display());
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-        .with_context(context)?;
-    ensure!(
-        file.metadata().with_context(context)?.is_file(),
-        "recipe `{}` is not a regular file",
-        path.display()
-    );
-    let max = crate::agent::tree::MAX_READ;
-    let mut contents = String::new();
-    file.take(max.saturating_add(1))
-        .read_to_string(&mut contents)
-        .with_context(context)?;
-    ensure!(
-        u64::try_from(contents.len()).is_ok_and(|len| len <= max),
-        "recipe `{}` is larger than {max} bytes",
-        path.display()
-    );
-    Ok(contents)
-}
-
 /// Payload for `apps.create`: cook a recipe into an installed app bundle.
 ///
 /// `values` are merged over `values_path` (inline wins), so a dashboard can
@@ -242,30 +118,6 @@ pub struct AppCreateRequest {
     pub dry_run: bool,
 }
 
-impl AppCreateRequest {
-    /// Build the recipe source for a `create`: exactly one of the inline
-    /// bundle or the on-disk paths must be given.
-    pub fn recipe_source(&self) -> Result<AppRecipeSource> {
-        match (&self.recipe, &self.recipe_path) {
-            (Some(recipe), None) => Ok(AppRecipeSource::Inline {
-                recipe: recipe.clone(),
-                templates: self.templates.clone(),
-            }),
-            (None, Some(recipe_path)) => Ok(AppRecipeSource::File {
-                recipe_path: recipe_path.clone(),
-                templates_dir: self
-                    .templates_dir
-                    .clone()
-                    .context("`templates_dir` is required with `recipe_path`")?,
-            }),
-            (Some(_), Some(_)) => bail!("pass either `recipe` or `recipe_path`, not both"),
-            (None, None) => {
-                bail!("`create` requires either `recipe` (inline) or `recipe_path` (file)")
-            }
-        }
-    }
-}
-
 /// Payload for `apps.update`: re-cook an installed app.
 ///
 /// `values` are merged per-key over the stored values from `create` (or the
@@ -293,30 +145,6 @@ pub struct AppUpdateRequest {
     pub converge: bool,
     #[serde(default)]
     pub dry_run: bool,
-}
-
-impl AppUpdateRequest {
-    /// Build the replacement recipe source for an `update`, or `None` to keep
-    /// the stored one. An inline recipe with no `templates` replaces the
-    /// template bundle with an empty one; callers keeping the same templates
-    /// can omit the field only when the stored source is reused unchanged.
-    pub fn recipe_source(&self) -> Result<Option<AppRecipeSource>> {
-        match (&self.recipe, &self.recipe_path) {
-            (Some(recipe), None) => Ok(Some(AppRecipeSource::Inline {
-                recipe: recipe.clone(),
-                templates: self.templates.clone().unwrap_or_default(),
-            })),
-            (None, Some(recipe_path)) => Ok(Some(AppRecipeSource::File {
-                recipe_path: recipe_path.clone(),
-                templates_dir: self
-                    .templates_dir
-                    .clone()
-                    .context("`templates_dir` is required with `recipe_path`")?,
-            })),
-            (Some(_), Some(_)) => bail!("pass either `recipe` or `recipe_path`, not both"),
-            (None, None) => Ok(None),
-        }
-    }
 }
 
 /// Payload for `apps.get`: read one installed app's manifest and on-disk
@@ -382,6 +210,166 @@ pub struct AppManifest {
     /// Seconds since the Unix epoch.
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+impl AppListScope {
+    /// The scopes listed, in order.
+    #[must_use]
+    pub const fn scopes(self) -> &'static [AppScope] {
+        match self {
+            Self::Apps => &[AppScope::Apps],
+            Self::System => &[AppScope::System],
+            Self::All => &[AppScope::Apps, AppScope::System],
+        }
+    }
+}
+
+impl From<AppScope> for ServiceScope {
+    fn from(scope: AppScope) -> Self {
+        match scope {
+            AppScope::Apps => Self::Apps,
+            AppScope::System => Self::System,
+        }
+    }
+}
+
+impl AppRecipeSource {
+    /// Snapshot disk bytes once, including all resource templates (even conditional
+    /// ones), so verification and rendering cannot observe different versions.
+    /// Inline bundles retain every supplied template, including unused entries.
+    ///
+    /// The paths are root's (a payload's, or a system-scope manifest's): the
+    /// recipe is read without blocking on a FIFO, and only if it is a regular
+    /// file; templates are resolved below `templates_dir` without following
+    /// a symlink.
+    pub fn snapshot(&self) -> Result<Self> {
+        match self {
+            Self::Inline { .. } => Ok(self.clone()),
+            Self::File {
+                recipe_path,
+                templates_dir,
+            } => {
+                let recipe = read_recipe(recipe_path)?;
+                let parsed = AppRecipe::load_str(&recipe)?;
+                let mut templates = BTreeMap::new();
+                for resource in parsed.resources {
+                    // Resolved without following a symlink below the
+                    // templates directory.
+                    let path = crate::agent::tree::safe_join(templates_dir, &resource.template)?;
+                    let template =
+                        crate::agent::tree::Tree::trusted(templates_dir).read_to_string(&path)?;
+                    templates.insert(resource.template, template);
+                }
+                Ok(Self::Inline { recipe, templates })
+            }
+        }
+    }
+
+    /// Verify the exact snapshot and return provenance for the manifest.
+    pub fn verify(
+        &self,
+        source: Option<&RecipeSource>,
+        allow_unpinned: bool,
+    ) -> Result<RecipeSource> {
+        let Self::Inline { recipe, templates } = self else {
+            bail!("recipe verification requires a snapshot");
+        };
+        verify_source(recipe, templates, source, allow_unpinned)
+    }
+
+    /// Parse the recipe of a snapshot. A `File` source is refused: reading
+    /// its paths is [`snapshot`](Self::snapshot)'s job alone.
+    pub fn load(&self) -> Result<AppRecipe> {
+        match self {
+            Self::Inline { recipe, .. } => AppRecipe::load_str(recipe),
+            Self::File { .. } => bail!("an on-disk recipe must be snapshotted first"),
+        }
+    }
+
+    /// Render a snapshot with `values`, returning the parsed recipe alongside
+    /// the rendered resources so callers can record `recipe_id`/`version`.
+    /// Generated values are added to `values` first, so callers store them.
+    pub fn render(
+        &self,
+        values: &mut BTreeMap<String, JsonValue>,
+    ) -> Result<(AppRecipe, Vec<RenderedResource>)> {
+        let recipe = self.load()?;
+        let Self::Inline { templates, .. } = self else {
+            unreachable!("`load` refuses on-disk recipes");
+        };
+        recipe.fill_generated(values);
+        let resources = recipe.render_with_templates(values, templates)?;
+        Ok((recipe, resources))
+    }
+}
+
+/// Read the recipe file at `path`: a regular file of at most
+/// [`MAX_READ`](crate::agent::tree::MAX_READ) bytes, opened with
+/// `O_NONBLOCK` so a FIFO cannot hang the dispatch worker.
+fn read_recipe(path: &Path) -> Result<String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let context = || format!("failed to read recipe `{}`", path.display());
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .with_context(context)?;
+    ensure!(
+        file.metadata().with_context(context)?.is_file(),
+        "recipe `{}` is not a regular file",
+        path.display()
+    );
+    String::from_utf8(crate::agent::tree::read_bounded(file, path)?)
+        .with_context(|| format!("recipe `{}` is not valid UTF-8", path.display()))
+}
+
+impl AppCreateRequest {
+    /// Build the recipe source for a `create`: exactly one of the inline
+    /// bundle or the on-disk paths must be given.
+    pub fn recipe_source(&self) -> Result<AppRecipeSource> {
+        match (&self.recipe, &self.recipe_path) {
+            (Some(recipe), None) => Ok(AppRecipeSource::Inline {
+                recipe: recipe.clone(),
+                templates: self.templates.clone(),
+            }),
+            (None, Some(recipe_path)) => Ok(AppRecipeSource::File {
+                recipe_path: recipe_path.clone(),
+                templates_dir: self
+                    .templates_dir
+                    .clone()
+                    .context("`templates_dir` is required with `recipe_path`")?,
+            }),
+            (Some(_), Some(_)) => bail!("pass either `recipe` or `recipe_path`, not both"),
+            (None, None) => {
+                bail!("`create` requires either `recipe` (inline) or `recipe_path` (file)")
+            }
+        }
+    }
+}
+
+impl AppUpdateRequest {
+    /// Build the replacement recipe source for an `update`, or `None` to keep
+    /// the stored one. An inline recipe with no `templates` replaces the
+    /// template bundle with an empty one; callers keeping the same templates
+    /// can omit the field only when the stored source is reused unchanged.
+    pub fn recipe_source(&self) -> Result<Option<AppRecipeSource>> {
+        match (&self.recipe, &self.recipe_path) {
+            (Some(recipe), None) => Ok(Some(AppRecipeSource::Inline {
+                recipe: recipe.clone(),
+                templates: self.templates.clone().unwrap_or_default(),
+            })),
+            (None, Some(recipe_path)) => Ok(Some(AppRecipeSource::File {
+                recipe_path: recipe_path.clone(),
+                templates_dir: self
+                    .templates_dir
+                    .clone()
+                    .context("`templates_dir` is required with `recipe_path`")?,
+            })),
+            (Some(_), Some(_)) => bail!("pass either `recipe` or `recipe_path`, not both"),
+            (None, None) => Ok(None),
+        }
+    }
 }
 
 impl AppManifest {

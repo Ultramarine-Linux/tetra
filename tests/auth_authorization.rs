@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Dashboard, call, fails, host, login, ok};
+use common::{Dashboard, StubUsers, call, dispatch, fails, host, host_with_dispatcher, login, ok};
 use serde_json::json;
 use tetra::auth::{
     api::ErrorCode,
@@ -18,23 +18,22 @@ async fn allowed(
     module: &str,
     action: &str,
 ) -> bool {
-    let response = call(
+    dispatch(
         service,
         Dashboard,
-        Some(token),
-        "module.dispatch",
-        json!({"module": module, "action": action, "payload": {"dry_run": true}}),
+        token,
+        module,
+        action,
+        json!({"dry_run": true}),
     )
-    .await;
-    response
-        .error
-        .is_none_or(|error| error.code != ErrorCode::Forbidden)
+    .await
+    .error
+    .is_none_or(|error| error.code != ErrorCode::Forbidden)
 }
 
 #[tokio::test]
 async fn non_admins_only_get_the_launcher_by_default() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let alice = login(&host.service, "alice").await;
     assert!(allowed(&host.service, &alice, "settings", "get_system").await);
     assert!(allowed(&host.service, &alice, "storage", "capabilities").await);
@@ -60,8 +59,7 @@ async fn non_admins_only_get_the_launcher_by_default() {
 
 #[tokio::test]
 async fn admins_may_run_privileged_actions_and_lose_that_immediately() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     let result = ok(
         &host.service,
@@ -86,8 +84,7 @@ async fn admins_may_run_privileged_actions_and_lose_that_immediately() {
 
 #[tokio::test]
 async fn admins_grant_page_permissions_per_uid() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
 
@@ -143,8 +140,7 @@ async fn admins_grant_page_permissions_per_uid() {
 
 #[tokio::test]
 async fn root_equivalent_permissions_cannot_be_granted() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     for page in [
         "users",
@@ -194,8 +190,7 @@ async fn root_equivalent_permissions_cannot_be_granted() {
 
 #[tokio::test]
 async fn system_services_view_can_be_granted() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
     let denied = call(
@@ -229,8 +224,7 @@ async fn system_services_view_can_be_granted() {
 
 #[tokio::test]
 async fn module_actions_run_as_the_user_and_are_logged() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     ok(
         &host.service,
@@ -269,8 +263,7 @@ async fn module_actions_run_as_the_user_and_are_logged() {
 
 #[tokio::test]
 async fn failed_actions_report_action_failed() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     fails(
         &host.service,
@@ -285,8 +278,7 @@ async fn failed_actions_report_action_failed() {
 
 #[tokio::test]
 async fn files_cannot_be_granted_and_config_dir_is_admin_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
     // The files module reads any path as root.
@@ -359,14 +351,13 @@ async fn dispatch_outside_auth_invalidates_live_and_persisted_sessions() {
         ("set_password", true),
         ("delete", true),
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let host = host(dir.path());
+        let host = host();
         let token = login(&host.service, "alice").await;
         // Simulate agent-dispatch: a separate store/cache instance, while the
         // daemon keeps its live session store. The same dispatcher also serves
         // remote commands through the queue.
         let dispatcher = tetra::agent::Dispatcher::new()
-            .with_module(StubUsers)
+            .with_module(users_stub())
             .with_session_revocation(
                 UserStore::new(host.config.auth_dir().join("users")),
                 Arc::clone(&host.accounts) as _,
@@ -425,43 +416,13 @@ async fn dispatch_outside_auth_invalidates_live_and_persisted_sessions() {
     }
 }
 
-/// A `users` module that succeeds without touching the host.
-struct StubUsers;
-
-impl tetra::agent::modules::Mod for StubUsers {
-    fn info(&self) -> tetra::agent::module_support::ModuleInfo {
-        tetra::agent::module_support::ModuleInfo {
-            name: "users",
-            feature: "users",
-            description: "Stub users module",
-            status: tetra::agent::module_support::ModuleStatus::Available,
-            actions: &["set_password", "delete"],
-            privileged_actions: &[],
-        }
-    }
-
-    fn handle(
-        &self,
-        action: &str,
-        payload: serde_json::Value,
-        _user: Option<&str>,
-    ) -> anyhow::Result<serde_json::Value> {
-        anyhow::ensure!(payload.get("fail") != Some(&json!(true)), "stub failure");
-        Ok(json!({ "action": action }))
-    }
+fn users_stub() -> StubUsers {
+    StubUsers::failing_when(|_, payload| payload["fail"] == true)
 }
 
 #[tokio::test]
 async fn a_new_password_ends_all_account_sessions() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = tetra::auth::testing::TestHost::with_dispatcher(dir.path(), |dispatcher| {
-        dispatcher.with_module(StubUsers)
-    })
-    .unwrap();
-    host.accounts.add("alice", 1000, &[]);
-    host.accounts.add("admin", 1001, &["wheel"]);
-    host.passwords.set("alice", "hunter2");
-    host.passwords.set("admin", "hunter2");
+    let host = host_with_dispatcher(|dispatcher| dispatcher.with_module(users_stub()));
     let admin = login(&host.service, "admin").await;
     let other_admin = login(&host.service, "admin").await;
     let alice = login(&host.service, "alice").await;
@@ -545,8 +506,7 @@ async fn a_new_password_ends_all_account_sessions() {
 
 #[tokio::test]
 async fn grant_changes_are_in_the_action_log() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = host(dir.path());
+    let host = host();
     let admin = login(&host.service, "admin").await;
     ok(
         &host.service,
@@ -603,15 +563,7 @@ impl tetra::agent::modules::Mod for StubPodman {
 
 #[tokio::test]
 async fn container_views_default_to_the_apps_account() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = tetra::auth::testing::TestHost::with_dispatcher(dir.path(), |dispatcher| {
-        dispatcher.with_module(StubPodman)
-    })
-    .unwrap();
-    host.accounts.add("alice", 1000, &[]);
-    host.accounts.add("admin", 1001, &["wheel"]);
-    host.passwords.set("alice", "hunter2");
-    host.passwords.set("admin", "hunter2");
+    let host = host_with_dispatcher(|dispatcher| dispatcher.with_module(StubPodman));
     let admin = login(&host.service, "admin").await;
     let alice = login(&host.service, "alice").await;
     ok(

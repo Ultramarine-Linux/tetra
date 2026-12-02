@@ -19,6 +19,50 @@ use super::{clock::Clock, seal::Sealer};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FakeSealer;
 
+/// [`HostControl`](super::host::HostControl) that records every command
+/// instead of running it. Commands listed with [`Self::fail`] or
+/// [`Self::fail_with`] fail.
+#[derive(Debug, Default)]
+pub struct RecordingHost {
+    calls: std::sync::Mutex<Vec<String>>,
+    /// Failing command lines and their error messages.
+    failing: std::sync::Mutex<BTreeMap<String, String>>,
+}
+
+/// A clock that only moves when told to.
+#[derive(Debug)]
+pub struct ManualClock(AtomicI64);
+
+/// [`PasswordBackend`](super::pam::PasswordBackend) with a fixed password per
+/// user. Records every call so tests can assert that the account stack ran.
+#[derive(Debug, Default)]
+pub struct MockPasswords {
+    passwords: std::sync::Mutex<BTreeMap<String, String>>,
+    expired: std::sync::Mutex<HashSet<String>>,
+    denied_accounts: std::sync::Mutex<HashSet<String>>,
+    locked_out: std::sync::Mutex<HashSet<String>>,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+/// [`AccountSource`](super::accounts::AccountSource) over an in-memory list.
+#[derive(Debug, Default)]
+pub struct StaticAccounts(std::sync::Mutex<Vec<super::accounts::Account>>);
+
+/// An [`AuthService`](super::AuthService) over fakes, rooted at a scratch
+/// directory. Must be created inside a Tokio runtime.
+pub struct TestHost {
+    pub service: super::AuthService,
+    pub config: super::AuthConfig,
+    pub accounts: std::sync::Arc<StaticAccounts>,
+    pub passwords: std::sync::Arc<MockPasswords>,
+    pub clock: std::sync::Arc<ManualClock>,
+    /// Every systemctl and systemd-run call the service made.
+    pub host: std::sync::Arc<RecordingHost>,
+}
+
+/// Start time of a [`TestHost`] clock.
+pub const TEST_EPOCH: i64 = 1_800_000_000;
+
 impl Sealer for FakeSealer {
     fn seal(&self, name: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
         Ok([format!("fake:{name}:").as_bytes(), plaintext].concat())
@@ -30,16 +74,6 @@ impl Sealer for FakeSealer {
             .map(<[u8]>::to_vec)
             .context("blob was not sealed under this name")
     }
-}
-
-/// [`HostControl`](super::host::HostControl) that records every command
-/// instead of running it. Commands listed with [`Self::fail`] or
-/// [`Self::fail_with`] fail.
-#[derive(Debug, Default)]
-pub struct RecordingHost {
-    calls: std::sync::Mutex<Vec<String>>,
-    /// Failing command lines and their error messages.
-    failing: std::sync::Mutex<BTreeMap<String, String>>,
 }
 
 impl RecordingHost {
@@ -85,10 +119,6 @@ impl super::host::HostControl for RecordingHost {
     }
 }
 
-/// A clock that only moves when told to.
-#[derive(Debug)]
-pub struct ManualClock(AtomicI64);
-
 impl ManualClock {
     #[must_use]
     pub const fn new(now: i64) -> Self {
@@ -104,17 +134,6 @@ impl Clock for ManualClock {
     fn now(&self) -> i64 {
         self.0.load(Ordering::SeqCst)
     }
-}
-
-/// [`PasswordBackend`](super::pam::PasswordBackend) with a fixed password per
-/// user. Records every call so tests can assert that the account stack ran.
-#[derive(Debug, Default)]
-pub struct MockPasswords {
-    passwords: std::sync::Mutex<BTreeMap<String, String>>,
-    expired: std::sync::Mutex<HashSet<String>>,
-    denied_accounts: std::sync::Mutex<HashSet<String>>,
-    locked_out: std::sync::Mutex<HashSet<String>>,
-    calls: std::sync::Mutex<Vec<String>>,
 }
 
 impl MockPasswords {
@@ -188,10 +207,6 @@ impl super::pam::PasswordBackend for MockPasswords {
     }
 }
 
-/// [`AccountSource`](super::accounts::AccountSource) over an in-memory list.
-#[derive(Debug, Default)]
-pub struct StaticAccounts(std::sync::Mutex<Vec<super::accounts::Account>>);
-
 impl StaticAccounts {
     /// Add or replace a regular account with `/bin/bash` as its shell.
     pub fn add(&self, name: &str, uid: u32, groups: &[&str]) {
@@ -262,21 +277,6 @@ impl super::accounts::AccountSource for StaticAccounts {
             .collect())
     }
 }
-
-/// An [`AuthService`](super::AuthService) over fakes, rooted at a scratch
-/// directory. Must be created inside a Tokio runtime.
-pub struct TestHost {
-    pub service: super::AuthService,
-    pub config: super::AuthConfig,
-    pub accounts: std::sync::Arc<StaticAccounts>,
-    pub passwords: std::sync::Arc<MockPasswords>,
-    pub clock: std::sync::Arc<ManualClock>,
-    /// Every systemctl and systemd-run call the service made.
-    pub host: std::sync::Arc<RecordingHost>,
-}
-
-/// Start time of a [`TestHost`] clock.
-pub const TEST_EPOCH: i64 = 1_800_000_000;
 
 impl TestHost {
     /// # Errors

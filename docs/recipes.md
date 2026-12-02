@@ -272,7 +272,8 @@ Tetra validates recipes before rendering. Common issues:
 - Duplicate parameter `key` values.
 - `choice` parameter without `options`.
 - Missing required parameter values.
-- Template file not found under `templates_dir`.
+- Template file not found under `templates_dir`. Every resource's template is
+  read before rendering, including ones whose `condition` is false.
 
 ## Inline recipes (agent protocol)
 
@@ -296,7 +297,9 @@ as the recipe schema is one the agent understands.
 prefix. Supplied digests must match even for custom recipes. Omitted source means
 custom, **not** permission to use mutable tags. Official/community opt-out is an
 error. Verification happens before output/install writes, even in dry runs.
-Context-only actions and the CLI pure renderer do not enforce this install policy.
+The CLI `render` command runs the same pipeline as `recipes.render`, as a
+custom recipe with unpinned images refused. Context-only actions do not enforce
+this install policy.
 Tetra never fetches catalogs, recipe URLs, or registry metadata.
 
 ### Canonical bundle digest (v1)

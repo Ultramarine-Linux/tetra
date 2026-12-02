@@ -1,6 +1,7 @@
 // `settings` is always compiled — it provides the always-available `get_system`
 // action that other modules and the dashboard rely on for host identification.
 pub mod settings;
+pub(crate) mod user_sessions;
 use crate::agent::dispatcher::RunAs;
 use crate::agent::module_support::ModuleInfo;
 use crate::prelude::*;
@@ -8,8 +9,12 @@ pub use settings::SettingsModule;
 
 // Declared here rather than inside `modules!` so rustfmt (and `cargo fmt
 // --check` in CI) sees these files.
+#[cfg(feature = "quadlets")]
+mod app_scope;
 #[cfg(feature = "apps")]
 pub mod apps;
+#[cfg(any(feature = "samba", feature = "nfs"))]
+mod config_file;
 #[cfg(feature = "files")]
 pub mod files;
 #[cfg(feature = "network")]

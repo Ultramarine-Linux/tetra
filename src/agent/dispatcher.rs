@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::agent::module_support::ModuleInfo;
 use crate::agent::modules::Mod;
+use crate::agent::modules::user_sessions::SessionRevocation;
 use crate::prelude::*;
 
 use super::apps_account::APPS_USER;
@@ -22,9 +23,25 @@ pub struct Dispatcher {
     session_revocation: Option<SessionRevocation>,
 }
 
-struct SessionRevocation {
-    users: crate::auth::users::UserStore,
-    accounts: std::sync::Arc<dyn crate::auth::accounts::AccountSource>,
+/// Who host commands of an action run as, from the payload's optional
+/// `run_as` field (removed before the module sees the payload), or the
+/// module's [`Mod::default_run_as`] without one.
+///
+/// Unprivileged actions run as the signed-in user by default, so a user sees
+/// their own containers or VMs; `apps` runs them as the
+/// [`APPS_USER`] account that user apps run under (the default of
+/// `podman`), `root` shows the host's, and `both` runs the action twice and
+/// returns `{user, root}`, each `{ok, result}` or `{ok, error}`. Privileged
+/// actions always run as root. `root` and `both` are administrator-only (see
+/// `auth::authz::admin_only_field`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunAs {
+    #[default]
+    User,
+    Apps,
+    Root,
+    Both,
 }
 
 impl Dispatcher {
@@ -48,16 +65,15 @@ impl Dispatcher {
         )
     }
 
-    /// Invalidate sessions after successful account password changes/deletions.
-    /// The epoch is persisted under the user store lock and checked on every
-    /// authenticated request, including by a daemon in another process.
+    /// Invalidate sessions after successful account password changes/deletions
+    /// (see `agent::modules::user_sessions`).
     #[must_use]
     pub fn with_session_revocation(
         mut self,
         users: crate::auth::users::UserStore,
         accounts: std::sync::Arc<dyn crate::auth::accounts::AccountSource>,
     ) -> Self {
-        self.session_revocation = Some(SessionRevocation { users, accounts });
+        self.session_revocation = Some(SessionRevocation::new(users, accounts));
         self
     }
 
@@ -96,41 +112,18 @@ impl Dispatcher {
 
     fn dispatch_and_revoke(&self, command: &mut AgentCommand) -> Result<Value> {
         command.validate()?;
-        let revoker = self.session_revocation.as_ref().filter(|_| {
-            command.module == "users"
-                && matches!(command.action.as_str(), "set_password" | "delete")
-                && command.payload.get("dry_run").and_then(Value::as_bool) != Some(true)
-        });
-        // Resolve before userdel removes the account. Store only this identity,
-        // not the credential-bearing payload, across module execution.
-        let account = match revoker {
-            Some(revoker) => command
-                .payload
-                .get("name")
-                .and_then(Value::as_str)
-                .map(|name| revoker.accounts.by_name(name))
-                .transpose()?
-                .flatten(),
+        let revocation = match &self.session_revocation {
+            Some(revocation) => revocation.prepare(command)?,
             None => None,
         };
         let result = self.try_dispatch(command)?;
-        if let (Some(revoker), Some(account)) = (revoker, account) {
-            revoker
-                .users
-                .update(account.uid, &account.name, |record| {
-                    record.session_epoch = record
-                        .session_epoch
-                        .checked_add(1)
-                        .context("session epoch exhausted")?;
-                    Ok(())
-                })
-                .context("account changed but session invalidation failed")?;
+        if let Some(revocation) = revocation {
+            revocation.commit()?;
         }
         Ok(result)
     }
 
     fn try_dispatch(&self, command: &mut AgentCommand) -> Result<Value> {
-        command.validate()?;
         // `agent.capabilities` is reserved at the dispatcher level rather than
         // living in a fake `agent` module, so it always reports the *actually
         // registered* module set even if a custom dispatcher was built.
@@ -175,27 +168,6 @@ impl Dispatcher {
             }
         }
     }
-}
-
-/// Who host commands of an action run as, from the payload's optional
-/// `run_as` field (removed before the module sees the payload), or the
-/// module's [`Mod::default_run_as`] without one.
-///
-/// Unprivileged actions run as the signed-in user by default, so a user sees
-/// their own containers or VMs; `apps` runs them as the
-/// [`APPS_USER`] account that user apps run under (the default of
-/// `podman`), `root` shows the host's, and `both` runs the action twice and
-/// returns `{user, root}`, each `{ok, result}` or `{ok, error}`. Privileged
-/// actions always run as root. `root` and `both` are administrator-only (see
-/// `auth::authz::admin_only_field`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunAs {
-    #[default]
-    User,
-    Apps,
-    Root,
-    Both,
 }
 
 impl RunAs {

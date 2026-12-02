@@ -114,23 +114,6 @@ struct Reach {
     gateways: Vec<IpAddr>,
 }
 
-impl Reach {
-    /// Whether `now` still has one of these addresses and, if there were
-    /// default routes, one of their gateways: a kept address alone does not
-    /// help a remote administrator whose packets go through a gateway the
-    /// change dropped (a manual profile without one, or a mistyped one).
-    fn kept_in(&self, now: &Self) -> bool {
-        now.addresses
-            .iter()
-            .any(|address| self.addresses.contains(address))
-            && (self.gateways.is_empty()
-                || now
-                    .gateways
-                    .iter()
-                    .any(|gateway| self.gateways.contains(gateway)))
-    }
-}
-
 /// What a rollback needs to undo one change.
 #[derive(Debug, Clone)]
 struct Pending {
@@ -151,27 +134,6 @@ struct Pending {
     /// [`digest`] of the keyfile the change wrote, to tell whether
     /// NetworkManager's rollback rewrote it.
     written: String,
-}
-
-impl Pending {
-    const fn rollback_by(&self) -> &'static str {
-        if self.checkpoint.is_some() {
-            "networkmanager"
-        } else {
-            "tetra"
-        }
-    }
-
-    fn shown(&self) -> Value {
-        json!({
-            "confirmation_token": self.token,
-            "interface": self.interface,
-            "path": self.path,
-            "rollback_in_seconds": self.rollback_at.saturating_duration_since(Instant::now()).as_secs(),
-            "rollback_by": self.rollback_by(),
-            "checkpoint": self.checkpoint,
-        })
-    }
 }
 
 /// [`Pending`] as stored in [`PENDING_STATE`] (`0600`, root only). It holds
@@ -198,6 +160,78 @@ struct Saved {
     written: String,
     #[serde(flatten)]
     extra: Extra,
+}
+
+/// One change to apply.
+#[derive(Debug, Clone)]
+pub(super) struct Change<'a> {
+    pub interface: &'a str,
+    pub path: &'a Path,
+    pub uuid: &'a str,
+    pub contents: &'a [u8],
+    /// The profile's certificate directory ([`certs`]), pruned to
+    /// what the profile on disk names once the change settles.
+    pub certs: Option<&'a Path>,
+    /// PEM files (in `certs`) the new keyfile names, written just before
+    /// it.
+    pub pem_files: &'a [certs::PemFile],
+}
+
+/// What the rollback timer shares with [`SafeApply`].
+struct Shared {
+    host: Arc<dyn NetworkHost>,
+    pending: Mutex<Option<Pending>>,
+    /// The state file ([`PENDING_STATE`] outside tests).
+    state: PathBuf,
+}
+
+/// Applies changes and owns the (at most one) pending rollback.
+pub(super) struct SafeApply {
+    shared: Arc<Shared>,
+    /// Whether the state file was read: on first use rather than on
+    /// construction, which must not touch the host.
+    recovered: AtomicBool,
+    rollback_after: Duration,
+    settle_timeout: Duration,
+    grace: Duration,
+}
+
+impl Reach {
+    /// Whether `now` still has one of these addresses and, if there were
+    /// default routes, one of their gateways: a kept address alone does not
+    /// help a remote administrator whose packets go through a gateway the
+    /// change dropped (a manual profile without one, or a mistyped one).
+    fn kept_in(&self, now: &Self) -> bool {
+        now.addresses
+            .iter()
+            .any(|address| self.addresses.contains(address))
+            && (self.gateways.is_empty()
+                || now
+                    .gateways
+                    .iter()
+                    .any(|gateway| self.gateways.contains(gateway)))
+    }
+}
+
+impl Pending {
+    const fn rollback_by(&self) -> &'static str {
+        if self.checkpoint.is_some() {
+            "networkmanager"
+        } else {
+            "tetra"
+        }
+    }
+
+    fn shown(&self) -> Value {
+        json!({
+            "confirmation_token": self.token,
+            "interface": self.interface,
+            "path": self.path,
+            "rollback_in_seconds": self.rollback_at.saturating_duration_since(Instant::now()).as_secs(),
+            "rollback_by": self.rollback_by(),
+            "checkpoint": self.checkpoint,
+        })
+    }
 }
 
 impl Record for Saved {
@@ -258,29 +292,6 @@ impl TryFrom<Saved> for Pending {
     }
 }
 
-/// One change to apply.
-#[derive(Debug, Clone)]
-pub(super) struct Change<'a> {
-    pub interface: &'a str,
-    pub path: &'a Path,
-    pub uuid: &'a str,
-    pub contents: &'a [u8],
-    /// The profile's certificate directory ([`certs`]), pruned to
-    /// what the profile on disk names once the change settles.
-    pub certs: Option<&'a Path>,
-    /// PEM files (in `certs`) the new keyfile names, written just before
-    /// it.
-    pub pem_files: &'a [certs::PemFile],
-}
-
-/// What the rollback timer shares with [`SafeApply`].
-struct Shared {
-    host: Arc<dyn NetworkHost>,
-    pending: Mutex<Option<Pending>>,
-    /// The state file ([`PENDING_STATE`] outside tests).
-    state: PathBuf,
-}
-
 impl Shared {
     /// Record `change` in the state file. A failure only costs the
     /// recovery after a restart, so it is logged rather than returned.
@@ -326,17 +337,6 @@ impl Shared {
         self.forget();
         result
     }
-}
-
-/// Applies changes and owns the (at most one) pending rollback.
-pub(super) struct SafeApply {
-    shared: Arc<Shared>,
-    /// Whether the state file was read: on first use rather than on
-    /// construction, which must not touch the host.
-    recovered: AtomicBool,
-    rollback_after: Duration,
-    settle_timeout: Duration,
-    grace: Duration,
 }
 
 impl SafeApply {
@@ -540,7 +540,7 @@ impl SafeApply {
         self.arm_rollback(undo.token.clone(), self.timer_delay(&undo));
         *pending = Some(undo);
         drop(pending);
-        crate::agent::websocket::NETWORK_CHANGED.notify_one();
+        crate::agent::host::NETWORK_CHANGED.notify_one();
         Ok(response)
     }
 

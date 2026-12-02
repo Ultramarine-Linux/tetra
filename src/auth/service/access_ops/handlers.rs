@@ -1,10 +1,10 @@
-//! How the dashboard is reached: `access.*`, with its Caddy site, DNS-01
-//! credentials and the dashboard's `ORIGIN`.
+//! The `access.*` handlers: reading, validating, and applying access settings.
 
-use std::sync::{Arc, PoisonError};
-
-use serde_json::json;
-
+use super::caddy::CaddyPlan;
+use super::{AppliedAccess, DashboardEnv};
+#[cfg(feature = "remote-access")]
+use crate::auth::api::ErrorCode;
+use crate::auth::service::{AuthService, Caller, DASHBOARD_UNIT, error_text};
 use crate::{
     auth::{
         access::{AccessConfig, AccessRequest, AcmeChallenge},
@@ -15,27 +15,22 @@ use crate::{
     },
     prelude::*,
 };
-
-#[cfg(feature = "remote-access")]
-use crate::auth::api::ErrorCode;
-
-#[cfg(feature = "reverse-proxy")]
-use super::CADDY_UNIT;
-use super::{AuthService, Caller, DASHBOARD_UNIT, error_text};
-
-/// `caddy.service` drop-in that loads the DNS-01 environment file.
-#[cfg(feature = "reverse-proxy")]
-const CADDY_DROP_IN: &str = "caddy.service.d/50-tetra.conf";
+use serde_json::json;
+use std::sync::{Arc, PoisonError};
 
 impl AuthService {
     // --- Access ----------------------------------------------------------
 
-    pub(super) fn access_get(&self) -> ApiResult {
+    pub(in crate::auth::service) fn access_get(&self) -> ApiResult {
         let access = AccessConfig::load(&self.inner.config.access_path())?;
         Ok(json!({ "access": access, "passkeys_available": self.webauthn().is_ok() }))
     }
 
-    pub(super) fn access_set(&self, caller: &Caller, request: AccessRequest) -> ApiResult {
+    pub(in crate::auth::service) fn access_set(
+        &self,
+        caller: &Caller,
+        request: AccessRequest,
+    ) -> ApiResult {
         caller.require_setup_or_admin()?;
         let config = AccessConfig::from_request(&request, &self.inner.config.dashboard_upstream)
             .map_err(ApiError::bad_request)?;
@@ -74,14 +69,10 @@ impl AuthService {
         #[cfg(feature = "remote-access")]
         self.ensure_tailscale_port_unchanged(&config)?;
         let dns = self.dns_credentials(&config, given)?;
-        #[cfg(feature = "reverse-proxy")]
-        let caddy_files = self.render_caddy_files(&config, dns)?;
-        #[cfg(not(feature = "reverse-proxy"))]
-        drop(dns);
+        let caddy = CaddyPlan::render(self, &config, dns)?;
         let dashboard_env = self.render_dashboard_env(&origin)?;
 
-        #[cfg(feature = "reverse-proxy")]
-        let (dashboard_site, caddy_changes) = self.write_caddy_files(&caddy_files)?;
+        let caddy = caddy.write(self)?;
         config.save(&self.inner.config.access_path())?;
         *self
             .inner
@@ -92,10 +83,7 @@ impl AuthService {
         self.inner.registrations.remove_where(|_| true);
         self.inner.authentications.remove_where(|_| true);
 
-        #[cfg(feature = "reverse-proxy")]
-        let caddy = self.reload_caddy(caddy_changes);
-        #[cfg(not(feature = "reverse-proxy"))]
-        let (dashboard_site, caddy) = (Value::Null, Value::Null);
+        let (dashboard_site, caddy) = caddy.reload(self);
         let dashboard_env = self.write_dashboard_env(&dashboard_env);
         // Catalog entries' URLs depend on the access configuration.
         if let Err(error) = self.inner.launcher.refresh_public_page(Some(&config)) {
@@ -168,105 +156,6 @@ impl AuthService {
         })
     }
 
-    /// The dashboard's site and, for DNS-01, the credentials to seal and
-    /// Caddy's environment file and drop-in.
-    #[cfg(feature = "reverse-proxy")]
-    fn render_caddy_files(
-        &self,
-        config: &AccessConfig,
-        dns: Option<StoredDnsCredentials>,
-    ) -> Result<CaddyFiles, ApiError> {
-        let paths = &self.inner.config;
-        let site = config
-            .dashboard_site(
-                Some(&paths.public_dir),
-                dns.as_ref().map(|stored| &stored.credentials),
-            )
-            .and_then(|site| site.render())
-            .map_err(ApiError::bad_request)?;
-        let dns = dns
-            .map(|stored| -> Result<DnsFiles> {
-                Ok(DnsFiles {
-                    sealed: serde_json::to_vec(&stored)
-                        .context("failed to encode DNS credentials")?,
-                    env: crate::auth::dns::env_file(stored.provider, &stored.credentials),
-                    drop_in: format!(
-                        "# Managed by Tetra (access.set): DNS-01 credentials for the dashboard's\n\
-                         # certificate, referenced by the site as {{env.TETRA_DNS_*}}.\n\
-                         [Service]\n\
-                         EnvironmentFile=-{}\n",
-                        paths.caddy_env_file.display()
-                    ),
-                })
-            })
-            .transpose()?;
-        Ok(CaddyFiles { site, dns })
-    }
-
-    /// Write the dashboard's site, then seal the DNS-01 credentials and write
-    /// Caddy's environment file and drop-in, or forget them all.
-    #[cfg(feature = "reverse-proxy")]
-    fn write_caddy_files(&self, files: &CaddyFiles) -> Result<(Value, CaddyChanges), ApiError> {
-        let paths = &self.inner.config;
-        let secrets = SecretStore::new(paths.secrets_dir());
-        let drop_in = paths.systemd_dir.join(CADDY_DROP_IN);
-        let dashboard_site = crate::agent::modules::reverse_proxy::write_dashboard_site(
-            &paths.caddy_sites_dir,
-            &files.site,
-        )?;
-        let changes = if let Some(dns) = &files.dns {
-            secrets.put(self.inner.sealer.as_ref(), DNS_CREDENTIALS, &dns.sealed)?;
-            // Written with its final mode, so an unchanged file is not seen
-            // as drifted (and Caddy restarted) on every `access.set`.
-            let caddy = caddy_group()?;
-            let mode = if caddy.is_some() || !nix::unistd::geteuid().is_root() {
-                0o640
-            } else {
-                0o600
-            };
-            let env = store::replace_if_changed(&paths.caddy_env_file, dns.env.as_bytes(), mode)?;
-            share_with_caddy(&paths.caddy_env_file, caddy)?;
-            CaddyChanges {
-                env,
-                drop_in: store::replace_if_changed(&drop_in, dns.drop_in.as_bytes(), 0o644)?,
-            }
-        } else {
-            let changes = CaddyChanges {
-                env: store::remove_if_exists(&paths.caddy_env_file)?,
-                drop_in: store::remove_if_exists(&drop_in)?,
-            };
-            secrets.remove(DNS_CREDENTIALS)?;
-            changes
-        };
-        Ok((dashboard_site, changes))
-    }
-
-    /// Reload Caddy, or restart it (without waiting, as this request may be
-    /// passing through it) when its environment changed. Failures are
-    /// reported in the result.
-    #[cfg(feature = "reverse-proxy")]
-    fn reload_caddy(&self, changes: CaddyChanges) -> Value {
-        let host = &self.inner.host;
-        let mut errors = Vec::new();
-        if changes.drop_in {
-            errors.extend(error_text(host.systemctl(&["daemon-reload"])));
-        }
-        let restart = changes.env || changes.drop_in;
-        errors.extend(error_text(if restart {
-            host.systemctl(&["--no-block", "try-restart", CADDY_UNIT])
-        } else {
-            host.systemctl(&["try-reload-or-restart", CADDY_UNIT])
-        }));
-        let error = if errors.is_empty() {
-            None
-        } else {
-            let error = errors.join("; ");
-            eprintln!("access.set: Caddy did not take the new configuration: {error}");
-            Some(error)
-        };
-        json!({ "restarted": restart, "reloaded": !restart, "error": error })
-    }
-
     /// The dashboard's environment file with `ORIGIN` set to `origin` and
     /// its other lines kept.
     fn render_dashboard_env(&self, origin: &str) -> Result<DashboardEnv, ApiError> {
@@ -330,50 +219,6 @@ impl AuthService {
     }
 }
 
-/// What `access.set` did, for its result.
-struct AppliedAccess {
-    config: AccessConfig,
-    /// The dashboard's URL.
-    origin: String,
-    dashboard_site: Value,
-    caddy: Value,
-    dashboard_env: Value,
-}
-
-/// The Caddy files `access.set` writes, rendered before anything changes.
-#[cfg(feature = "reverse-proxy")]
-struct CaddyFiles {
-    site: String,
-    /// `None` without DNS-01, which removes the stored credentials.
-    dns: Option<DnsFiles>,
-}
-
-#[cfg(feature = "reverse-proxy")]
-struct DnsFiles {
-    /// [`StoredDnsCredentials`] as JSON, to seal.
-    sealed: Vec<u8>,
-    /// Caddy's environment file with the secrets.
-    env: String,
-    /// The `caddy.service` drop-in that loads it.
-    drop_in: String,
-}
-
-/// Which of Caddy's DNS-01 files `access.set` changed.
-#[cfg(feature = "reverse-proxy")]
-#[derive(Debug, Clone, Copy)]
-struct CaddyChanges {
-    env: bool,
-    drop_in: bool,
-}
-
-/// The dashboard's environment file as `access.set` will write it.
-struct DashboardEnv {
-    contents: String,
-    origin: String,
-    /// The current file's metadata, whose mode and owner are kept.
-    existing: Option<fs::Metadata>,
-}
-
 /// Atomically replace `path` with `contents` unless it already holds them,
 /// keeping the mode and (as root) the owner of `existing`, the current file:
 /// it may hold secrets for its service. A new file is `0600`. Returns whether
@@ -398,25 +243,4 @@ fn replace_keeping_owner(
         .with_context(|| format!("failed to chown `{}`", path.display()))?;
     }
     Ok(changed)
-}
-
-/// The `caddy` group, when running as root and it exists.
-#[cfg(feature = "reverse-proxy")]
-fn caddy_group() -> Result<Option<nix::unistd::Gid>> {
-    if !nix::unistd::geteuid().is_root() {
-        return Ok(None);
-    }
-    Ok(nix::unistd::Group::from_name("caddy")?.map(|group| group.gid))
-}
-
-/// Make a root-owned file readable by the `caddy` group (`root:caddy`). The
-/// caller writes it `0640` when the group exists and `0600` (root-only)
-/// otherwise; systemd reads `EnvironmentFile=` as root either way.
-#[cfg(feature = "reverse-proxy")]
-fn share_with_caddy(path: &Path, caddy: Option<nix::unistd::Gid>) -> Result<()> {
-    let Some(gid) = caddy else {
-        return Ok(());
-    };
-    nix::unistd::chown(path, Some(nix::unistd::Uid::from_raw(0)), Some(gid))
-        .with_context(|| format!("failed to chown `{}`", path.display()))
 }

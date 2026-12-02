@@ -88,8 +88,9 @@ const HOME_MODE: u32 = 0o700;
 /// Mode of directories Tetra creates below an anchor.
 const DIR_MODE: u32 = 0o755;
 
-/// Largest file [`Tree::read`] reads: manifests, companions and templates
-/// are small, and the WebSocket frame cap is the same 16 MiB.
+/// Largest file Tetra reads into memory, and the largest WebSocket message a
+/// client may send: manifests, companions, templates and configuration files
+/// are small, and a response must fit one message.
 pub const MAX_READ: u64 = 16 << 20;
 
 /// A directory tree Tetra reads and writes as root: every operation takes an
@@ -216,18 +217,7 @@ impl Tree {
         );
         // The apps home belongs to the account that runs third-party
         // containers: a planted multi-gigabyte file must not exhaust memory.
-        // Take one byte past the cap to tell "at the cap" from "over it".
-        let mut contents = Vec::new();
-        File::from(fd)
-            .take(MAX_READ.saturating_add(1))
-            .read_to_end(&mut contents)
-            .with_context(|| format!("failed to read `{}`", path.display()))?;
-        ensure!(
-            u64::try_from(contents.len()).is_ok_and(|len| len <= MAX_READ),
-            "`{}` is larger than {MAX_READ} bytes",
-            path.display()
-        );
-        Ok(contents)
+        read_bounded(File::from(fd), path)
     }
 
     /// [`read`](Self::read) as UTF-8.
@@ -680,6 +670,115 @@ fn collect_files(
     Ok(())
 }
 
+/// Read all of `reader`, the contents of `path`, refusing more than
+/// [`MAX_READ`] bytes.
+///
+/// # Errors
+/// Fails when the read fails or there is more than [`MAX_READ`] bytes.
+pub(crate) fn read_bounded<R: io::Read>(reader: R, path: &Path) -> Result<Vec<u8>> {
+    // one byte past the cap tells "at the cap" from "over it"
+    let mut contents = Vec::new();
+    reader
+        .take(MAX_READ.saturating_add(1))
+        .read_to_end(&mut contents)
+        .with_context(|| format!("failed to read `{}`", path.display()))?;
+    ensure!(
+        u64::try_from(contents.len()).is_ok_and(|len| len <= MAX_READ),
+        "`{}` is larger than {MAX_READ} bytes",
+        path.display()
+    );
+    Ok(contents)
+}
+
+/// The UTF-8 contents of the regular file `path`, at most [`MAX_READ`]
+/// bytes.
+///
+/// # Errors
+/// Fails when `path` is not a regular file, is too large or is not UTF-8.
+pub(crate) fn read_text(path: &Path) -> Result<String> {
+    let file = open_regular(path, fs::OpenOptions::new().read(true))?;
+    String::from_utf8(read_bounded(file, path)?)
+        .with_context(|| format!("`{}` is not valid UTF-8", path.display()))
+}
+
+/// Replace `path` with `contents` unless `dry_run`. Writes in place so the
+/// file keeps its owner, mode and SELinux label.
+///
+/// # Errors
+/// Fails when `path` is not a regular file or the write fails.
+pub(crate) fn write_text(path: &Path, contents: &str, dry_run: bool) -> Result<()> {
+    if !dry_run {
+        let mut file = open_regular(path, fs::OpenOptions::new().write(true).create(true))?;
+        file.set_len(0)
+            .and_then(|()| file.write_all(contents.as_bytes()))
+            .with_context(|| format!("failed to write `{}`", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Open `path` only if it is a regular file. `O_NONBLOCK`, so a FIFO fails
+/// instead of blocking the agent's one-at-a-time dispatch queue forever; a
+/// device such as `/dev/zero` is refused before it fills memory.
+fn open_regular(path: &Path, options: &mut fs::OpenOptions) -> Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = options
+        .custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits())
+        .open(path)
+        .with_context(|| format!("failed to open `{}`", path.display()))?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "`{}` is not a regular file",
+        path.display()
+    );
+    Ok(file)
+}
+
+/// Join `name` onto `base`, rejecting absolute paths or any component that
+/// would escape `base` (`..`, Windows prefixes).
+///
+/// This is the guard against path-traversal in module payloads — e.g. a
+/// Quadlet filename from the dashboard can't reach outside the Quadlet scan
+/// directory by sending `../../../etc/passwd`.
+///
+/// # Errors
+/// An error is returned if `name` is absolute or contains any parent-directory
+pub fn safe_join(base: &Path, name: &str) -> Result<PathBuf> {
+    let path = Path::new(name);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
+    {
+        bail!("path `{name}` must be relative and stay within the base directory");
+    }
+
+    Ok(base.join(path))
+}
+
+/// Atomically write `contents` to `relative` under `base` with `mode`.
+///
+/// Parent directories are created for nested paths. The path must stay inside
+/// `base`, and is resolved from `base`'s descriptor without following a
+/// symlink ([`Tree`]), so a planted link is never
+/// followed. Nothing is written on a dry run; the path is returned either way.
+///
+/// # Errors
+/// Fails when the path escapes `base` or contains a symlink, or the write
+/// fails.
+pub fn write_under(
+    base: &Path,
+    relative: &str,
+    contents: &[u8],
+    mode: u32,
+    dry_run: bool,
+) -> Result<PathBuf> {
+    let path = safe_join(base, relative)?;
+    if !dry_run {
+        Tree::trusted(base).write(&path, contents, mode)?;
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -688,6 +787,27 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn safe_join_rejects_paths_that_escape_base() {
+        let base = Path::new("/tmp/base");
+        assert_eq!(
+            safe_join(base, "unit.container").unwrap(),
+            base.join("unit.container")
+        );
+        safe_join(base, "../unit.container").unwrap_err();
+        safe_join(base, "/tmp/unit.container").unwrap_err();
+    }
+
+    #[test]
+    fn text_writes_honor_dry_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("managed.conf");
+        write_text(&path, "dry run", true).unwrap();
+        assert!(!path.exists());
+        write_text(&path, "written", false).unwrap();
+        assert_eq!(read_text(&path).unwrap(), "written");
+    }
 
     #[test]
     fn reads_are_capped() {

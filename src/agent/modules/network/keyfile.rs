@@ -62,6 +62,31 @@ trait Family: Copy + Display + Eq + Hash {
     }
 }
 
+/// A family's `method` as it appears in a `network.configure` payload.
+trait Method: Copy {
+    /// The NetworkManager `method=` value.
+    fn keyword(self) -> &'static str;
+    fn is_manual(self) -> bool;
+    /// Whether the method obtains routable addresses on its own.
+    fn is_dynamic(self) -> bool;
+    /// Whether static DNS servers make sense with this method.
+    fn allows_dns(self) -> bool;
+}
+
+/// Where a profile's 802.1X certificate and key paths may point.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CertRoots<'a> {
+    /// The host's certificate store ([`PKI_DIR`]).
+    pub pki: &'a Path,
+    /// Where Tetra stores PEM contents, one directory per profile
+    /// ([`super::certs::CERTS_DIR`], inside `pki` except in tests). Each
+    /// directory is pruned to what its own profile names, so a path in it
+    /// is only accepted for that profile.
+    pub tetra: &'a Path,
+    /// The profile being validated, which names its directory in `tetra`.
+    pub profile: &'a str,
+}
+
 impl Family for Ipv4Addr {
     const LABEL: &'static str = "ipv4";
     const MAX_PREFIX: u8 = 32;
@@ -93,17 +118,6 @@ impl Family for Ipv6Addr {
     fn ip(self) -> IpAddr {
         IpAddr::V6(self)
     }
-}
-
-/// A family's `method` as it appears in a `network.configure` payload.
-trait Method: Copy {
-    /// The NetworkManager `method=` value.
-    fn keyword(self) -> &'static str;
-    fn is_manual(self) -> bool;
-    /// Whether the method obtains routable addresses on its own.
-    fn is_dynamic(self) -> bool;
-    /// Whether static DNS servers make sense with this method.
-    fn allows_dns(self) -> bool;
 }
 
 impl Method for Ipv4Method {
@@ -156,20 +170,6 @@ impl Method for Ipv6Method {
 #[must_use]
 pub(super) fn connection_name(request: &NetworkConfigureRequest) -> &str {
     request.name.as_deref().unwrap_or(&request.interface)
-}
-
-/// Where a profile's 802.1X certificate and key paths may point.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CertRoots<'a> {
-    /// The host's certificate store ([`PKI_DIR`]).
-    pub pki: &'a Path,
-    /// Where Tetra stores PEM contents, one directory per profile
-    /// ([`super::certs::CERTS_DIR`], inside `pki` except in tests). Each
-    /// directory is pruned to what its own profile names, so a path in it
-    /// is only accepted for that profile.
-    pub tetra: &'a Path,
-    /// The profile being validated, which names its directory in `tetra`.
-    pub profile: &'a str,
 }
 
 impl CertRoots<'_> {

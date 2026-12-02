@@ -14,14 +14,13 @@ mod common;
 
 use std::os::unix::fs::PermissionsExt;
 
-use common::{Oobe, access_set, call, fails, fresh, ok, setup_session, setup_token};
+use common::{
+    Oobe, StubUsers, access_set, call, fails, fresh, fresh_with_dispatcher, ok, setup_session,
+    setup_token,
+};
 use serde_json::{Value, json};
 use tetra::{
-    agent::{
-        Dispatcher,
-        module_support::{ModuleInfo, ModuleStatus},
-        modules::Mod,
-    },
+    agent::Dispatcher,
     auth::{
         AuthService,
         api::{ErrorCode, Response},
@@ -43,14 +42,7 @@ async fn dispatch_on(
     action: &str,
     payload: Value,
 ) -> Response {
-    call(
-        service,
-        Oobe,
-        Some(token),
-        "module.dispatch",
-        json!({"module": module, "action": action, "payload": payload}),
-    )
-    .await
+    common::dispatch(service, Oobe, token, module, action, payload).await
 }
 
 async fn dispatch(
@@ -89,8 +81,7 @@ async fn add_admin(host: &TestHost, token: &str, name: &str) -> Response {
 
 #[tokio::test]
 async fn the_setup_session_is_denied_every_action_not_on_the_allowlist() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
 
     let mut actions: Vec<(String, String)> = Dispatcher::full()
@@ -167,8 +158,7 @@ async fn the_setup_session_is_denied_every_action_not_on_the_allowlist() {
 
 #[tokio::test]
 async fn the_setup_session_may_run_the_new_oobe_actions() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let (token, session) = setup_session(&host).await;
     host.record_setup_account(&session, "admin").unwrap();
     for (module, action, payload) in [
@@ -240,8 +230,7 @@ async fn the_setup_session_may_run_the_new_oobe_actions() {
 
 #[tokio::test]
 async fn add_admin_is_only_for_the_first_administrator() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let (token, session) = setup_session(&host).await;
     host.record_setup_account(&session, "admin").unwrap();
     let response = add_admin(&host, &token, "admin").await;
@@ -265,8 +254,7 @@ async fn add_admin_is_only_for_the_first_administrator() {
 
 #[tokio::test]
 async fn add_admin_only_promotes_accounts_the_setup_session_created() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let (token, session) = setup_session(&host).await;
     // Accounts that existed before setup: the installer's user, a service
     // account, root. None is an administrator yet.
@@ -288,8 +276,7 @@ async fn add_admin_only_promotes_accounts_the_setup_session_created() {
 
 #[tokio::test]
 async fn the_setup_session_only_sets_up_accounts_it_created() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let (token, session) = setup_session(&host).await;
     // An administrator Readymade created, and root.
     host.accounts.add("admin", 1001, &["ultramarine-admin"]);
@@ -349,36 +336,12 @@ async fn the_setup_session_only_sets_up_accounts_it_created() {
     assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden);
 }
 
-/// A `users` module that pretends to run `useradd`: `create` fails for
-/// `taken`, everything else succeeds.
-struct StubUsers;
-
-impl Mod for StubUsers {
-    fn info(&self) -> ModuleInfo {
-        ModuleInfo {
-            name: "users",
-            feature: "users",
-            description: "Stub users module",
-            status: ModuleStatus::Available,
-            actions: &["create", "set_password"],
-            privileged_actions: &[],
-        }
-    }
-
-    fn handle(&self, action: &str, payload: Value, _user: Option<&str>) -> anyhow::Result<Value> {
-        if action == "create" && payload["name"] == "taken" {
-            anyhow::bail!("useradd: user 'taken' already exists");
-        }
-        Ok(json!({ "action": action }))
-    }
-}
-
 #[tokio::test]
 async fn a_successful_users_create_makes_the_account_the_sessions() {
-    let dir = tempfile::tempdir().unwrap();
-    let host =
-        TestHost::with_dispatcher(dir.path(), |dispatcher| dispatcher.with_module(StubUsers))
-            .unwrap();
+    // pretends `useradd` already has a `taken` account
+    let users =
+        StubUsers::failing_when(|action, payload| action == "create" && payload["name"] == "taken");
+    let host = fresh_with_dispatcher(|dispatcher| dispatcher.with_module(users));
     let (token, _) = setup_session(&host).await;
     let create =
         |name: &'static str| dispatch(&host, &token, "users", "create", json!({"name": name}));
@@ -402,8 +365,7 @@ async fn a_successful_users_create_makes_the_account_the_sessions() {
 
 #[tokio::test]
 async fn the_setup_session_may_not_choose_a_home_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     let response = dispatch(
         &host,
@@ -418,8 +380,7 @@ async fn the_setup_session_may_not_choose_a_home_directory() {
 
 #[tokio::test]
 async fn one_noisy_address_is_throttled_before_the_global_counter() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let redeem = |code: &str, addr: &str| {
         call(
@@ -472,8 +433,7 @@ async fn ports_and_unparseable_addresses_do_not_dodge_the_address_throttle() {
         ],
         ["not an address", "x1", "x2", "x3"],
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let host = fresh(dir.path());
+        let host = fresh();
         host.service.publish_setup_code().unwrap();
         let redeem = |addr: &str| {
             call(
@@ -499,8 +459,7 @@ async fn ports_and_unparseable_addresses_do_not_dodge_the_address_throttle() {
 #[tokio::test]
 async fn the_oobe_is_served_through_caddy_until_setup_completes() {
     use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     host.service.publish_setup_code().unwrap();
     let site = std::fs::read_to_string(host.config.caddy_sites_dir.join(SETUP_SITE_FILE)).unwrap();
     assert!(site.contains(
@@ -517,8 +476,7 @@ async fn the_oobe_is_served_through_caddy_until_setup_completes() {
 
 #[tokio::test]
 async fn setup_code_output_can_show_the_internal_ca_fingerprint() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     assert_eq!(host.service.internal_ca_fingerprint(), None);
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(vec!["Caddy Local Authority".into()])
@@ -544,8 +502,7 @@ async fn setup_code_output_can_show_the_internal_ca_fingerprint() {
 #[tokio::test]
 async fn setup_complete_hands_over_to_the_dashboard() {
     use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     let response = access_set(
         &host,
@@ -618,8 +575,7 @@ async fn setup_complete_hands_over_to_the_dashboard() {
 #[tokio::test]
 async fn a_restart_finishes_a_handoff_its_timer_did_not() {
     use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let site = host.config.caddy_sites_dir.join(SETUP_SITE_FILE);
     let token = setup_token(&host).await;
     host.service.publish_setup_code().unwrap();
@@ -659,8 +615,7 @@ async fn a_restart_finishes_a_handoff_its_timer_did_not() {
 
 #[tokio::test]
 async fn a_failed_dashboard_start_is_reported_but_setup_stays_complete() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     host.accounts.add("admin", 1001, &["wheel"]);
     host.host
@@ -687,8 +642,7 @@ async fn a_failed_dashboard_start_is_reported_but_setup_stays_complete() {
 
 #[tokio::test]
 async fn a_failed_session_revocation_does_not_stop_the_handoff() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     host.accounts.add("admin", 1001, &["wheel"]);
     // The session file can no longer be replaced.
@@ -725,8 +679,7 @@ async fn a_failed_session_revocation_does_not_stop_the_handoff() {
 
 #[tokio::test]
 async fn completing_setup_from_the_console_stops_the_oobe_right_away() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     host.service.publish_setup_code().unwrap();
     host.accounts.add("admin", 1001, &["wheel"]);
     host.host.clear();
@@ -746,8 +699,7 @@ async fn completing_setup_from_the_console_stops_the_oobe_right_away() {
 
 #[tokio::test]
 async fn finishing_the_handoff_tolerates_a_missing_oobe_unit() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     host.service.publish_setup_code().unwrap();
     host.accounts.add("admin", 1001, &["wheel"]);
     let oobe = "systemctl disable --now ultramarine-server-oobe.service";
@@ -774,8 +726,7 @@ async fn finishing_the_handoff_tolerates_a_missing_oobe_unit() {
 #[tokio::test]
 async fn a_failed_oobe_stop_keeps_the_site_so_a_restart_retries() {
     use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let site = host.config.caddy_sites_dir.join(SETUP_SITE_FILE);
     host.service.publish_setup_code().unwrap();
     host.accounts.add("admin", 1001, &["wheel"]);
@@ -850,8 +801,7 @@ fn dns_request() -> Value {
 
 #[tokio::test]
 async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     host.host.clear();
     let result = access_set(&host, &token, dns_request())
@@ -913,8 +863,7 @@ async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
 
 #[tokio::test]
 async fn stored_dns_credentials_are_reused_and_forgotten_with_dns_01() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     let request = dns_request();
     assert!(access_set(&host, &token, request.clone()).await.ok);
@@ -963,11 +912,10 @@ async fn stored_dns_credentials_are_reused_and_forgotten_with_dns_01() {
 
 #[tokio::test]
 async fn invalid_dns_credentials_are_refused_before_anything_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     assert!(access_set(&host, &token, dns_request()).await.ok);
-    let before = read_tree(dir.path());
+    let before = read_tree(host.path());
     host.host.clear();
 
     let with_credentials = |credentials: Value| {
@@ -997,17 +945,16 @@ async fn invalid_dns_credentials_are_refused_before_anything_changes() {
         assert!(!error.message.contains(DNS_TOKEN), "{}", error.message);
     }
     // Nothing was written, sealed, forgotten or reloaded.
-    assert_eq!(read_tree(dir.path()), before);
+    assert_eq!(read_tree(host.path()), before);
     assert_eq!(host.host.calls(), Vec::<String>::new());
 }
 
 #[tokio::test]
 async fn a_dashboard_env_failure_is_reported_after_the_access_change() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut host = fresh(dir.path());
+    let mut host = fresh();
     // A name the file can be read under, but whose temporary file for the
     // atomic replace is too long, so only the write fails (even as root).
-    host.config.dashboard_env_file = dir.path().join("e".repeat(240));
+    host.config.dashboard_env_file = host.path().join("e".repeat(240));
     std::fs::write(
         &host.config.dashboard_env_file,
         "ORIGIN=https://old.example.com\n",
@@ -1052,8 +999,7 @@ async fn a_dashboard_env_failure_is_reported_after_the_access_change() {
 
 #[tokio::test]
 async fn access_set_writes_the_dashboard_origin() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     let env = &host.config.dashboard_env_file;
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
@@ -1118,8 +1064,7 @@ async fn access_set_writes_the_dashboard_origin() {
 
 #[tokio::test]
 async fn the_port_tailscale_forwards_cannot_change_under_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = fresh(dir.path());
+    let host = fresh();
     let token = setup_token(&host).await;
     let request = |port: u16| json!({"mode": "ip", "hostname": "192.0.2.10", "port": port});
     assert!(access_set(&host, &token, request(8443)).await.ok);

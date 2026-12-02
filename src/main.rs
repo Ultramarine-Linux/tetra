@@ -8,26 +8,33 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::Parser as _;
 use tokio::sync::watch;
 
+mod cli;
+
+use cli::{
+    AgentConnectCli, AgentDispatchCli, AgentServeCli, AuthCommand, Cli, Commands, ConsolePaths,
+    DaemonArgs, RenderCli, ResetSecondFactorCli, SetupCodeCli, SetupCommand, SetupCompleteCli,
+};
+#[cfg(feature = "dev-listener")]
+use cli::{AgentWsServeCli, DevClient};
 use tetra::{
     agent::{
         AgentCommand, Dispatcher, apps_account,
-        config::{self, RuntimeConfig},
+        config::RuntimeConfig,
         identity::{HostIdentity, public_key_fingerprint},
         local_protocol::LocalServer,
         local_socket,
         peer::{self, PeerPolicy},
         queue::{DEFAULT_QUEUE_CAPACITY, DispatchQueue},
         remote,
-        shell::{self, ShellServer},
+        shell::ShellServer,
         transport::TransportConfig,
         websocket::WebSocketAgentConfig,
     },
     auth::{
         self, AuthConfig, AuthService, Backends,
-        access::DEFAULT_DASHBOARD_UPSTREAM,
         accounts::{DEFAULT_EXCLUDED, LoginPolicy, SystemAccounts},
         audit::{self as action_log, AuditLog},
         clock::SystemClock,
@@ -35,323 +42,23 @@ use tetra::{
         pam::{self as tetra_pam, LibPam},
         seal::SystemdCreds,
     },
-    catalog::{RenderOptions, RenderedResource, WriteRendered as _},
-    enrollment::{self, store::DEFAULT_ENROLLMENT_DIR, store::Enrollment},
+    catalog::FileRender,
+    enrollment::{self, store::Enrollment},
 };
 
-/// Tetra CLI entry point.
-///
-/// The binary has two broad modes, exposed as subcommands:
-///
-/// - **Recipe rendering** (`render`) — pure local tooling that turns a YAML
-///   recipe + Tera templates into container unit and companion files. No agent
-///   backend, no transport.
-/// - **Agent** (`agent-serve`, `agent-dispatch`, `agent-connect`,
-///   `agent-ws-serve`) — the same dispatcher exposed through different
-///   surfaces: the local Unix socket daemon, a one-shot CLI, an outbound WSS
-///   control-plane connection, and (with the `dev-listener` feature) the
-///   daemon serving its session protocol on loopback TCP instead of the
-///   socket.
-#[derive(Debug, Parser)]
-#[command(
-    author,
-    version,
-    about = "Tetra agent and recipe tooling for managing hosts"
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Commands,
-}
+/// How often in-memory session activity is written to disk.
+const SESSION_FLUSH_INTERVAL: Duration = Duration::from_mins(1);
 
-#[derive(Debug, Subcommand)]
-enum Commands {
-    /// Render a Tetra app recipe into container unit files with Tera templates.
-    Render(RenderCli),
-
-    /// Run the host agent daemon, serving local clients over a Unix socket.
-    AgentServe(AgentServeCli),
-
-    /// Dispatch one agent command envelope from stdin locally, as root and without authorization.
-    AgentDispatch(AgentDispatchCli),
-
-    /// Connect the local agent backend to an outbound WSS control plane.
-    AgentConnect(AgentConnectCli),
-
-    /// Run the host agent daemon, serving the local session protocol on a
-    /// loopback TCP port instead of the Unix socket (development only).
+/// Where the daemon serves local clients.
+enum Listener {
+    /// The Unix socket, identifying clients by their peer credentials.
+    Socket { path: PathBuf, peers: PeerPolicy },
+    /// Loopback TCP, every connection taken to be one client.
     #[cfg(feature = "dev-listener")]
-    AgentWsServe(AgentWsServeCli),
-
-    /// Enroll this host for outbound remote control (requires remote.enabled).
-    Enroll(EnrollCli),
-
-    /// Remove this host's remote-control certificate and controller record.
-    Unenroll(UnenrollCli),
-
-    /// Console recovery for dashboard logins (root only).
-    #[command(subcommand)]
-    Auth(AuthCommand),
-
-    /// First-boot setup: show the setup code, or finish setup (root only).
-    #[command(subcommand)]
-    Setup(SetupCommand),
-}
-
-#[derive(Debug, Subcommand)]
-enum SetupCommand {
-    /// Publish the setup code to the console and print it.
-    Code(SetupCodeCli),
-    /// Finish setup without the OOBE, on a host that already has an eligible
-    /// administrator (upgrades, development machines).
-    Complete(SetupCompleteCli),
-    /// Stop the OOBE after setup completed (run by the transient timer that
-    /// `setup.complete` starts).
-    #[command(hide = true)]
-    FinishHandoff(SetupCompleteCli),
-}
-
-#[derive(Debug, Parser)]
-struct SetupCompleteCli {
-    #[command(flatten)]
-    paths: ConsolePaths,
-}
-
-/// Where a console setup command finds Tetra's state and Caddy's sites; the
-/// same options as `agent-serve`.
-#[derive(Debug, clap::Args)]
-struct ConsolePaths {
-    /// Tetra state directory.
-    #[arg(long, env = "TETRA_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
-    state_dir: PathBuf,
-
-    /// Caddy site directory for the OOBE's and the dashboard's sites.
-    #[arg(long, env = "TETRA_CADDY_SITES_DIR", default_value = auth::service::CADDY_SITES_DIR)]
-    caddy_sites_dir: PathBuf,
-}
-
-#[derive(Debug, Subcommand)]
-enum AuthCommand {
-    /// Remove a user's TOTP and recovery codes and log out all their sessions.
-    #[command(name = "reset-2fa")]
-    ResetSecondFactor(ResetSecondFactorCli),
-}
-
-#[derive(Debug, Parser)]
-struct ResetSecondFactorCli {
-    /// Account name.
-    user: String,
-
-    /// Also remove the user's passkeys.
-    #[arg(long)]
-    passkeys: bool,
-
-    /// Tetra state directory.
-    #[arg(long, env = "TETRA_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
-    state_dir: PathBuf,
-}
-
-#[derive(Debug, Parser)]
-struct SetupCodeCli {
-    /// Do not print the code. It is always written to /run/tetra/setup-code
-    /// and the getty banner (run at boot by tetra-setup-code.service).
-    #[arg(long)]
-    publish: bool,
-
-    /// Print `{"code": ..., "ca_fingerprint": ...}` instead of plain lines.
-    #[arg(long, conflicts_with = "publish")]
-    json: bool,
-
-    #[command(flatten)]
-    paths: ConsolePaths,
-}
-
-#[derive(Debug, Parser)]
-struct RenderCli {
-    /// Tetra recipe YAML.
-    recipe: PathBuf,
-
-    /// User values YAML for recipe parameters.
-    #[arg(short, long)]
-    values: Option<PathBuf>,
-
-    /// Directory containing Tera templates referenced by the recipe.
-    #[arg(short, long, value_name = "DIR")]
-    templates_dir: PathBuf,
-
-    /// Directory where rendered files should be written.
-    #[arg(short, long, value_name = "DIR")]
-    output_dir: Option<PathBuf>,
-
-    /// Print rendered resources instead of writing them.
-    #[arg(long)]
-    dry_run: bool,
-}
-
-#[derive(Debug, Parser)]
-struct AgentDispatchCli {
-    /// JSON command envelope to dispatch. Reads stdin when omitted.
-    command: Option<PathBuf>,
-}
-
-#[derive(Debug, Parser)]
-struct AgentServeCli {
-    #[command(flatten)]
-    daemon: DaemonArgs,
-
-    /// Unix socket to bind when not started by systemd socket activation.
-    #[arg(long, env = "TETRA_SOCKET", default_value = local_socket::DEFAULT_SOCKET_PATH)]
-    socket: PathBuf,
-
-    /// Account whose UID identifies the dashboard on the local socket.
-    #[arg(long, env = "TETRA_DASHBOARD_USER", default_value = peer::DEFAULT_DASHBOARD_USER)]
-    dashboard_user: String,
-
-    /// Account whose UID identifies the server OOBE on the local socket.
-    #[arg(long, env = "TETRA_OOBE_USER", default_value = peer::DEFAULT_OOBE_USER)]
-    oobe_user: String,
-}
-
-/// Options of the daemon shared by `agent-serve` and `agent-ws-serve`.
-#[derive(Debug, clap::Args)]
-struct DaemonArgs {
-    /// Runtime config (`remote.enabled`, ...). Re-read on SIGHUP.
-    #[arg(long, env = "TETRA_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
-    config: PathBuf,
-
-    /// Mutable identity directory. Defaults to /var/lib/tetra/identity.
-    #[arg(long, default_value = "/var/lib/tetra/identity")]
-    identity_dir: PathBuf,
-
-    /// Root-only state directory for credentials, grants and sessions.
-    #[arg(long, env = "TETRA_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
-    state_dir: PathBuf,
-
-    /// PAM service used to verify dashboard passwords.
-    #[arg(long, default_value = tetra_pam::DEFAULT_SERVICE)]
-    pam_service: String,
-
-    /// PAM service the web shell's sessions run (account and session
-    /// stacks), as the transient unit's `PAMName=`.
-    #[arg(long, env = "TETRA_SHELL_PAM_SERVICE", default_value = shell::pty::DEFAULT_PAM_SERVICE)]
-    shell_pam_service: String,
-
-    /// Caddy site directory where `access.set` writes the dashboard site
-    /// (terra-caddy's Caddyfile imports `Caddyfile.d/*.caddyfile`).
-    #[arg(long, env = "TETRA_CADDY_SITES_DIR", default_value = auth::service::CADDY_SITES_DIR)]
-    caddy_sites_dir: PathBuf,
-
-    /// Where the dashboard container listens, used for the dashboard's Caddy
-    /// site when `access.set` does not name one. Must match the dashboard
-    /// Quadlet's published port.
-    #[arg(long, env = "TETRA_DASHBOARD_UPSTREAM", default_value = DEFAULT_DASHBOARD_UPSTREAM)]
-    dashboard_upstream: String,
-
-    /// Directory of the launcher's public page, which the dashboard's Caddy
-    /// site serves under `/public/`. Must be readable by Caddy.
-    #[arg(long, default_value = auth::launcher::DEFAULT_PUBLIC_DIR)]
-    public_dir: PathBuf,
-
-    /// Remote-control enrollment written by `tetra enroll`.
-    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
-    enrollment_dir: PathBuf,
-}
-
-/// `agent-ws-serve`: the daemon on loopback TCP. TCP has no peer
-/// credentials, so every connection is taken to be `--client`.
-#[cfg(feature = "dev-listener")]
-#[derive(Debug, Parser)]
-struct AgentWsServeCli {
-    #[command(flatten)]
-    daemon: DaemonArgs,
-
-    /// Loopback address to listen on. Non-loopback addresses are refused.
-    #[arg(long, default_value = tetra::agent::dev_listener::DEFAULT_LISTEN)]
-    listen: std::net::SocketAddr,
-
-    /// The client every connection is treated as. Development only: any
-    /// local process that can reach the port gets this client's access.
-    #[arg(long, value_enum, default_value_t = DevClient::Dashboard)]
-    client: DevClient,
-}
-
-#[cfg(feature = "dev-listener")]
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-enum DevClient {
-    Dashboard,
-    Oobe,
-}
-
-#[derive(Debug, Parser)]
-struct EnrollCli {
-    /// Controller base URL that serves the enrollment API.
-    #[arg(long, env = "TETRA_DASHBOARD_URL")]
-    dashboard_url: Option<String>,
-
-    /// Display name for this host on the controller.
-    #[arg(long)]
-    display_name: Option<String>,
-
-    /// Write device authorization details to this file as soon as they are created.
-    #[arg(long)]
-    approval_file: Option<PathBuf>,
-
-    /// Browser-reachable base URL to use when printing the approval link.
-    #[arg(long)]
-    verification_url: Option<String>,
-
-    /// Runtime config; enrollment refuses to run unless `remote.enabled` is true.
-    #[arg(long, env = "TETRA_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
-    config: PathBuf,
-
-    /// Root-only directory for the client key, certificate and controller record.
-    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
-    enrollment_dir: PathBuf,
-
-    #[arg(long)]
-    hostname: Option<String>,
-
-    /// Permit a plaintext controller URL and invalid controller TLS (development only).
-    #[arg(long)]
-    insecure: bool,
-
-    /// Do not call systemctl after approval (useful in containers and OOBE).
-    #[arg(long)]
-    skip_service: bool,
-}
-
-#[derive(Debug, Parser)]
-struct UnenrollCli {
-    /// Directory written by `tetra enroll`.
-    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
-    enrollment_dir: PathBuf,
-
-    /// Do not reload tetra.service after removing the enrollment.
-    #[arg(long)]
-    skip_service: bool,
-}
-
-#[derive(Debug, Parser)]
-struct AgentConnectCli {
-    /// JSON transport config containing `control_plane_url` and optional TLS
-    /// paths. Defaults to the enrollment.
-    #[arg(short, long, value_name = "FILE")]
-    config: Option<PathBuf>,
-
-    /// Stable control-plane host id for this agent. Defaults to the enrollment.
-    #[arg(long, env = "TETRA_HOST_ID")]
-    host_id: Option<String>,
-
-    /// Remote-control enrollment written by `tetra enroll`.
-    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
-    enrollment_dir: PathBuf,
-
-    /// Reconnect with exponential backoff when the control-plane session closes.
-    #[arg(long, default_value_t = true)]
-    reconnect: bool,
-
-    /// Runtime config whose `remote.enabled` gates this connection. Re-read on SIGHUP.
-    #[arg(long, env = "TETRA_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
-    runtime_config: PathBuf,
+    Tcp {
+        listener: tokio::net::TcpListener,
+        client: auth::sessions::ClientKind,
+    },
 }
 
 #[tokio::main]
@@ -369,20 +76,7 @@ async fn main() -> Result<()> {
         Commands::AgentConnect(cli) => agent_connect(cli).await,
         #[cfg(feature = "dev-listener")]
         Commands::AgentWsServe(cli) => Box::pin(agent_ws_serve(cli)).await,
-        Commands::Enroll(cli) => {
-            enrollment::run(enrollment::Options {
-                dashboard_url: cli.dashboard_url,
-                display_name: cli.display_name,
-                approval_file: cli.approval_file,
-                verification_url: cli.verification_url,
-                runtime_config: cli.config,
-                enrollment_dir: cli.enrollment_dir,
-                hostname: cli.hostname,
-                insecure: cli.insecure,
-                skip_service: cli.skip_service,
-            })
-            .await
-        }
+        Commands::Enroll(options) => enrollment::run(options).await,
         Commands::Unenroll(cli) => enrollment::unenroll(&enrollment::UnenrollOptions {
             enrollment_dir: cli.enrollment_dir,
             skip_service: cli.skip_service,
@@ -504,13 +198,26 @@ fn setup_code(cli: SetupCodeCli) -> Result<()> {
 }
 
 fn render(cli: RenderCli) -> Result<()> {
-    let resources = RenderedResource::from_files(&RenderOptions {
+    if let Some(output_dir) = &cli.output_dir
+        && !cli.dry_run
+    {
+        fs::create_dir_all(output_dir).with_context(|| {
+            format!(
+                "failed to create output directory `{}`",
+                output_dir.display()
+            )
+        })?;
+    }
+    let (resources, _) = FileRender {
         recipe_path: cli.recipe,
-        values_path: cli.values,
         templates_dir: cli.templates_dir,
+        source: None,
+        allow_unpinned_images: false,
+        values_path: cli.values,
         output_dir: cli.output_dir,
         dry_run: cli.dry_run,
-    })?;
+    }
+    .render()?;
 
     // In dry-run mode the renderer already skipped writes; print each resource
     // to stdout with a `--- filename` separator so the caller can preview what
@@ -561,7 +268,7 @@ async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
 #[cfg(feature = "reverse-proxy")]
 fn migrate_legacy_proxy_sites() {
     use std::path::Path;
-    use tetra::agent::{module_support::run_command_output_as, modules::reverse_proxy};
+    use tetra::agent::{host_command::run_command_output_as, modules::reverse_proxy};
 
     let legacy = Path::new(reverse_proxy::LEGACY_CONFIG_DIR);
     let sites_dir = Path::new(reverse_proxy::DEFAULT_CONFIG_DIR);
@@ -583,24 +290,8 @@ fn migrate_legacy_proxy_sites() {
     }
 }
 
-/// How often in-memory session activity is written to disk.
-const SESSION_FLUSH_INTERVAL: Duration = Duration::from_mins(1);
-
-/// Where the daemon serves local clients.
-enum Listener {
-    /// The Unix socket, identifying clients by their peer credentials.
-    Socket { path: PathBuf, peers: PeerPolicy },
-    /// Loopback TCP, every connection taken to be one client.
-    #[cfg(feature = "dev-listener")]
-    Tcp {
-        listener: tokio::net::TcpListener,
-        client: auth::sessions::ClientKind,
-    },
-}
-
 async fn agent_serve(cli: AgentServeCli) -> Result<()> {
-    let hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
-        .context("failed to install the SIGHUP handler")?;
+    let hangup = hangup_signal()?;
     let listener = Listener::Socket {
         path: cli.socket,
         peers: PeerPolicy::from_users(&cli.dashboard_user, &cli.oobe_user),
@@ -610,8 +301,7 @@ async fn agent_serve(cli: AgentServeCli) -> Result<()> {
 
 #[cfg(feature = "dev-listener")]
 async fn agent_ws_serve(cli: AgentWsServeCli) -> Result<()> {
-    let hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
-        .context("failed to install the SIGHUP handler")?;
+    let hangup = hangup_signal()?;
     let client = match cli.client {
         DevClient::Dashboard => auth::sessions::ClientKind::Dashboard,
         DevClient::Oobe => auth::sessions::ClientKind::Oobe,
@@ -619,6 +309,11 @@ async fn agent_ws_serve(cli: AgentWsServeCli) -> Result<()> {
     let listener = tetra::agent::dev_listener::bind(cli.listen).await?;
     let listener = Listener::Tcp { listener, client };
     Box::pin(run_daemon(cli.daemon, listener, hangup)).await
+}
+
+fn hangup_signal() -> Result<tokio::signal::unix::Signal> {
+    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+        .context("failed to install the SIGHUP handler")
 }
 
 async fn run_daemon(
@@ -697,8 +392,7 @@ async fn run_daemon(
 }
 
 async fn agent_connect(cli: AgentConnectCli) -> Result<()> {
-    let hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
-        .context("failed to install the SIGHUP handler")?;
+    let hangup = hangup_signal()?;
     anyhow::ensure!(
         RuntimeConfig::load(&cli.runtime_config)?.remote.enabled,
         "remote control is disabled; set remote.enabled to true in `{}`",

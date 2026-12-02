@@ -590,7 +590,7 @@ reach hosts inline through `render_inline`):
 
 ```json
 {
-  "recipe_path": "schema.yaml",
+  "recipe_path": "tests/fixtures/schema.yaml",
   "templates_dir": "/srv/recipes/templates",
   "values_path": "examples/nextcloud.values.yaml",
   "output_dir": "./quadlets",
@@ -678,7 +678,7 @@ can be granted.
 
 ```json
 {
-  "recipe_path": "schema.yaml",
+  "recipe_path": "tests/fixtures/schema.yaml",
   "values": {
     "domain": "cloud.example.test"
   }
@@ -2307,7 +2307,7 @@ disables it and removes the drop-in and the sealed token; as with
   "module": "recipes",
   "action": "render",
   "payload": {
-    "recipe_path": "schema.yaml",
+    "recipe_path": "tests/fixtures/schema.yaml",
     "templates_dir": "/srv/recipes/templates",
     "values_path": "examples/nextcloud.values.yaml",
     "dry_run": true

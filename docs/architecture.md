@@ -13,7 +13,7 @@ tetra/
 │   ├── main.rs           # CLI entry point (subcommands, argument parsing)
 │   ├── lib.rs            # Public API: agent, auth, catalog, enrollment, types
 │   ├── prelude.rs        # The few imports nearly every file needs (anyhow, serde, Value, Path, fs, io)
-│   ├── catalog.rs        # Re-exports `tetra-recipe`; writes rendered files (`WriteRendered`)
+│   ├── catalog.rs        # Re-exports `tetra-recipe`; renders on-disk recipes and writes them (`FileRender`)
 │   ├── types/            # Shared module payload types (serde), one file per module area
 │   ├── auth/             # Login, sessions, authorization (see auth-protocol.md)
 │   │   ├── service/      # AuthService: every local-socket operation (one file per area; shell_ops.rs: shell.ticket)
@@ -52,25 +52,25 @@ tetra/
 │       ├── local_socket.rs     # Local Unix socket listener (production)
 │       ├── local_protocol.rs   # Session protocol frames for local clients
 │       ├── peer.rs             # SO_PEERCRED client identification
-│       ├── shell.rs            # Web shell: a local connection that became a terminal
-│       ├── shell/frames.rs     # Shell stream control frames
-│       ├── shell/pty.rs        # PTY + systemd-run --pty, behind PtySpawner
+│       ├── shell/              # Web shell: a local connection that became a terminal
+│       │   ├── frames.rs       # Shell stream control frames
+│       │   └── pty/            # PTY + systemd-run --pty, behind PtySpawner
 │       ├── transport.rs        # Outbound endpoint/TLS configuration (wss:// only)
 │       ├── tree.rs             # File operations from directory fds (openat2), for the apps home
-│       ├── websocket.rs        # Outbound WSS control-plane client
+│       ├── websocket/          # Outbound WSS control-plane client
 │       ├── dev_listener.rs     # Dev-only loopback TCP listener
 │       ├── module_support.rs   # Shared module helpers
-│       ├── modules.rs          # Mod trait, actions! macro, module registry
 │       └── modules/            # One module per host-management surface
+│           ├── mod.rs          # Mod trait, actions! macro, module registry
 │           ├── settings.rs     # Always compiled; host facts and locale
-│           ├── apps.rs
+│           ├── apps/
 │           ├── files.rs
 │           ├── recipes.rs
 │           ├── quadlets.rs
 │           ├── services.rs
 │           ├── selinux.rs
 │           ├── storage.rs
-│           ├── network.rs      # network/{keyfile,paths,addresses,apply,certs,wifi}.rs
+│           ├── network/        # keyfile, paths, addresses, apply, certs, wifi, ...
 │           ├── samba.rs
 │           ├── nfs.rs
 │           ├── podman.rs
@@ -84,6 +84,26 @@ tetra/
 │   └── tetra-recipe/     # Recipe engine (YAML → Tera → Quadlet units), digest, image policy
 ├── tests/                # Integration tests (see Testing)
 └── systemd/, pam/, examples/
+```
+
+## Module layout
+
+Directory modules read like C headers: `mod.rs` holds the module docs, the
+`mod`/`use` lines, every struct, enum, trait, const and static with its full
+fields, and the `actions!` table, while `impl` blocks, functions and tests live
+in child files grouped by concern. Child modules can see their parent's private
+fields, so nothing is widened to make this work. Single-file modules keep the
+same order inside the file: types and consts first, then impls and functions,
+then tests. To see method signatures without the bodies, use
+`cargo doc --document-private-items --open`.
+
+```
+modules/apps/
+├── mod.rs       # AppsModule, AppBundle, AppDirs, InstallOutcome, consts, actions! table
+├── bundle.rs    # impl AppDirs, impl AppBundle
+├── install.rs   # the create/update pipeline
+├── systemd.rs   # impl Systemd
+└── tests.rs
 ```
 
 ## The recipe engine (`catalog`)
@@ -170,7 +190,7 @@ mutation ordering.
 
 ## Modules (`agent::modules`)
 
-Each module implements the `Mod` trait (`src/agent/modules.rs`) and is gated by
+Each module implements the `Mod` trait (`src/agent/modules/mod.rs`) and is gated by
 a Cargo feature. The `settings` module is always compiled so the dashboard can
 discover basic host facts even when other features are disabled.
 
@@ -250,7 +270,7 @@ actions!(Action [payload user] => {
    handlers need state (`updates` and `remote_access` carry their paths)
    writes the enum by hand and calls `module_support::parse_action`.
 
-3. Add the module to the `modules![...]` list in `src/agent/modules.rs`, as
+3. Add the module to the `modules![...]` list in `src/agent/modules/mod.rs`, as
    `file_name: "cargo-feature" => TypeName`. The macro declares the
    feature-gated `mod`, re-exports the type and registers it in
    `register_all`, which `Dispatcher::full()` calls:
@@ -332,7 +352,7 @@ token, and `auth::AuthService` authenticates and authorizes it. See
 - `local_socket.rs` — socket activation, fallback bind, accept loop.
 - `peer.rs` — maps the peer UID to the dashboard or the OOBE.
 - `local_protocol.rs` — `hello`, `request` and `response` frames.
-- `shell.rs`, `shell/` — web shells. A connection whose first request is
+- `shell/` — web shells. A connection whose first request is
   `shell.open` (with a ticket from `shell.ticket`) becomes a terminal: Tetra
   opens a PTY, runs the user's login shell as that user through
   `systemd-run --pty` (`PAMName=tetra-shell`), and pipes binary messages to
@@ -360,7 +380,7 @@ Key files:
 
 - `config.rs` — runtime config (`remote.*`), fails closed on invalid files.
 - `remote.rs` — supervisor that runs or drops the session as the setting changes, and the `SIGHUP` reload.
-- `websocket.rs` — outbound WSS client with reconnection.
+- `websocket/` — outbound WSS client with reconnection.
 - `transport.rs` — `control_plane_url` and the client cert/key/CA paths.
 - `enrollment/renewal.rs` — renews the client certificate over the session.
 
@@ -577,8 +597,11 @@ content.
   - `auth_oobe.rs` — the OOBE flow: setup allowlist, `access.set`, throttle, handoff.
   - `auth_shell.rs` — web shell tickets: single use, expiry, binding to the session and account, the session checks of a running shell.
   - `remote_enrollment.rs` — `tetra enroll`/`unenroll`, the mTLS session and certificate renewal, against an in-process controller (runs the real binary).
-  - `recipe_verification.rs` — recipe source digests and image pinning, kube YAML and `Exec` checks, verification before anything is written, provenance in the manifest.
+  - `recipe_verification.rs` — recipe sources read from disk, verification before anything is written, provenance in the manifest.
   - `packaging_content.rs` — the packaged tmpfiles and PAM files match what the agent expects.
+- `crates/tetra-recipe/tests/verification.rs` covers the recipe policy on its
+  own (`cargo test -p tetra-recipe`): source digests and image pinning, kube
+  YAML and `Exec` checks.
 - The `agent-dispatch` CLI is the easiest way to exercise a module manually:
 
 ```sh

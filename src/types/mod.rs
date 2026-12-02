@@ -20,6 +20,35 @@ pub use virtual_machines::*;
 use crate::prelude::*;
 
 #[derive(Debug, Deserialize)]
+pub struct NamedPayload {
+    pub name: String,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// The shared SELinux labeling options accepted by any module that creates or
+/// manages host paths.
+///
+/// This is the dashboard's single knob for "label this path too" — e.g. a
+/// Samba share's `set_config` action can label the share directory in the same
+/// call that writes `smb.conf`. See
+/// [`apply_selinux`](crate::agent::selinux::apply_selinux) for the semantics.
+///
+/// `enabled` exists as an explicit opt-in flag so callers can pass a fully
+/// populated object in JSON without triggering labeling — they'd just leave
+/// `enabled` at its default `false`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SelinuxOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    pub path: Option<String>,
+    pub path_pattern: Option<String>,
+    pub context_type: Option<String>,
+    #[serde(default)]
+    pub recursive: bool,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct DryRunRequest {
     #[serde(default)]
     pub dry_run: bool,

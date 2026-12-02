@@ -10,13 +10,14 @@
 //! relabeling. Modules that merely *apply* a label to a path they manage
 //! (storage, samba, nfs, files, quadlets, network) do not call into this
 //! code; they share the `SelinuxOptions` payload via `apply_selinux()` in
-//! `module_support.rs`.
+//! [`crate::agent::selinux`].
 
 use itertools::Itertools;
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, NO_ARGS, positional, run_for};
+use crate::agent::host_command::{NO_ARGS, run_for};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
@@ -53,16 +54,6 @@ const INFO: ModuleInfo = ModuleInfo {
         "restore_context",
     ],
 };
-
-impl Mod for SelinuxModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
 
 actions!(Action [payload user] => {
     Status => {
@@ -157,6 +148,16 @@ actions!(Action [payload user] => {
         )?.into_json())
     },
 });
+
+impl Mod for SelinuxModule {
+    fn info(&self) -> ModuleInfo {
+        INFO
+    }
+
+    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
+        Action::from_payload(action, payload)?.handle(user)
+    }
+}
 
 const fn default_persistent() -> bool {
     true

@@ -464,7 +464,7 @@ fn recipes_module_builds_template_context() {
         "recipes",
         "context",
         json!({
-            "recipe_path": "schema.yaml",
+            "recipe_path": concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema.yaml"),
             "values": {
                 "domain": "cloud.example.test"
             }

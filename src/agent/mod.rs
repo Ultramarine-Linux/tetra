@@ -9,8 +9,9 @@
 //!   surface (settings, files, services, quadlets, recipes, …), each gated by
 //!   a Cargo feature so installs only ship what they need.
 //! - [`module_support`] provides the shared plumbing every module uses:
-//!   `ModuleInfo` metadata, the `capabilities`/`plan` meta-actions, the dry-run
-//!   command runner, and the shared SELinux-labeling helper.
+//!   `ModuleInfo` metadata, the `capabilities`/`plan` meta-actions and action
+//!   parsing. [`host_command`] runs (or dry-runs) host commands, [`selinux`]
+//!   holds the shared SELinux-labeling helper, and [`tree`] the path guards.
 //! - [`queue`] runs commands from every transport one at a time on the
 //!   blocking pool.
 //! - Transports — [`local_socket`] and [`websocket`] — feed the same envelope
@@ -25,6 +26,8 @@ pub mod config;
 #[cfg(feature = "dev-listener")]
 pub mod dev_listener;
 pub mod dispatcher;
+pub(crate) mod host;
+pub mod host_command;
 pub mod identity;
 pub mod local_protocol;
 pub mod local_socket;
@@ -33,6 +36,7 @@ pub mod modules;
 pub mod peer;
 pub mod queue;
 pub mod remote;
+pub mod selinux;
 pub mod shell;
 pub mod transport;
 pub mod tree;

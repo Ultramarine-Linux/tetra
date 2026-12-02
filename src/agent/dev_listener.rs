@@ -23,14 +23,14 @@
 //! separate client-credential setup. Do not expose it to other hosts.
 //! Production uses the Unix socket.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{io, net::SocketAddr};
 
 use anyhow::{Context, Result, ensure};
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::net::TcpListener;
 
 use super::{
     local_protocol::LocalServer,
-    local_socket::{MAX_CONNECTIONS, transient_accept_error},
+    local_socket::{Listener, accept_loop},
 };
 use crate::auth::sessions::ClientKind;
 
@@ -56,6 +56,14 @@ fn ensure_loopback(listen: SocketAddr) -> Result<()> {
     Ok(())
 }
 
+impl Listener for TcpListener {
+    type Connection = (tokio::net::TcpStream, SocketAddr);
+
+    fn accept(&self) -> impl Future<Output = io::Result<Self::Connection>> + Send {
+        Self::accept(self)
+    }
+}
+
 /// Accept connections forever and run the session protocol on each as
 /// `client`.
 pub async fn serve(listener: TcpListener, server: LocalServer, client: ClientKind) -> Result<()> {
@@ -64,29 +72,15 @@ pub async fn serve(listener: TcpListener, server: LocalServer, client: ClientKin
          to any local process",
         listener.local_addr()?
     );
-    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    loop {
-        let (stream, address) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(error) if transient_accept_error(&error) => {
-                eprintln!("failed to accept a development client: {error}");
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                continue;
-            }
-            Err(error) => return Err(error).context("failed to accept a development client"),
-        };
-        let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
-            eprintln!("refusing a development client: {MAX_CONNECTIONS} connections are open");
-            continue;
-        };
+    accept_loop("a development client", &listener, |(stream, address)| {
         let server = server.clone();
-        tokio::spawn(async move {
+        async move {
             server
                 .handle_refusing_browsers(stream, Some(client), format!("tcp:{address}"))
                 .await;
-            drop(permit);
-        });
-    }
+        }
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
+use rustls::pki_types::{CertificateDer, pem::PemObject as _};
 use serde::{Deserialize, Serialize};
 
 /// Connection parameters the `agent-connect` subcommand loads from a JSON
@@ -41,6 +42,22 @@ impl TransportConfig {
         );
         Ok(url)
     }
+}
+
+/// A root store of the CA certificates in `pem`, which `what` names in
+/// errors.
+///
+/// # Errors
+/// Fails when `pem` does not parse or holds no certificates.
+pub(crate) fn root_store(pem: &[u8], what: &str) -> Result<rustls::RootCertStore> {
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(pem) {
+        roots
+            .add(certificate.with_context(|| format!("failed to parse {what}"))?)
+            .with_context(|| format!("failed to add {what}"))?;
+    }
+    ensure!(!roots.is_empty(), "{what} contains no certificates");
+    Ok(roots)
 }
 
 #[cfg(test)]

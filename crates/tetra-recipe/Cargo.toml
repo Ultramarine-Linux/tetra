@@ -18,7 +18,6 @@ tera.workspace = true
 
 [dev-dependencies]
 serde-saphyr = { workspace = true, features = ["serialize"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

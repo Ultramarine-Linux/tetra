@@ -1,9 +1,8 @@
 //! `nfs` and `samba` configuration payloads.
 
-use crate::agent::module_support::SelinuxOptions;
 use crate::prelude::*;
 
-use super::files::{read_text, write_text};
+use super::SelinuxOptions;
 
 /// Default `nfs` config path; non-admins may not override it.
 pub const EXPORTS_PATH: &str = "/etc/exports";
@@ -20,12 +19,6 @@ pub struct NfsConfigRequest {
     pub path: PathBuf,
 }
 
-impl NfsConfigRequest {
-    pub fn read(&self) -> Result<String> {
-        read_text(&self.path)
-    }
-}
-
 #[derive(Debug, Deserialize)]
 pub struct NfsWriteConfigRequest {
     #[serde(default = "default_exports_path")]
@@ -35,12 +28,6 @@ pub struct NfsWriteConfigRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub selinux: Option<SelinuxOptions>,
-}
-
-impl NfsWriteConfigRequest {
-    pub fn write(&self) -> Result<()> {
-        write_text(&self.path, &self.contents, self.dry_run)
-    }
 }
 
 fn default_samba_config_path() -> PathBuf {
@@ -53,12 +40,6 @@ pub struct SambaConfigRequest {
     pub path: PathBuf,
 }
 
-impl SambaConfigRequest {
-    pub fn read(&self) -> Result<String> {
-        read_text(&self.path)
-    }
-}
-
 #[derive(Debug, Deserialize)]
 pub struct SambaWriteConfigRequest {
     #[serde(default = "default_samba_config_path")]
@@ -68,12 +49,6 @@ pub struct SambaWriteConfigRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub selinux: Option<SelinuxOptions>,
-}
-
-impl SambaWriteConfigRequest {
-    pub fn write(&self) -> Result<()> {
-        write_text(&self.path, &self.contents, self.dry_run)
-    }
 }
 
 #[cfg(test)]

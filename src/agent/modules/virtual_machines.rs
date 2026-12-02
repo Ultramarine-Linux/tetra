@@ -18,9 +18,11 @@
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, NamedPayload, positional, run_for};
+use crate::agent::host_command::run_for;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::types::NamedPayload;
 use crate::types::{VirtualMachineCreateRequest, VirtualMachineLogsRequest};
 
 /// Marker type for the `virtual_machines` module. Stateless; all behavior lives

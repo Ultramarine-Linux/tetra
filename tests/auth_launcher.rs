@@ -3,13 +3,13 @@
 
 mod common;
 
-use common::{Dashboard, Oobe, call, fails, host, login, ok};
+use common::{Dashboard, Host, Oobe, call, fails, host, login, ok};
 use serde_json::{Value, json};
 use tetra::auth::{AuthService, accounts::ShadowState, api::ErrorCode, testing::TestHost};
 
 /// `common::host` plus `bob` (in `media`) and `carol` (no groups).
-fn launcher_host(dir: &std::path::Path) -> TestHost {
-    let host = host(dir);
+fn launcher_host() -> Host {
+    let host = host();
     host.accounts.add("bob", 1002, &["media"]);
     host.accounts.add("carol", 1003, &[]);
     host.passwords.set("bob", "hunter2");
@@ -103,8 +103,7 @@ async fn sample_entries(host: &TestHost, admin: &str) -> [String; 4] {
 
 #[tokio::test]
 async fn each_user_lists_only_the_entries_shared_with_them() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     sample_entries(&host, &admin).await;
 
@@ -155,8 +154,7 @@ async fn each_user_lists_only_the_entries_shared_with_them() {
 
 #[tokio::test]
 async fn get_hides_entries_the_caller_cannot_see() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     let [everyone, admins, alice_only, _] = sample_entries(&host, &admin).await;
     let alice = login(&host.service, "alice").await;
@@ -211,8 +209,7 @@ async fn get_hides_entries_the_caller_cannot_see() {
 
 #[tokio::test]
 async fn only_administrators_change_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     let alice = login(&host.service, "alice").await;
     let id = add(
@@ -303,8 +300,7 @@ async fn only_administrators_change_entries() {
 
 #[tokio::test]
 async fn changes_are_in_the_action_log() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     let id = add(
         &host.service,
@@ -350,8 +346,7 @@ async fn changes_are_in_the_action_log() {
 
 #[tokio::test]
 async fn entries_are_stored_with_a_versioned_header_and_survive_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     add(
         &host.service,
@@ -375,8 +370,7 @@ async fn entries_are_stored_with_a_versioned_header_and_survive_a_restart() {
 
 #[tokio::test]
 async fn the_setup_session_has_no_launcher() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let setup = ok(
         &host.service,
@@ -400,8 +394,7 @@ async fn the_setup_session_has_no_launcher() {
 
 #[tokio::test]
 async fn can_access_follows_the_same_visibility() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     let [everyone, admins, alice_only, media] = sample_entries(&host, &admin).await;
     let (alice, admin_uid, bob, carol) = (1000, 1001, 1002, 1003);
@@ -441,8 +434,7 @@ async fn can_access_follows_the_same_visibility() {
 
 #[tokio::test]
 async fn the_public_page_is_off_by_default_and_lists_only_public_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = launcher_host(dir.path());
+    let host = launcher_host();
     let admin = login(&host.service, "admin").await;
     let alice = login(&host.service, "alice").await;
     let page = host.config.public_dir.join("index.html");

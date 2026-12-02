@@ -16,7 +16,7 @@
 //!
 //! This crate is pure rendering: it does not write files, install units,
 //! reload systemd, or enforce the recipe's `requires` list. Those concerns
-//! belong to Tetra (`tetra::catalog::WriteRendered` and the `quadlets` and
+//! belong to Tetra (`tetra::catalog::FileRender` and the `quadlets` and
 //! `selinux` agent modules). Tetra exposes the catalog to the control plane
 //! through the agent `recipes` module (see `agent/modules/recipes.rs` and
 //! `docs/agent-protocol.md`), which supports
@@ -146,6 +146,113 @@ pub struct Parameter {
     pub options: Vec<String>,
 }
 
+/// The type of value a [`Parameter`] holds, which drives both dashboard input
+/// rendering and runtime validation in [`Parameter::validate_json`].
+///
+/// `Secret` validates identically to `String` but signals to the dashboard
+/// that the input should be masked and not logged; it is not a cryptographic
+/// guarantee.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParameterKind {
+    String,
+    Secret,
+    Integer,
+    Boolean,
+    Choice,
+}
+
+/// Strategy for auto-generating a parameter value when the operator supplies
+/// neither a value nor a default. See [`Generator::generate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Generator {
+    /// Generate a 32-character alphanumeric string. Intended for per-install
+    /// secrets (e.g. random database passwords) so two hosts don't share one.
+    #[serde(rename = "random_32")]
+    Random32,
+}
+
+/// A single output file declared by a recipe.
+///
+/// Both `filename` and `template` are run through Tera, so a filename like
+/// `{{ app_id }}.container` is resolved using the same context as the template
+/// body. `condition` allows optional resources (e.g. a Redis sidecar) to be
+/// skipped based on parameter values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resource {
+    /// What kind of unit/file this is. Renamed from the YAML `type` field.
+    /// Determines the Quadlet extension appended in [`ResourceKind::ext`].
+    #[serde(rename = "type")]
+    pub kind: ResourceKind,
+    /// Output filename, rendered through Tera so it can embed parameter
+    /// values (e.g. `{{ app_id }}.container`).
+    pub filename: String,
+    /// Key of the template in the bundle. For a bundle read from disk it is
+    /// also the template's path under the templates directory.
+    pub template: String,
+    /// Optional predicate controlling whether this resource is rendered.
+    /// Uses the tiny DSL parsed by `condition_matches`.
+    #[serde(default)]
+    pub condition: Option<String>,
+    /// Other resource filenames this one conceptually depends on. Declared
+    /// as metadata for callers/templates; the renderer itself processes
+    /// resources in declared order and does not topologically sort.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+}
+
+/// The kind of file a [`Resource`] produces.
+///
+/// The Quadlet variants map 1:1 to Podman Quadlet systemd unit extensions
+/// (see [`ResourceKind::ext`]). `File` is the escape hatch for companion
+/// content (e.g. an `index.html`) that ships alongside the units and is
+/// installed separately via the `quadlets.install.files` agent action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKind {
+    Container,
+    Image,
+    Network,
+    Volume,
+    Pod,
+    Kube,
+    File,
+}
+
+/// A fully rendered resource returned to the caller or agent.
+///
+/// `Serialize` only — these values flow out to the dashboard or to disk and
+/// are never parsed back into this module, so `Deserialize` is intentionally
+/// omitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenderedResource {
+    pub kind: ResourceKind,
+    pub filename: String,
+    pub contents: String,
+}
+
+/// Render-context keys the renderer sets, which parameters may not use.
+const RESERVED_KEYS: &[&str] = &[
+    "recipe_id",
+    "name",
+    "version",
+    "recipe",
+    "resource",
+    "resource_filename",
+    "resource_name",
+];
+
+macro_rules! assert_not_empty {
+    ($value:expr => $msg:literal) => {
+        if $value.is_empty() {
+            bail!($msg);
+        }
+    };
+}
+
+pub const BUNDLE_DIR: &str = "bundle_dir";
+
 impl Parameter {
     pub fn json_value(&self, values: &BTreeMap<String, JsonValue>) -> Result<JsonValue> {
         let value = values.get(&self.key).or(self.default.as_ref()).cloned();
@@ -213,32 +320,6 @@ impl Parameter {
     }
 }
 
-/// The type of value a [`Parameter`] holds, which drives both dashboard input
-/// rendering and runtime validation in [`Parameter::validate_json`].
-///
-/// `Secret` validates identically to `String` but signals to the dashboard
-/// that the input should be masked and not logged; it is not a cryptographic
-/// guarantee.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ParameterKind {
-    String,
-    Secret,
-    Integer,
-    Boolean,
-    Choice,
-}
-
-/// Strategy for auto-generating a parameter value when the operator supplies
-/// neither a value nor a default. See [`Generator::generate`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Generator {
-    /// Generate a 32-character alphanumeric string. Intended for per-install
-    /// secrets (e.g. random database passwords) so two hosts don't share one.
-    #[serde(rename = "random_32")]
-    Random32,
-}
 impl Generator {
     #[must_use]
     pub fn generate(self) -> String {
@@ -252,53 +333,6 @@ impl Generator {
     }
 }
 
-/// A single output file declared by a recipe.
-///
-/// Both `filename` and `template` are run through Tera, so a filename like
-/// `{{ app_id }}.container` is resolved using the same context as the template
-/// body. `condition` allows optional resources (e.g. a Redis sidecar) to be
-/// skipped based on parameter values.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Resource {
-    /// What kind of unit/file this is. Renamed from the YAML `type` field.
-    /// Determines the Quadlet extension appended in [`ResourceKind::ext`].
-    #[serde(rename = "type")]
-    pub kind: ResourceKind,
-    /// Output filename, rendered through Tera so it can embed parameter
-    /// values (e.g. `{{ app_id }}.container`).
-    pub filename: String,
-    /// Template name/path passed to the template loader. For the file-backed
-    /// renderer this is a path under `templates_dir`; for `render_inline` it
-    /// is a key in the in-memory template bundle.
-    pub template: String,
-    /// Optional predicate controlling whether this resource is rendered.
-    /// Uses the tiny DSL parsed by `condition_matches`.
-    #[serde(default)]
-    pub condition: Option<String>,
-    /// Other resource filenames this one conceptually depends on. Declared
-    /// as metadata for callers/templates; the renderer itself processes
-    /// resources in declared order and does not topologically sort.
-    #[serde(default)]
-    pub depends_on: Vec<String>,
-}
-
-/// The kind of file a [`Resource`] produces.
-///
-/// The Quadlet variants map 1:1 to Podman Quadlet systemd unit extensions
-/// (see [`ResourceKind::ext`]). `File` is the escape hatch for companion
-/// content (e.g. an `index.html`) that ships alongside the units and is
-/// installed separately via the `quadlets.install.files` agent action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ResourceKind {
-    Container,
-    Image,
-    Network,
-    Volume,
-    Pod,
-    Kube,
-    File,
-}
 impl ResourceKind {
     /// Map a resource kind to the Quadlet systemd unit extension it produces.
     ///
@@ -328,43 +362,6 @@ impl ResourceKind {
             Self::File => 0o644,
             _ => 0o600,
         }
-    }
-}
-
-/// A fully rendered resource returned to the caller or agent.
-///
-/// `Serialize` only — these values flow out to the dashboard or to disk and
-/// are never parsed back into this module, so `Deserialize` is intentionally
-/// omitted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RenderedResource {
-    pub kind: ResourceKind,
-    pub filename: String,
-    pub contents: String,
-}
-
-/// Options for the file-backed render pipeline.
-///
-/// [`RenderOptions::render`] only reads `recipe_path`, `values_path` and
-/// `templates_dir`. `output_dir` and `dry_run` are for the caller that writes
-/// the result (Tetra's `RenderedResource::from_files`): writing is skipped
-/// when `dry_run` is set *or* `output_dir` is `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenderOptions {
-    pub recipe_path: PathBuf,
-    pub values_path: Option<PathBuf>,
-    pub templates_dir: PathBuf,
-    pub output_dir: Option<PathBuf>,
-    pub dry_run: bool,
-}
-
-impl RenderOptions {
-    /// Load the recipe and values and render every resource, without writing
-    /// anything to disk.
-    pub fn render(&self) -> Result<Vec<RenderedResource>> {
-        let recipe = AppRecipe::load(&self.recipe_path)?;
-        let values = load_values(self.values_path.as_deref())?;
-        recipe.render(&values, &self.templates_dir)
     }
 }
 
@@ -465,27 +462,6 @@ fn systemd_quote(value: &str, _: tera::Kwargs, _: &tera::State) -> String {
     quoted
 }
 
-/// Render-context keys the renderer sets, which parameters may not use.
-const RESERVED_KEYS: &[&str] = &[
-    "recipe_id",
-    "name",
-    "version",
-    "recipe",
-    "resource",
-    "resource_filename",
-    "resource_name",
-];
-
-macro_rules! assert_not_empty {
-    ($value:expr => $msg:literal) => {
-        if $value.is_empty() {
-            bail!($msg);
-        }
-    };
-}
-
-pub const BUNDLE_DIR: &str = "bundle_dir";
-
 impl AppRecipe {
     /// The `bundle_dir` the recipe renders with (its value or default), which a
     /// pinned kube unit's `Yaml=` must point into: there is no installed bundle
@@ -515,10 +491,7 @@ impl AppRecipe {
         let path = path.as_ref();
         let text = fs::read_to_string(path)
             .with_context(|| format!("failed to open recipe `{}`", path.display()))?;
-        let recipe: Self = yaml::from_str(&text)
-            .with_context(|| format!("failed to load recipe YAML `{}`", path.display()))?;
-        recipe.validate()?;
-        Ok(recipe)
+        Self::load_str(&text).with_context(|| format!("failed to load recipe `{}`", path.display()))
     }
 
     /// Validate recipe-level invariants that deserialization alone can't enforce.
@@ -566,58 +539,24 @@ impl AppRecipe {
         Ok(())
     }
 
-    /// Render a recipe using templates loaded from a directory on disk.
-    ///
-    /// Each resource's `template` field is interpreted as a path relative to
-    /// `templates_dir`. Used by the CLI and the agent `recipes.render` action.
-    pub fn render<P: AsRef<Path>>(
-        &self,
-        values: &BTreeMap<String, JsonValue>,
-        templates_dir: P,
-    ) -> Result<Vec<RenderedResource>> {
-        self.render_with_loader(values, |template| {
-            let templates_dir = templates_dir.as_ref();
-            let template_path = templates_dir.join(template);
-            fs::read_to_string(&template_path)
-                .with_context(|| format!("failed to read template `{}`", template_path.display()))
-        })
-    }
-
     /// Render a recipe using an in-memory template bundle keyed by template name.
     ///
-    /// This is the path used by the agent `recipes.render_inline` action: the
-    /// dashboard ships a remote catalog bundle (recipe YAML + named templates) to
-    /// the host, so new recipes can be published without a Tetra upgrade as long
-    /// as this module understands the recipe schema.
-    pub fn render_with_templates(
-        &self,
-        values: &BTreeMap<String, JsonValue>,
-        templates: &BTreeMap<String, String>,
-    ) -> Result<Vec<RenderedResource>> {
-        self.render_with_loader(values, |template| {
-            templates
-                .get(template)
-                .with_context(|| format!("template `{template}` is missing from bundle"))
-        })
-    }
-
-    /// Shared core of [`render`](Self::render) and
-    /// [`render_with_templates`](Self::render_with_templates).
-    ///
-    /// `load_template` abstracts over the two ways templates can arrive (disk
-    /// vs. in-memory bundle) so the rendering logic only exists once.
+    /// Each resource's `template` is a key in `templates`. Callers with
+    /// templates on disk read them into a bundle first, as Tetra's
+    /// `AppRecipeSource::snapshot` does, so the bytes that are verified are
+    /// the bytes that are rendered.
     ///
     /// Rendering is two-pass per resource: the *filename* is rendered first (so
     /// it can embed parameter values like `{{ app_id }}.container`), and then the
     /// template body is rendered with three extra context keys injected —
     /// `resource` (the full resource declaration), `resource_filename` (the
-    /// rendered filename), and `resource_name` (the Quadlet unit basename, see
-    /// [`resource_name`]). This lets a template reference its own unit name, which
-    /// is useful for cross-unit references such as `Volume=` mounts.
-    fn render_with_loader<S: AsRef<str>>(
+    /// rendered filename), and `resource_name` (the Quadlet unit basename).
+    /// This lets a template reference its own unit name, which is useful for
+    /// cross-unit references such as `Volume=` mounts.
+    pub fn render_with_templates(
         &self,
         values: &BTreeMap<String, JsonValue>,
-        load_template: impl Fn(&str) -> Result<S>,
+        templates: &BTreeMap<String, String>,
     ) -> Result<Vec<RenderedResource>> {
         let context = self.build_context(values)?;
         // Built once: every resource starts from the same base context, so
@@ -647,9 +586,11 @@ impl AppRecipe {
                 "resource_name",
                 filename.trim_end_matches(resource.kind.ext()),
             );
-            let template = load_template(&resource.template)?;
+            let template = templates.get(&resource.template).with_context(|| {
+                format!("template `{}` is missing from bundle", resource.template)
+            })?;
             let contents = tera
-                .render_str(template.as_ref(), &tera_context, false)
+                .render_str(template, &tera_context, false)
                 .with_context(|| format!("failed to render template `{}`", resource.template))?;
 
             rendered.push(RenderedResource {
@@ -859,17 +800,17 @@ resources:
 
     #[test]
     fn renders_resource_templates() {
-        let templates = tempfile::tempdir().unwrap();
-        fs::write(
-            templates.path().join("app.container.tera"),
-            "[Container]\nContainerName={{ recipe_id }}\nEnvironment=DOMAIN={{ domain }}\n",
-        )
-        .unwrap();
-        fs::write(
-            templates.path().join("redis.container.tera"),
-            "[Container]\nContainerName={{ recipe_id }}-redis\n",
-        )
-        .unwrap();
+        let templates = BTreeMap::from([
+            (
+                "app.container.tera".into(),
+                "[Container]\nContainerName={{ recipe_id }}\nEnvironment=DOMAIN={{ domain }}\n"
+                    .into(),
+            ),
+            (
+                "redis.container.tera".into(),
+                "[Container]\nContainerName={{ recipe_id }}-redis\n".into(),
+            ),
+        ]);
 
         let values = BTreeMap::from([(
             "domain".into(),
@@ -877,7 +818,7 @@ resources:
         )]);
 
         let rendered = nextcloud_recipe()
-            .render(&values, templates.path())
+            .render_with_templates(&values, &templates)
             .unwrap();
 
         assert_eq!(rendered.len(), 2);
@@ -888,17 +829,16 @@ resources:
 
     #[test]
     fn renders_file_resources_without_quadlet_extension() {
-        let templates = tempfile::tempdir().unwrap();
-        fs::write(
-            templates.path().join("site.container.tera"),
-            "[Container]\nContainerName={{ app_id }}\nVolume={{ bundle_dir }}:/usr/share/nginx/html:ro\n",
-        )
-        .unwrap();
-        fs::write(
-            templates.path().join("index.html.tera"),
-            "<h1>{{ site_title }}</h1>\n",
-        )
-        .unwrap();
+        let templates = BTreeMap::from([
+            (
+                "site.container.tera".into(),
+                "[Container]\nContainerName={{ app_id }}\nVolume={{ bundle_dir }}:/usr/share/nginx/html:ro\n".into(),
+            ),
+            (
+                "index.html.tera".into(),
+                "<h1>{{ site_title }}</h1>\n".into(),
+            ),
+        ]);
         let recipe: AppRecipe = yaml::from_str(
             r#"
 recipe_id: nginx-site
@@ -928,7 +868,9 @@ resources:
         )
         .unwrap();
 
-        let rendered = recipe.render(&BTreeMap::new(), templates.path()).unwrap();
+        let rendered = recipe
+            .render_with_templates(&BTreeMap::new(), &templates)
+            .unwrap();
 
         assert_eq!(rendered.len(), 2);
         assert_eq!(rendered[0].filename, "demo-web.container");

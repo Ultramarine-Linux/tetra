@@ -7,7 +7,8 @@
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, run_dry};
+use crate::agent::host_command::run_dry;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 use crate::types::DryRunRequest;

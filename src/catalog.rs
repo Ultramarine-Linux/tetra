@@ -2,53 +2,69 @@
 //!
 //! Re-exported from the `tetra-recipe` crate (`crates/tetra-recipe`), which
 //! owns the recipe schema, validation, bundle digest and image policy. The
-//! only part kept here is writing rendered files to disk, which needs the
-//! agent's confined file writer.
+//! only part kept here is [`FileRender`], rendering a recipe on disk and
+//! writing the result, which needs the agent's confined file reader and
+//! writer.
 
 pub use tetra_recipe::*;
 
+use crate::agent::tree::write_under;
 use crate::prelude::*;
+use crate::types::AppRecipeSource;
+use verification::{RecipeSource, verify_images};
 
-/// Tetra's file-backed render step: [`RenderOptions::render`] plus writing the
-/// result under `output_dir`.
-pub trait WriteRendered: Sized {
-    /// Full file-backed pipeline: load recipe + values, render all resources, and
-    /// optionally write them to `output_dir`.
-    ///
-    /// This is the entry point used by the CLI `render` command. Disk writes are
-    /// skipped on `dry_run` or when `output_dir` is `None`, but the rendered
-    /// resources are always returned so the caller can preview them.
-    fn from_files(options: &RenderOptions) -> Result<Vec<Self>>;
+/// A recipe and templates on disk to render, and where to write the result.
+///
+/// The payload of the agent `recipes.render` action, and what the CLI
+/// `render` command builds.
+#[derive(Debug, Deserialize)]
+pub struct FileRender {
+    pub recipe_path: PathBuf,
+    pub templates_dir: PathBuf,
+    pub source: Option<RecipeSource>,
+    #[serde(default)]
+    pub allow_unpinned_images: bool,
+    pub values_path: Option<PathBuf>,
+    pub output_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
-impl WriteRendered for RenderedResource {
-    fn from_files(options: &RenderOptions) -> Result<Vec<Self>> {
-        let rendered = options.render()?;
-
-        // Only touch the filesystem when explicitly asked to: dry-run previews and
-        // agent calls that just want the rendered bytes both rely on this skip.
-        if let Some(output_dir) = &options.output_dir
-            && !options.dry_run
-        {
-            fs::create_dir_all(output_dir).with_context(|| {
-                format!(
-                    "failed to create output directory `{}`",
-                    output_dir.display()
-                )
-            })?;
-            // Rendered filenames come from the recipe: keep them inside
-            // `output_dir`.
-            for resource in &rendered {
-                crate::agent::module_support::write_under(
-                    output_dir,
+impl FileRender {
+    /// Snapshot and verify the bundle, render it with generated values
+    /// filled in, check its images, and write each resource under
+    /// `output_dir` unless `dry_run` or there is no `output_dir`.
+    ///
+    /// Returns the rendered resources and the verified provenance.
+    ///
+    /// # Errors
+    /// Fails when a file cannot be read, verification or rendering fails, or
+    /// a rendered filename escapes `output_dir`.
+    pub fn render(self) -> Result<(Vec<RenderedResource>, RecipeSource)> {
+        let bundle = AppRecipeSource::File {
+            recipe_path: self.recipe_path,
+            templates_dir: self.templates_dir,
+        }
+        .snapshot()?;
+        let source = bundle.verify(self.source.as_ref(), self.allow_unpinned_images)?;
+        let mut values = load_values(self.values_path.as_ref())?;
+        let (recipe, resources) = bundle.render(&mut values)?;
+        verify_images(
+            &resources,
+            self.allow_unpinned_images,
+            recipe.bundle_dir(&values).as_deref(),
+        )?;
+        if let Some(output_dir) = self.output_dir {
+            for resource in &resources {
+                write_under(
+                    &output_dir,
                     &resource.filename,
                     resource.contents.as_bytes(),
                     resource.kind.mode(),
-                    false,
+                    self.dry_run,
                 )?;
             }
         }
-
-        Ok(rendered)
+        Ok((resources, source))
     }
 }

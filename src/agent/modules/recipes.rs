@@ -21,16 +21,15 @@ use serde_json::Value as JsonValue;
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, write_under};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::modules::Mod;
 
 use crate::{
     catalog::{
-        AppRecipe, load_values,
+        AppRecipe, FileRender,
         verification::{RecipeSource, verify_images, verify_source},
     },
     prelude::*,
-    types::AppRecipeSource,
 };
 
 /// Agent module that wraps the recipe catalog for remote rendering.
@@ -72,31 +71,8 @@ impl Mod for RecipesModule {
 }
 
 actions!(Action [payload user] => {
-    Render {
-        recipe_path: PathBuf,
-        templates_dir: PathBuf,
-        source: Option<RecipeSource>,
-        #[serde(default)]
-        allow_unpinned_images: bool,
-        values_path: Option<PathBuf>,
-        output_dir: Option<PathBuf>,
-        #[serde(default)]
-        dry_run: bool,
-    } => {
-        let bundle = AppRecipeSource::File {
-            recipe_path: payload.recipe_path,
-            templates_dir: payload.templates_dir,
-        }.snapshot()?;
-        let source = bundle.verify(payload.source.as_ref(), payload.allow_unpinned_images)?;
-        let mut values = load_values(payload.values_path.as_ref())?;
-        let (recipe, resources) = bundle.render(&mut values)?;
-        verify_images(&resources, payload.allow_unpinned_images, recipe.bundle_dir(&values).as_deref())?;
-        if let Some(output_dir) = payload.output_dir {
-            for resource in &resources {
-                write_under(&output_dir, &resource.filename, resource.contents.as_bytes(),
-                    resource.kind.mode(), payload.dry_run)?;
-            }
-        }
+    Render: FileRender => {
+        let (resources, source) = payload.render()?;
         Ok(json!({ "resources": resources, "source": source }))
     },
     RenderInline {

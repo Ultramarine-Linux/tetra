@@ -11,8 +11,9 @@ use crate::{
         api::{ApiError, ApiResult, ErrorCode},
         pam::{PamOutcome, PasswordBackend},
         passkey::{self, Authentication, AuthenticationState, CEREMONY_TTL},
-        recovery,
+        pending, recovery,
         sessions::{AuthMethod, ClientKind},
+        throttle::doubling_backoff,
         totp,
         users::UserRecord,
     },
@@ -32,6 +33,63 @@ const SECOND_FACTOR_FREE_FAILURES: u32 = 10;
 /// Longest wait between second-factor attempts per account, in seconds.
 const SECOND_FACTOR_MAX_BACKOFF: i64 = 900;
 
+/// Second-factor failures that are not a wrong code, raised inside a
+/// [`UserStore::update`](crate::auth::users::UserStore::update) and mapped by
+/// [`second_factor_error`].
+#[derive(Debug)]
+pub(super) enum SecondFactorError {
+    /// Neither or both of `code` and `recovery_code`.
+    Bad,
+    /// Too many wrong codes.
+    Locked {
+        retry_after: i64,
+    },
+    NotEnrolled,
+    AlreadyEnrolled,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PasswordParams {
+    username: String,
+    password: String,
+    /// The browser's address, for PAM (`PAM_RHOST`) and logs.
+    #[serde(default)]
+    remote_addr: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SecondFactorParams {
+    pending: String,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    recovery_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PasskeyBeginParams {
+    #[serde(default)]
+    username: Option<String>,
+    /// The browser's address. Pending ceremonies are limited per address.
+    #[serde(default)]
+    remote_addr: Option<String>,
+    /// Keep conditional mediation (autofill UI) on a usernameless challenge.
+    #[serde(default)]
+    conditional: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PasskeyFinishParams {
+    ceremony: String,
+    credential: PublicKeyCredential,
+    #[serde(default)]
+    remote_addr: Option<String>,
+}
+
 impl AuthService {
     // --- Login -----------------------------------------------------------
 
@@ -45,7 +103,7 @@ impl AuthService {
             return Err(ApiError::invalid_credentials());
         }
         let name = username.clone();
-        let rhost = passkey::client_ip(remote_addr.as_deref()).map(|ip| ip.to_string());
+        let rhost = pending::client_ip(remote_addr.as_deref()).map(|ip| ip.to_string());
         let outcome = self
             .pam(move |passwords| passwords.authenticate(&name, &password, rhost.as_deref()))
             .await?;
@@ -165,12 +223,8 @@ impl AuthService {
                 .second_factor_failures
                 .checked_sub(SECOND_FACTOR_FREE_FAILURES)
             {
-                let backoff = 2_i64
-                    .checked_pow(excess)
-                    .map_or(SECOND_FACTOR_MAX_BACKOFF, |wait| {
-                        wait.min(SECOND_FACTOR_MAX_BACKOFF)
-                    });
-                record.second_factor_retry_at = now.saturating_add(backoff);
+                record.second_factor_retry_at =
+                    now.saturating_add(doubling_backoff(excess, 1, SECOND_FACTOR_MAX_BACKOFF));
             }
         }
         Ok(method)
@@ -310,7 +364,7 @@ impl AuthService {
             .inner
             .authentications
             .insert(
-                passkey::source_owner(p.remote_addr.as_deref()).as_deref(),
+                pending::source_owner(p.remote_addr.as_deref()).as_deref(),
                 Authentication { client, state },
                 expires_at,
                 now,
@@ -330,7 +384,7 @@ impl AuthService {
         let (account, uid, username, result) =
             blocking(move || this.identify_passkey(client, &p, now)).await??;
         let name = account.name.clone();
-        let rhost = passkey::client_ip(remote_addr.as_deref()).map(|ip| ip.to_string());
+        let rhost = pending::client_ip(remote_addr.as_deref()).map(|ip| ip.to_string());
         let outcome = self
             .pam(move |passwords| passwords.check_account(&name, rhost.as_deref()))
             .await?;
@@ -449,21 +503,6 @@ fn plausible_username(name: &str) -> bool {
     !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
 }
 
-/// Second-factor failures that are not a wrong code, raised inside a
-/// [`UserStore::update`](crate::auth::users::UserStore::update) and mapped by
-/// [`second_factor_error`].
-#[derive(Debug)]
-pub(super) enum SecondFactorError {
-    /// Neither or both of `code` and `recovery_code`.
-    Bad,
-    /// Too many wrong codes.
-    Locked {
-        retry_after: i64,
-    },
-    NotEnrolled,
-    AlreadyEnrolled,
-}
-
 impl std::fmt::Display for SecondFactorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -494,52 +533,10 @@ pub(super) fn second_factor_error(error: anyhow::Error) -> ApiError {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PasswordParams {
-    username: String,
-    password: String,
-    /// The browser's address, for PAM (`PAM_RHOST`) and logs.
-    #[serde(default)]
-    remote_addr: Option<String>,
-}
-
 impl std::fmt::Debug for PasswordParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PasswordParams")
             .field("username", &self.username)
             .finish_non_exhaustive()
     }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SecondFactorParams {
-    pending: String,
-    #[serde(default)]
-    code: Option<String>,
-    #[serde(default)]
-    recovery_code: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PasskeyBeginParams {
-    #[serde(default)]
-    username: Option<String>,
-    /// The browser's address. Pending ceremonies are limited per address.
-    #[serde(default)]
-    remote_addr: Option<String>,
-    /// Keep conditional mediation (autofill UI) on a usernameless challenge.
-    #[serde(default)]
-    conditional: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PasskeyFinishParams {
-    ceremony: String,
-    credential: PublicKeyCredential,
-    #[serde(default)]
-    remote_addr: Option<String>,
 }

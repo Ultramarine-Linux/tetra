@@ -11,7 +11,7 @@
 //! checks the session again (still live, same account, account may still log
 //! in, still allowed to open a shell), so a ticket of a session that has
 //! ended is worthless. Pending tickets are bounded like passkey ceremonies
-//! ([`super::passkey::Pending`]): 16 per user, 4096 in all.
+//! ([`super::pending::Pending`]): 16 per user, 4096 in all.
 //!
 //! Remote controllers never get a shell (they do not use the socket's
 //! operations), and neither does the setup session.

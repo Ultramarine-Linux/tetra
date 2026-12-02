@@ -10,11 +10,14 @@
 use serde_json::json;
 
 use crate::actions;
-use crate::agent::modules::Mod;
+use crate::agent::host_command::run_for;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus};
+use crate::agent::modules::{Mod, config_file};
+use crate::agent::tree::read_text;
 use crate::prelude::*;
-
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, relabel_written, run_for};
 use crate::types::{DryRunRequest, NfsConfigRequest, NfsWriteConfigRequest};
+
+const NFS_UNIT: &str = "nfs-server.service";
 
 /// NFS module entry point registered under feature `nfs`.
 #[derive(Clone, Copy, Debug)]
@@ -54,35 +57,17 @@ impl Mod for NfsModule {
 
 actions!(Action [payload user] => {
     ListExports: NfsConfigRequest => {
-        Ok(json!({ "path": payload.path, "exports": parse_exports(&payload.read()?) }))
+        Ok(json!({ "path": payload.path, "exports": parse_exports(&read_text(&payload.path)?) }))
     },
-    GetConfig: NfsConfigRequest => {
-        Ok(json!({ "path": payload.path, "contents": payload.read()? }))
-    },
+    GetConfig: NfsConfigRequest => config_file::get(&payload.path),
     SetConfig: NfsWriteConfigRequest => {
-        // The whole file is replaced; callers build the complete
-        // desired `/etc/exports` rather than patching one export.
-        payload.write()?;
-        // Default relabel target is the exports file path; callers
-        // wanting to label the exported directory pass an explicit
-        // `path` inside the selinux object (e.g. `/srv/export`).
-        relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
+        config_file::set(&payload.path, &payload.contents, payload.selinux.as_ref(), payload.dry_run)
     },
     Reload: DryRunRequest => {
         Ok(run_for(&INFO, "reload", user, "exportfs", ["-ra"], payload.dry_run)?.into_json())
     },
-    Enable: DryRunRequest => {
-        Ok(run_for(
-            &INFO, "enable", user,
-            "systemctl", ["enable", "--now", "nfs-server.service"], payload.dry_run,
-        )?.into_json())
-    },
-    Disable: DryRunRequest => {
-        Ok(run_for(
-            &INFO, "disable", user,
-            "systemctl", ["disable", "--now", "nfs-server.service"], payload.dry_run,
-        )?.into_json())
-    }
+    Enable: DryRunRequest => config_file::unit_toggle(&INFO, user, NFS_UNIT, true, payload.dry_run),
+    Disable: DryRunRequest => config_file::unit_toggle(&INFO, user, NFS_UNIT, false, payload.dry_run),
 });
 
 /// Parses `/etc/exports` into one record per non-comment, non-blank line.
@@ -109,8 +94,8 @@ fn parse_exports(contents: &str) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::module_support::SelinuxOptions;
     use crate::agent::modules::Act;
+    use crate::types::SelinuxOptions;
 
     #[test]
     fn parses_exports_file() {

@@ -53,17 +53,6 @@ pub const CADDY_ADMIN_PORT: u16 = 2019;
 /// [`AccessConfig::from_request`].
 const RESERVED_PORTS: [u16; 5] = [0, 80, CADDY_ADMIN_PORT, SETUP_PORT, SETUP_UPSTREAM_PORT];
 
-/// Fails when `port` (named `what` in the error) is in [`RESERVED_PORTS`].
-fn ensure_unreserved(what: &str, port: u16) -> Result<()> {
-    ensure!(
-        !RESERVED_PORTS.contains(&port),
-        "{what} {port} is reserved; ports 0, 80, 2019 (Caddy's admin endpoint), \
-         {SETUP_PORT} (the setup site) and {SETUP_UPSTREAM_PORT} (the setup) cannot \
-         serve the dashboard"
-    );
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessMode {
@@ -107,19 +96,6 @@ pub struct AccessConfig {
     extra: Extra,
 }
 
-fn default_upstream() -> String {
-    DEFAULT_DASHBOARD_UPSTREAM.to_owned()
-}
-
-impl Record for AccessConfig {
-    fn header(&self) -> &Header {
-        &self.header
-    }
-    fn header_mut(&mut self) -> &mut Header {
-        &mut self.header
-    }
-}
-
 /// Just the mode of `access.json`, to recognize a mode from a newer build
 /// before parsing the rest. Only read, never written.
 #[derive(Serialize, Deserialize)]
@@ -127,15 +103,6 @@ struct ModeProbe {
     #[serde(flatten)]
     header: Header,
     mode: Tolerant<AccessMode>,
-}
-
-impl Record for ModeProbe {
-    fn header(&self) -> &Header {
-        &self.header
-    }
-    fn header_mut(&mut self) -> &mut Header {
-        &mut self.header
-    }
 }
 
 /// `access.set` parameters. `Debug` leaves out the credentials' values.
@@ -157,6 +124,39 @@ pub struct AccessRequest {
     /// the ones already stored for the same provider.
     #[serde(default)]
     pub dns_credentials: Option<DnsCredentials>,
+}
+
+/// Fails when `port` (named `what` in the error) is in [`RESERVED_PORTS`].
+fn ensure_unreserved(what: &str, port: u16) -> Result<()> {
+    ensure!(
+        !RESERVED_PORTS.contains(&port),
+        "{what} {port} is reserved; ports 0, 80, 2019 (Caddy's admin endpoint), \
+         {SETUP_PORT} (the setup site) and {SETUP_UPSTREAM_PORT} (the setup) cannot \
+         serve the dashboard"
+    );
+    Ok(())
+}
+
+fn default_upstream() -> String {
+    DEFAULT_DASHBOARD_UPSTREAM.to_owned()
+}
+
+impl Record for AccessConfig {
+    fn header(&self) -> &Header {
+        &self.header
+    }
+    fn header_mut(&mut self) -> &mut Header {
+        &mut self.header
+    }
+}
+
+impl Record for ModeProbe {
+    fn header(&self) -> &Header {
+        &self.header
+    }
+    fn header_mut(&mut self) -> &mut Header {
+        &mut self.header
+    }
 }
 
 impl AccessConfig {

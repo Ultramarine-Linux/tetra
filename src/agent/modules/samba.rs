@@ -10,13 +10,14 @@
 use serde_json::json;
 
 use crate::actions;
+use crate::agent::host_command::run_for;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
-use crate::{
-    agent::module_support::{relabel_written, run_for},
-    prelude::*,
-    types::{DryRunRequest, SambaConfigRequest, SambaWriteConfigRequest},
-};
+use crate::agent::modules::{Mod, config_file};
+use crate::agent::tree::read_text;
+use crate::prelude::*;
+use crate::types::{DryRunRequest, SambaConfigRequest, SambaWriteConfigRequest};
+
+const SMB_UNIT: &str = "smb.service";
 
 /// Samba module entry point registered under feature `samba`.
 #[derive(Clone, Copy, Debug)]
@@ -55,32 +56,19 @@ impl Mod for SambaModule {
 
 actions!(Action [payload user] => {
     ListShares: SambaConfigRequest => {
-        let contents = payload.read()?;
+        let contents = read_text(&payload.path)?;
         Ok(json!({ "path": payload.path, "shares": parse_samba_shares(&contents) }))
     },
-    GetConfig: SambaConfigRequest => {
-        let contents = payload.read()?;
-        Ok(json!({ "path": payload.path, "contents": contents }))
-    },
+    GetConfig: SambaConfigRequest => config_file::get(&payload.path),
     SetConfig: SambaWriteConfigRequest => {
-        // The whole file is replaced; callers are expected to build the
-        // full desired smb.conf (including `[global]`) rather than
-        // patch a single share in place.
-        payload.write()?;
-        // The default relabel target is the config file path; callers
-        // wanting to label the share directory pass an explicit `path`
-        // inside the selinux object pointing at e.g. `/srv/media`.
-        relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
+        config_file::set(&payload.path, &payload.contents, payload.selinux.as_ref(), payload.dry_run)
     },
-    Reload: DryRunRequest => smb_unit("reload", user, &["reload-or-restart"], payload.dry_run),
-    Enable: DryRunRequest => smb_unit("enable", user, &["enable", "--now"], payload.dry_run),
-    Disable: DryRunRequest => smb_unit("disable", user, &["disable", "--now"], payload.dry_run),
+    Reload: DryRunRequest => Ok(run_for(
+        &INFO, "reload", user, "systemctl", ["reload-or-restart", SMB_UNIT], payload.dry_run,
+    )?.into_json()),
+    Enable: DryRunRequest => config_file::unit_toggle(&INFO, user, SMB_UNIT, true, payload.dry_run),
+    Disable: DryRunRequest => config_file::unit_toggle(&INFO, user, SMB_UNIT, false, payload.dry_run),
 });
-
-fn smb_unit(action: &str, user: Option<&str>, verb: &[&str], dry_run: bool) -> Result<Value> {
-    let args: Vec<&str> = verb.iter().copied().chain(["smb.service"]).collect();
-    Ok(run_for(&INFO, action, user, "systemctl", &args, dry_run)?.into_json())
-}
 
 /// Extracts share section names from smb.conf contents.
 ///
@@ -100,8 +88,8 @@ fn parse_samba_shares(contents: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::agent::module_support::SelinuxOptions;
     use crate::agent::modules::Act;
+    use crate::types::SelinuxOptions;
     use std::fs;
 
     use super::*;

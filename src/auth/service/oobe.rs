@@ -6,7 +6,7 @@ use serde_json::json;
 use crate::{
     auth::{
         api::{ApiError, ApiResult, ErrorCode},
-        passkey,
+        pending,
         sessions::{AuthMethod, ClientKind, NewSession, SessionKind},
         setup::RedeemError,
     },
@@ -25,6 +25,29 @@ use super::{
 const UNPARSEABLE_ADDRESS: &str = "unparseable";
 /// Transient unit that finishes the handoff.
 const HANDOFF_UNIT: &str = "tetra-setup-handoff";
+
+/// How the setup handoff went: `setup.complete`'s `handoff`. Failures do
+/// not undo setup completion.
+#[derive(Debug, Clone, Serialize)]
+pub struct Handoff {
+    /// The dashboard's start job was queued (`systemctl --no-block start`).
+    pub dashboard_started: bool,
+    pub dashboard_error: Option<String>,
+    /// The transient timer that stops the OOBE was started.
+    pub oobe_stop_scheduled: bool,
+    /// Why the OOBE could not be stopped, or its stop scheduled.
+    pub oobe_error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RedeemParams {
+    code: String,
+    /// The browser's address as the OOBE saw it, for logs and the
+    /// per-address throttle.
+    #[serde(default)]
+    remote_addr: Option<String>,
+}
 
 impl AuthService {
     // --- Setup -----------------------------------------------------------
@@ -73,7 +96,7 @@ impl AuthService {
         // text that is not an address shares one bucket, so it can neither
         // dodge the throttle nor fill its table.
         let throttle_key = p.remote_addr.as_deref().map(|addr| {
-            passkey::source_owner(Some(addr)).unwrap_or_else(|| UNPARSEABLE_ADDRESS.to_owned())
+            pending::source_owner(Some(addr)).unwrap_or_else(|| UNPARSEABLE_ADDRESS.to_owned())
         });
         let now = self.now();
         // Unsealed before taking the throttle lock: the first use runs
@@ -383,19 +406,6 @@ impl AuthService {
     }
 }
 
-/// How the setup handoff went: `setup.complete`'s `handoff`. Failures do
-/// not undo setup completion.
-#[derive(Debug, Clone, Serialize)]
-pub struct Handoff {
-    /// The dashboard's start job was queued (`systemctl --no-block start`).
-    pub dashboard_started: bool,
-    pub dashboard_error: Option<String>,
-    /// The transient timer that stops the OOBE was started.
-    pub oobe_stop_scheduled: bool,
-    /// Why the OOBE could not be stopped, or its stop scheduled.
-    pub oobe_error: Option<String>,
-}
-
 /// Whether a failed `systemctl` call's error says the unit is not installed
 /// ("Unit file … does not exist", "Unit … not found", "Unit … not loaded").
 fn is_missing_unit(error: &str) -> bool {
@@ -411,16 +421,6 @@ fn fingerprint(der: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02X}"))
         .join(":")
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RedeemParams {
-    code: String,
-    /// The browser's address as the OOBE saw it, for logs and the
-    /// per-address throttle.
-    #[serde(default)]
-    remote_addr: Option<String>,
 }
 
 impl std::fmt::Debug for RedeemParams {

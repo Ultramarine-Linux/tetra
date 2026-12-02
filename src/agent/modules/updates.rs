@@ -26,9 +26,8 @@ use serde_json::json;
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
-use crate::agent::module_support::{
-    Commands, ModuleInfo, ModuleStatus, NoPayload, drop_in, parse_action, unit_enabled, unix_now,
-};
+use crate::agent::host_command::{Commands, drop_in, unit_enabled};
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, NoPayload, parse_action, unix_now};
 use crate::auth::service::{AuthConfig, DEFAULT_STATE_DIR};
 use crate::auth::store::{self, Extra, Header, Record};
 
@@ -41,14 +40,6 @@ pub struct UpdatesModule;
 /// [`AuthConfig`] configures.
 #[derive(Clone, Debug)]
 pub struct UpdatesWithPaths(Paths);
-
-impl UpdatesModule {
-    /// The module with its files at `paths`.
-    #[must_use]
-    pub const fn with_paths(paths: Paths) -> UpdatesWithPaths {
-        UpdatesWithPaths(paths)
-    }
-}
 
 const INFO: ModuleInfo = ModuleInfo {
     name: "updates",
@@ -92,6 +83,50 @@ pub enum Variant {
     Mutable,
 }
 
+/// Where this module keeps its files.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// The stored policy (`/var/lib/tetra/updates.json`).
+    pub policy: PathBuf,
+    /// Unit drop-ins (`/etc/systemd/system`).
+    pub systemd_dir: PathBuf,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PolicyFile {
+    #[serde(flatten)]
+    header: Header,
+    policy: Policy,
+    #[serde(default)]
+    updated_at: i64,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+/// An action and its payload. Not declared with `actions!`, whose handlers
+/// cannot see the module's [`Paths`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    GetPolicy(NoPayload),
+    SetPolicy(SetPolicy),
+}
+
+#[derive(Debug, Deserialize)]
+struct SetPolicy {
+    policy: Policy,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+impl UpdatesModule {
+    /// The module with its files at `paths`.
+    #[must_use]
+    pub const fn with_paths(paths: Paths) -> UpdatesWithPaths {
+        UpdatesWithPaths(paths)
+    }
+}
+
 impl Variant {
     fn detect(ostree_booted: &Path) -> Self {
         if ostree_booted.exists() {
@@ -108,15 +143,6 @@ impl Variant {
             Self::Mutable => DNF_TIMER,
         }
     }
-}
-
-/// Where this module keeps its files.
-#[derive(Debug, Clone)]
-pub struct Paths {
-    /// The stored policy (`/var/lib/tetra/updates.json`).
-    pub policy: PathBuf,
-    /// Unit drop-ins (`/etc/systemd/system`).
-    pub systemd_dir: PathBuf,
 }
 
 impl Default for Paths {
@@ -139,17 +165,6 @@ impl Paths {
     fn dnf_drop_in(&self) -> PathBuf {
         drop_in(&self.systemd_dir, DNF_SERVICE)
     }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct PolicyFile {
-    #[serde(flatten)]
-    header: Header,
-    policy: Policy,
-    #[serde(default)]
-    updated_at: i64,
-    #[serde(flatten)]
-    extra: Extra,
 }
 
 impl Record for PolicyFile {
@@ -179,22 +194,6 @@ impl Mod for UpdatesWithPaths {
     fn handle(&self, action: &str, payload: Value, _user: Option<&str>) -> Result<Value> {
         handle(&self.0, action, payload)
     }
-}
-
-/// An action and its payload. Not declared with `actions!`, whose handlers
-/// cannot see the module's [`Paths`].
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    GetPolicy(NoPayload),
-    SetPolicy(SetPolicy),
-}
-
-#[derive(Debug, Deserialize)]
-struct SetPolicy {
-    policy: Policy,
-    #[serde(default)]
-    dry_run: bool,
 }
 
 fn handle(paths: &Paths, action: &str, payload: Value) -> Result<Value> {
@@ -311,7 +310,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::agent::module_support::install_drop_in;
+    use crate::agent::host_command::install_drop_in;
 
     #[test]
     fn the_variant_decides_the_timer() {

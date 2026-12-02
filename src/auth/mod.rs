@@ -19,6 +19,7 @@ pub mod host;
 pub mod launcher;
 pub mod pam;
 pub mod passkey;
+pub mod pending;
 pub mod recovery;
 pub mod seal;
 pub mod secrets;
@@ -29,6 +30,7 @@ pub mod shell;
 pub mod store;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod throttle;
 pub mod totp;
 pub mod users;
 
