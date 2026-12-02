@@ -55,17 +55,6 @@ pub use oobe::Handoff;
 const SECOND_FACTOR_ATTEMPTS: u32 = 5;
 /// Concurrent PAM transactions.
 const PAM_CONCURRENCY: usize = 4;
-/// Operations that change the host or who may do what, recorded in the
-/// action log (with the request's id) whether they succeed or fail.
-const AUDITED_OPERATIONS: &[&str] = &[
-    "access.set",
-    "setup.complete",
-    "admin.grants_set",
-    "admin.sessions_revoke",
-    "launcher.set",
-    "launcher.remove",
-    "launcher.public_set",
-];
 /// Root-only state: credentials, grants, sessions, the setup marker.
 pub const DEFAULT_STATE_DIR: &str = "/var/lib/tetra";
 /// terra-caddy's drop-in directory, imported by its default Caddyfile as
@@ -73,19 +62,20 @@ pub const DEFAULT_STATE_DIR: &str = "/var/lib/tetra";
 pub const CADDY_SITES_DIR: &str = "/etc/caddy/Caddyfile.d";
 /// Seconds between `setup.complete` answering and the OOBE being stopped, so
 /// it can show its final screen.
-pub const HANDOFF_SECONDS: u32 = 5;
+const HANDOFF_SECONDS: u32 = 5;
 /// Seconds after logging in during which a session may add or remove a way
 /// to log in (TOTP, passkeys). A stolen session older than this cannot
 /// plant a credential that would outlive it.
 pub const REAUTH_WINDOW: i64 = 600;
 /// The dashboard's unit, generated from its Quadlet.
-pub const DASHBOARD_UNIT: &str = "ultramarine-dashboard.service";
+const DASHBOARD_UNIT: &str = "ultramarine-dashboard.service";
 /// The server OOBE's unit.
-pub const OOBE_UNIT: &str = "ultramarine-server-oobe.service";
+const OOBE_UNIT: &str = "ultramarine-server-oobe.service";
 /// The boot unit that publishes the setup code.
-pub const SETUP_CODE_UNIT: &str = "tetra-setup-code.service";
+const SETUP_CODE_UNIT: &str = "tetra-setup-code.service";
+/// Caddy's unit.
 #[cfg(feature = "reverse-proxy")]
-const CADDY_UNIT: &str = "caddy.service";
+pub const CADDY_UNIT: &str = "caddy.service";
 
 /// The host-facing dependencies, swapped for fakes in tests.
 pub struct Backends {
@@ -102,16 +92,12 @@ struct PendingLogin {
     client: ClientKind,
     uid: u32,
     username: String,
-    attempts: u32,
-    expires_at: i64,
 }
 
 struct PendingTotp {
     client: ClientKind,
     uid: u32,
     secret: Vec<u8>,
-    attempts: u32,
-    expires_at: i64,
 }
 
 struct Inner {
@@ -163,6 +149,13 @@ enum Routed {
     /// An authenticated `module.dispatch`, which waits for the dispatch
     /// queue.
     Dispatch(Arc<Caller>),
+}
+
+/// Facts for the `hello` frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct HelloFacts {
+    pub setup_required: bool,
+    pub passkeys_available: bool,
 }
 
 /// Login and authorization authority. Cheap to clone.

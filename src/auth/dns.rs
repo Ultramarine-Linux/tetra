@@ -39,11 +39,11 @@ pub enum DnsProvider {
 
 /// One credential key of a provider.
 #[derive(Debug, Clone, Copy)]
-pub struct Field {
-    pub name: &'static str,
+struct Field {
+    name: &'static str,
     /// Passed through the environment file rather than written literally.
-    pub secret: bool,
-    pub optional: bool,
+    secret: bool,
+    optional: bool,
 }
 
 const API_TOKEN: &[Field] = &[secret("api_token")];
@@ -146,7 +146,7 @@ impl DnsProvider {
 
     /// The credential keys this provider accepts.
     #[must_use]
-    pub const fn fields(self) -> &'static [Field] {
+    const fn fields(self) -> &'static [Field] {
         match self {
             Self::Cloudflare | Self::Hetzner | Self::Linode => API_TOKEN,
             Self::Porkbun => PORKBUN,

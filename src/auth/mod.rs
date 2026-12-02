@@ -17,6 +17,7 @@ pub mod clock;
 pub mod dns;
 pub mod host;
 pub mod launcher;
+pub(crate) mod op;
 pub mod pam;
 pub mod passkey;
 pub mod pending;

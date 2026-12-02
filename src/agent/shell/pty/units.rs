@@ -1,5 +1,6 @@
 //! Tracking and stopping the transient units shells run in.
 
+use std::fmt;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -7,8 +8,51 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 
 use super::{
-    HANGUP_GRACE, SYSTEMCTL_TIMEOUT, ShellProcess, SystemdRunProcess, UNIT_GLOB, UNIT_PREFIX,
+    HANGUP_GRACE, SYSTEMCTL_TIMEOUT, ShellProcess, ShellUnit, SystemdRunProcess, UNIT_GLOB,
+    UNIT_PREFIX,
 };
+use crate::auth::sessions::hex;
+
+impl ShellUnit {
+    /// A fresh unit for a shell of `uid`.
+    #[must_use]
+    pub fn random(uid: u32) -> Self {
+        let mut random = [0_u8; 6];
+        rand::fill(&mut random);
+        Self(format!("{UNIT_PREFIX}{uid}-{}", hex(&random)))
+    }
+
+    /// The shell unit `name` (`tetra-shell-<uid>-<random>.service`) names,
+    /// or `None` for anything else, so nothing else is passed to
+    /// `systemctl stop`.
+    #[must_use]
+    pub fn from_service(name: &str) -> Option<Self> {
+        let unit = name.strip_suffix(".service")?;
+        let middle = unit.strip_prefix(UNIT_PREFIX)?;
+        let valid = !middle.is_empty()
+            && middle
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        valid.then(|| Self(unit.to_owned()))
+    }
+
+    /// The unit's full name, `<unit>.service`.
+    #[must_use]
+    pub fn service(&self) -> String {
+        format!("{}.service", self.0)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ShellUnit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl ShellProcess for SystemdRunProcess {
     fn wait(&mut self) -> BoxFuture<'_, Result<Option<i32>>> {
@@ -48,13 +92,14 @@ impl ShellProcess for SystemdRunProcess {
 /// `systemctl stop --no-block <units>`: `SIGTERM` and `SIGHUP` to every
 /// process of the units, `SIGKILL` after `TimeoutStopSec`. Failures are
 /// logged.
-async fn stop_units(systemctl: &Path, units: &[String]) {
+async fn stop_units(systemctl: &Path, units: &[ShellUnit]) {
+    let services: Vec<String> = units.iter().map(ShellUnit::service).collect();
     let mut command = systemctl_command(systemctl);
     command
         .args(["stop", "--no-block", "--no-ask-password", "--"])
-        .args(units)
+        .args(&services)
         .stdout(Stdio::null());
-    let units = units.join(" ");
+    let units = services.join(" ");
     match tokio::time::timeout(SYSTEMCTL_TIMEOUT, command.status()).await {
         Ok(Ok(status)) if status.success() => {}
         // 5: a unit is already gone.
@@ -87,7 +132,7 @@ fn systemctl_command(systemctl: &Path) -> tokio::process::Command {
 /// systemd-run processes, which hangs up their shells, but a shell that
 /// ignores `SIGHUP` keeps running in its unit. Best-effort: failures are
 /// logged.
-pub async fn stop_leftover_units<F: Fn(&str) -> bool>(systemctl: &Path, live: F) {
+pub async fn stop_leftover_units<F: Fn(&ShellUnit) -> bool>(systemctl: &Path, live: F) {
     let mut command = systemctl_command(systemctl);
     command
         .args([
@@ -120,17 +165,18 @@ pub async fn stop_leftover_units<F: Fn(&str) -> bool>(systemctl: &Path, live: F)
             return;
         }
     };
-    let leftovers: Vec<String> = shell_units(&String::from_utf8_lossy(&listed))
+    let leftovers: Vec<ShellUnit> = shell_units(&String::from_utf8_lossy(&listed))
         .into_iter()
         .filter(|unit| !live(unit))
         .collect();
     if leftovers.is_empty() {
         return;
     }
+    let names: Vec<String> = leftovers.iter().map(ShellUnit::service).collect();
     eprintln!(
         "stopping {} leftover web shell unit(s): {}",
         leftovers.len(),
-        leftovers.join(" ")
+        names.join(" ")
     );
     stop_units(systemctl, &leftovers).await;
 }
@@ -138,7 +184,7 @@ pub async fn stop_leftover_units<F: Fn(&str) -> bool>(systemctl: &Path, live: F)
 /// The web shell units in `systemctl list-units --plain --no-legend`
 /// output: one unit per line, its name in the first column (after a `●`,
 /// or `*` without UTF-8, when it failed or was not found).
-pub(super) fn shell_units(listing: &str) -> Vec<String> {
+pub(super) fn shell_units(listing: &str) -> Vec<ShellUnit> {
     listing
         .lines()
         .filter_map(|line| {
@@ -149,21 +195,7 @@ pub(super) fn shell_units(listing: &str) -> Vec<String> {
             } else {
                 first
             };
-            is_shell_unit(name).then(|| name.to_owned())
+            ShellUnit::from_service(name)
         })
         .collect()
-}
-
-/// Whether `name` is a web shell's unit, as [`ShellServer`](crate::agent::shell::ShellServer) names
-/// them (`tetra-shell-<uid>-<random>.service`), so nothing else is passed
-/// to `systemctl stop`.
-pub(super) fn is_shell_unit(name: &str) -> bool {
-    name.strip_prefix(UNIT_PREFIX)
-        .and_then(|rest| rest.strip_suffix(".service"))
-        .is_some_and(|middle| {
-            !middle.is_empty()
-                && middle
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
 }

@@ -94,12 +94,9 @@ impl AuthService {
             authz::unmet_field(&caller.principal, &p.module, &p.payload)
         {
             return Err(ApiError::forbidden(match requirement {
-                authz::Requirement::Page(page, level) => format!(
-                    "`{field}` on {}.{} needs {} {level:?} access",
-                    p.module,
-                    p.action,
-                    page.label()
-                ),
+                authz::Requirement::Page(..) => {
+                    format!("`{field}` on {}.{} needs {requirement}", p.module, p.action)
+                }
                 _ => format!(
                     "only administrators may set `{field}` on {}.{}",
                     p.module, p.action

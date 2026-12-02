@@ -1,3 +1,4 @@
+use crate::agent::modules::Mod;
 use std::collections::BTreeMap;
 
 use serde_json::json;

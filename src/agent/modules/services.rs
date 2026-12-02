@@ -12,15 +12,12 @@
 //! command runs as that account). `list` additionally parses the raw
 //! `list-units` table into a stable `services` array.
 
-use serde_json::json;
-
-use crate::actions;
 use crate::agent::apps_account::{APPS_USER, AppsAccount};
 use crate::agent::dispatcher::RunAs;
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
 use crate::types::{
     DaemonReloadRequest, ServiceListRequest, ServiceLogsRequest, ServiceRequest, ServiceScope,
@@ -28,7 +25,7 @@ use crate::types::{
 };
 
 /// Marker type for the services module. Stateless; all behavior lives in the
-/// [`Mod`] impl and the static [`INFO`] descriptor.
+/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct ServicesModule;
 
@@ -60,11 +57,7 @@ const INFO: ModuleInfo = ModuleInfo {
     ],
 };
 
-impl Mod for ServicesModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
+module_impl!(ServicesModule, INFO, Action;
     /// `list` and `status` in apps scope run as the apps account: a
     /// signed-in user's own `runuser` cannot reach the account's manager
     /// (`-M ultramarine-apps@` needs root), the account reaches it with
@@ -83,13 +76,9 @@ impl Mod for ServicesModule {
             RunAs::User
         }
     }
+);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     List: ServiceListRequest => {
         // `list-units` is a read, so it is never dry-run. The flags below
         // ask systemctl for machine-friendly output: `--plain` disables
@@ -104,16 +93,12 @@ actions!(Action [payload user] => {
             "list-units",
             "--type=service",
             "--all",
-        ], as_apps("list", user));
-        let result = run_for(&INFO, "list", user, "systemctl", &args, false)?;
-        Ok(json!({
-            "command": result.command,
-            "status": result.status,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-            "dry_run": result.dry_run,
-            "services": ServiceStatus::parse_all(&result.stdout),
-        }))
+        ], as_apps(action, user));
+        let result = HostCommand::new("systemctl")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .run()?;
+        Ok(result.into_json_with("services", ServiceStatus::parse_all))
     },
     Status: ServiceRequest => {
         let args = payload.scope.command_args_as([
@@ -121,8 +106,12 @@ actions!(Action [payload user] => {
             "--plain",
             "status",
             positional("service", &payload.service)?,
-        ], as_apps("status", user));
-        Ok(run_for(&INFO, "status", user, "systemctl", &args, false)?.into_json())
+        ], as_apps(action, user));
+        Ok(HostCommand::new("systemctl")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json())
     },
     Logs: ServiceLogsRequest => {
         // `journalctl -u <unit>` follows the unit's journal across
@@ -135,27 +124,36 @@ actions!(Action [payload user] => {
         // `journalctl --user` reads the journal of whoever runs it, so root
         // matches the apps account's entries by UID instead.
         let (uid, unit);
-        let args = if payload.scope == ServiceScope::Apps && !as_apps("logs", user) {
+        let args = if payload.scope == ServiceScope::Apps && !as_apps(action, user) {
             uid = format!("_UID={}", AppsAccount::resolve().uid);
             unit = format!("_SYSTEMD_USER_UNIT={service}");
             vec!["--no-pager", &uid, &unit, "-n", &lines]
         } else {
             payload.scope.command_args_as(
                 ["--no-pager", "-u", service, "-n", &lines],
-                as_apps("logs", user),
+                as_apps(action, user),
             )
         };
-        Ok(run_for(&INFO, "logs", user, "journalctl", &args, false)?.into_json())
+        Ok(HostCommand::new("journalctl")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json())
     },
     // `systemctl <verb> <service>` for the single-service mutations.
-    Start: ServiceRequest => unit_verb("start", &payload, user),
-    Stop: ServiceRequest => unit_verb("stop", &payload, user),
-    Restart: ServiceRequest => unit_verb("restart", &payload, user),
-    Enable: ServiceRequest => unit_verb("enable", &payload, user),
-    Disable: ServiceRequest => unit_verb("disable", &payload, user),
+    Start: ServiceRequest => unit_verb(action, &payload, user),
+    Stop: ServiceRequest => unit_verb(action, &payload, user),
+    Restart: ServiceRequest => unit_verb(action, &payload, user),
+    Enable: ServiceRequest => unit_verb(action, &payload, user),
+    Disable: ServiceRequest => unit_verb(action, &payload, user),
     DaemonReload: DaemonReloadRequest => {
         let args = payload.scope.command_args(["daemon-reload"]);
-        Ok(run_for(&INFO, "daemon_reload", user, "systemctl", &args, payload.dry_run)?.into_json())
+        Ok(HostCommand::new("systemctl")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
 });
 
@@ -165,11 +163,17 @@ fn as_apps(action: &str, user: Option<&str>) -> bool {
     INFO.effective_user(action, user) == Some(APPS_USER)
 }
 
-fn unit_verb(verb: &str, payload: &ServiceRequest, user: Option<&str>) -> Result<Value> {
+/// `systemctl <action> <service>`: these actions are named after the verb.
+fn unit_verb(action: &str, payload: &ServiceRequest, user: Option<&str>) -> Result<Value> {
     let args = payload
         .scope
-        .command_args([verb, positional("service", &payload.service)?]);
-    Ok(run_for(&INFO, verb, user, "systemctl", &args, payload.dry_run)?.into_json())
+        .command_args([action, positional("service", &payload.service)?]);
+    Ok(HostCommand::new("systemctl")
+        .args(&args)
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json())
 }
 
 #[cfg(test)]
@@ -178,6 +182,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::agent::modules::Mod;
 
     #[test]
     fn parses_systemctl_service_rows() {

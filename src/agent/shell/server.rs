@@ -17,15 +17,17 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use crate::agent::local_protocol::{ServerFrame, text};
 use crate::auth::AuthService;
 use crate::auth::api::{ApiError, ErrorCode, Request, Response, params};
-use crate::auth::sessions::{ClientKind, hex};
-use crate::auth::shell::ShellGrant;
+use crate::auth::sessions::ClientKind;
 
 use super::frames::{ClientControl, ExitReason, OpenParams, ServerControl, WindowSize};
-use super::pty::{PtySpawner, Resize, ShellProcess, ShellRequest, SpawnedShell, SystemdRun};
+use super::pty::{
+    PtySpawner, Resize, ShellProcess, ShellRequest, ShellUnit, SpawnedShell, SystemdRun,
+};
 use super::{
     CLOSE_GRACE, EXIT_GRACE, End, Inner, InputEnd, MAX_INPUT_BYTES, OUTBOX, OUTPUT_CHUNK, Open,
-    OutputEnd, Pumps, ShellLimits, ShellServer, Slot, pty,
+    Opened, OutputEnd, Pumps, ShellLimits, ShellServer, Slot, pty,
 };
+use crate::auth::shell::ShellGrant;
 
 impl Drop for Slot {
     fn drop(&mut self) {
@@ -97,8 +99,8 @@ impl ShellServer {
         pty::stop_leftover_units(systemctl, |unit| self.inner.lock().units.contains(unit)).await;
     }
 
-    /// Take a slot for a shell of `uid` in `unit` (without `.service`).
-    fn acquire(&self, uid: u32, unit: &str) -> Result<Slot, ApiError> {
+    /// Take a slot for a shell of `uid` in `unit`.
+    fn acquire(&self, uid: u32, unit: ShellUnit) -> Result<Slot, ApiError> {
         let limits = self.inner.limits;
         let mut open = self.inner.lock();
         let total: usize = open.per_user.values().sum();
@@ -121,7 +123,6 @@ impl ShellServer {
         open.per_user.insert(uid, mine.saturating_add(1));
         // Before the unit exists, so the startup sweep never sees it as a
         // leftover.
-        let unit = format!("{unit}.service");
         open.units.insert(unit.clone());
         drop(open);
         Ok(Slot {
@@ -156,7 +157,12 @@ impl ShellServer {
                 .await
                 .unwrap_or_else(|error| Err(anyhow::anyhow!(error).into()))
         };
-        let (grant, slot, shell, unit, size) = match opened {
+        let Opened {
+            grant,
+            slot,
+            shell,
+            size,
+        } = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 let response = Response::new(request.id, Err(error));
@@ -168,7 +174,7 @@ impl ShellServer {
         let result = json!({
             "uid": grant.uid,
             "username": grant.username,
-            "unit": format!("{unit}.service"),
+            "unit": slot.unit.service(),
             "cols": size.cols,
             "rows": size.rows,
             "idle_timeout": self.inner.limits.idle_timeout.as_secs(),
@@ -190,7 +196,7 @@ impl ShellServer {
         let status = end
             .status
             .map_or_default(|status| format!("; status {status}"));
-        let detail = format!("unit {unit}.service; {:?}{status}", end.reason);
+        let detail = format!("unit {}; {:?}{status}", slot.unit.service(), end.reason);
         let auth = auth.clone();
         tokio::task::spawn_blocking(move || {
             auth.record_shell(&grant, &request.id, "close", Ok(()), Some(detail));
@@ -209,23 +215,27 @@ impl ShellServer {
         auth: &AuthService,
         client: ClientKind,
         request: &Request,
-    ) -> Result<(ShellGrant, Slot, SpawnedShell, String, WindowSize), ApiError> {
+    ) -> Result<Opened, ApiError> {
         let params: OpenParams = params(&request.params)?;
         let size = WindowSize::new(params.cols, params.rows).map_err(ApiError::bad_request)?;
         let grant = auth.redeem_shell_ticket(client, &params.ticket)?;
-        let unit = unit_name(grant.uid);
-        let slot = self.acquire(grant.uid, &unit)?;
+        let slot = self.acquire(grant.uid, ShellUnit::random(grant.uid))?;
         let spawned = self.inner.spawner.spawn(&ShellRequest {
             grant: &grant,
-            unit: &unit,
+            unit: &slot.unit,
             size,
         });
-        let detail = Some(format!("unit {unit}.service"));
+        let detail = Some(format!("unit {}", slot.unit.service()));
         match spawned {
             Ok(shell) => {
-                eprintln!("opened web shell {unit} for `{}`", grant.username);
+                eprintln!("opened web shell {} for `{}`", slot.unit, grant.username);
                 auth.record_shell(&grant, &request.id, "open", Ok(()), detail);
-                Ok((grant, slot, shell, unit, size))
+                Ok(Opened {
+                    grant,
+                    slot,
+                    shell,
+                    size,
+                })
             }
             Err(error) => {
                 eprintln!(
@@ -463,11 +473,4 @@ async fn pump_output<R: AsyncRead + Unpin>(
             return OutputEnd::ClientGone;
         }
     }
-}
-
-/// A fresh transient unit name for a shell of `uid`.
-fn unit_name(uid: u32) -> String {
-    let mut random = [0_u8; 6];
-    rand::fill(&mut random);
-    format!("{}{uid}-{}", pty::UNIT_PREFIX, hex(&random))
 }

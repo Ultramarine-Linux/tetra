@@ -17,7 +17,7 @@ use crate::{
 use super::CADDY_UNIT;
 use super::{
     AuthService, Caller, DASHBOARD_UNIT, HANDOFF_SECONDS, OOBE_UNIT, SETUP_CODE_UNIT, error_text,
-    require_client, session_json,
+    json_value, require_client, session_json,
 };
 
 /// The setup-code throttle bucket shared by every `remote_addr` that is not
@@ -65,7 +65,7 @@ impl AuthService {
     }
 
     pub(super) fn setup_status(&self, client: ClientKind, token: Option<&str>) -> ApiResult {
-        let mut status = self.hello_facts();
+        let mut status = json_value(&self.hello_facts());
         // Callers allowed to drive setup also learn whether an administrator
         // already exists, so the OOBE can skip creating one.
         if let Some(token) = token {

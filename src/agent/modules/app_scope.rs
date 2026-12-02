@@ -6,7 +6,7 @@
 use crate::agent::apps_account::{APPS_USER, AppsAccount, Owner};
 use crate::agent::tree::{Tree, safe_join};
 use crate::prelude::*;
-use crate::types::AppScope;
+use crate::types::{AppScope, QuadletLocation};
 
 /// File extensions Podman recognizes as Quadlet units. Used both to validate
 /// incoming filenames and to classify listed files as Quadlet vs companion.
@@ -43,38 +43,36 @@ impl ManagedFile {
     }
 }
 
-/// Resolve the Quadlet scan directory for a request. An explicit `base_dir`
-/// always wins — tests and custom deployments rely on this — otherwise the
-/// scope picks the default Podman scan path.
-pub(super) fn quadlet_base_dir(base_dir: Option<PathBuf>, scope: AppScope) -> PathBuf {
-    if let Some(base_dir) = base_dir {
-        return base_dir;
+impl QuadletLocation {
+    /// The Quadlet scan directory. An explicit `base_dir` always wins (tests
+    /// and custom deployments rely on this), otherwise the scope picks the
+    /// default Podman scan path.
+    pub(super) fn quadlet_dir(&self) -> PathBuf {
+        if let Some(base_dir) = &self.base_dir {
+            return base_dir.clone();
+        }
+        match self.scope {
+            AppScope::Apps => AppsAccount::resolve().quadlet_dir(),
+            AppScope::System => PathBuf::from("/etc/containers/systemd"),
+        }
     }
-    match scope {
-        AppScope::Apps => AppsAccount::resolve().quadlet_dir(),
-        AppScope::System => PathBuf::from("/etc/containers/systemd"),
-    }
-}
 
-/// Resolve the companion-files data root, optionally nested under a bundle
-/// name. Kept separate from `quadlet_base_dir` because the two roots serve
-/// different mutability and labeling needs (see the module docs). The
-/// `bundle_name` is joined via `safe_join` so a derived bundle path can
-/// never escape the data root.
-pub(super) fn quadlet_files_base_dir(
-    files_base_dir: Option<PathBuf>,
-    scope: AppScope,
-    bundle_name: Option<&str>,
-) -> Result<PathBuf> {
-    let base = match (files_base_dir, scope) {
-        (Some(files_base_dir), _) => files_base_dir,
-        (None, AppScope::Apps) => AppsAccount::resolve().data_dir(),
-        (None, AppScope::System) => PathBuf::from("/var/lib/tetra/quadlets"),
-    };
-    if let Some(bundle_name) = bundle_name {
-        safe_join(&base, bundle_name)
-    } else {
-        Ok(base)
+    /// The companion-files data root, optionally nested under a bundle
+    /// name. Kept separate from [`quadlet_dir`](Self::quadlet_dir) because
+    /// the two roots serve different mutability and labeling needs (see the
+    /// module docs). The `bundle_name` is joined via `safe_join` so a
+    /// derived bundle path can never escape the data root.
+    pub(super) fn files_dir(&self, bundle_name: Option<&str>) -> Result<PathBuf> {
+        let base = match (&self.files_base_dir, self.scope) {
+            (Some(files_base_dir), _) => files_base_dir.clone(),
+            (None, AppScope::Apps) => AppsAccount::resolve().data_dir(),
+            (None, AppScope::System) => PathBuf::from("/var/lib/tetra/quadlets"),
+        };
+        if let Some(bundle_name) = bundle_name {
+            safe_join(&base, bundle_name)
+        } else {
+            Ok(base)
+        }
     }
 }
 

@@ -161,8 +161,6 @@ impl AuthService {
                     client,
                     uid: account.uid,
                     username: account.name,
-                    attempts: 0,
-                    expires_at,
                 },
                 expires_at,
                 now,
@@ -261,10 +259,10 @@ impl AuthService {
     pub(super) fn auth_second_factor(
         &self,
         client: ClientKind,
-        p: SecondFactorParams,
+        p: &SecondFactorParams,
     ) -> ApiResult {
         let now = self.now();
-        let Some(mut login) = self.inner.logins.take(&p.pending, now) else {
+        let Some(mut login) = self.inner.logins.take_attempt(&p.pending, now) else {
             return Err(ApiError::new(
                 ErrorCode::InvalidCredentials,
                 "the login has expired; enter the password again",
@@ -286,22 +284,15 @@ impl AuthService {
             Ok(Some(method)) => return self.issue_user_session(client, &account, method),
             Ok(None) => {
                 eprintln!("second factor failed for `{}`", login.username);
-                login.attempts = login.attempts.saturating_add(1);
+                login.failed();
                 ApiError::invalid_credentials()
             }
             Err(error) => second_factor_error(error),
         };
         // The same login may be retried, unless its attempts are used up or
         // Tetra itself failed.
-        if login.attempts < SECOND_FACTOR_ATTEMPTS && error.code != ErrorCode::Internal {
-            let expires_at = login.expires_at;
-            self.inner.logins.restore(
-                p.pending,
-                Some(&user_owner(login.uid)),
-                login,
-                expires_at,
-                now,
-            );
+        if error.code != ErrorCode::Internal {
+            self.inner.logins.retry(login, SECOND_FACTOR_ATTEMPTS, now);
         }
         Err(error)
     }

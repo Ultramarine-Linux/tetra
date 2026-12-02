@@ -20,9 +20,8 @@ use std::collections::BTreeMap;
 use serde_json::Value as JsonValue;
 use serde_json::json;
 
-use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
+use crate::{actions, module_impl};
 
 use crate::{
     catalog::{
@@ -60,15 +59,7 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["render"],
 };
 
-impl Mod for RecipesModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(RecipesModule, INFO, Action);
 
 actions!(Action [payload user] => {
     Render: FileRender => {

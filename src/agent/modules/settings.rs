@@ -12,11 +12,10 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
 /// Marker type for the always-on settings module. It carries no state: all
 /// behavior is expressed through the `Mod` impl and the static
@@ -43,17 +42,9 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["set_hostname", "set_keymap", "set_locale", "set_timezone"],
 };
 
-impl Mod for SettingsModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
+module_impl!(SettingsModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     // `std::env::consts` are compile-time constants derived from the
     // target triple, so `get_system` performs no host probe and is safe
     // to call in any context.
@@ -68,10 +59,12 @@ actions!(Action [payload user] => {
         dry_run: bool,
     } => {
         validate_hostname(&payload.hostname)?;
-        Ok(run_for(
-            &INFO, "set_hostname", user,
-            "hostnamectl", ["set-hostname", &payload.hostname], payload.dry_run,
-        )?.into_json())
+        Ok(HostCommand::new("hostnamectl")
+            .args(["set-hostname", &payload.hostname])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     SetKeymap {
         /// X11 layout, such as `us` or `de` (comma-separated for several).
@@ -93,7 +86,12 @@ actions!(Action [payload user] => {
         if let Some(variant) = variant {
             args.extend(["", variant]);
         }
-        Ok(run_for(&INFO, "set_keymap", user, "localectl", &args, payload.dry_run)?.into_json())
+        Ok(HostCommand::new("localectl")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     SetLocale {
         /// System locale (`LANG`), such as `en_US.UTF-8`.
@@ -103,10 +101,12 @@ actions!(Action [payload user] => {
     } => {
         validate_locale(&payload.locale)?;
         let lang = format!("LANG={}", payload.locale);
-        Ok(run_for(
-            &INFO, "set_locale", user,
-            "localectl", ["set-locale", &lang], payload.dry_run,
-        )?.into_json())
+        Ok(HostCommand::new("localectl")
+            .args(["set-locale", &lang])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     SetTimezone {
         /// IANA time zone, such as `Europe/Berlin` or `UTC`.
@@ -115,10 +115,12 @@ actions!(Action [payload user] => {
         dry_run: bool,
     } => {
         validate_timezone(&payload.timezone)?;
-        Ok(run_for(
-            &INFO, "set_timezone", user,
-            "timedatectl", ["set-timezone", &payload.timezone], payload.dry_run,
-        )?.into_json())
+        Ok(HostCommand::new("timedatectl")
+            .args(["set-timezone", &payload.timezone])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
 });
 
@@ -182,6 +184,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::agent::modules::Mod;
 
     fn dry_run(action: &str, payload: Value) -> Result<Value> {
         SettingsModule.handle(action, payload, None)

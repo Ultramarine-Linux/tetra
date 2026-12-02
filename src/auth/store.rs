@@ -387,10 +387,24 @@ impl<T: ?Sized, K: Ord> Cached<T, K> {
     }
 
     /// Forget `key`'s value, after writing its file.
-    pub fn invalidate(&self, key: &K) {
+    fn invalidate(&self, key: &K) {
         let mut state = self.lock();
         state.generation = state.generation.wrapping_add(1);
         state.entries.remove(key);
+    }
+
+    /// Run `write` (which writes `key`'s file), then forget `key`'s value
+    /// whether or not the write succeeded.
+    ///
+    /// # Errors
+    /// Returns `write`'s error.
+    pub fn write_through<F, R>(&self, key: &K, write: F) -> Result<R>
+    where
+        F: FnOnce() -> Result<R>,
+    {
+        let written = write();
+        self.invalidate(key);
+        written
     }
 }
 

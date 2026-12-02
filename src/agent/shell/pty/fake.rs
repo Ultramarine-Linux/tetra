@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use super::{
-    Arc, BoxFuture, PtySpawner, Resize, Result, ShellGrant, ShellProcess, ShellRequest,
+    Arc, BoxFuture, PtySpawner, Resize, Result, ShellGrant, ShellProcess, ShellRequest, ShellUnit,
     SpawnedShell, WindowSize,
 };
 
@@ -50,7 +50,7 @@ impl FakeSpawner {
 #[derive(Debug)]
 pub struct FakeShell {
     pub grant: ShellGrant,
-    pub unit: String,
+    pub unit: ShellUnit,
     pub size: WindowSize,
     /// Bytes Tetra writes arrive here; bytes written here reach Tetra.
     /// Dropping it hangs up the terminal.
@@ -141,7 +141,7 @@ impl PtySpawner for FakeSpawner {
         self.shells
             .send(FakeShell {
                 grant: request.grant.clone(),
-                unit: request.unit.to_owned(),
+                unit: request.unit.clone(),
                 size: request.size,
                 terminal,
                 resizes: Arc::clone(&resizes),

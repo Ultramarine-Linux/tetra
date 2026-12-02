@@ -2,14 +2,14 @@
 
 use super::renewal::{RenewalState, Renewer, open};
 use super::{
-    CONNECT_TIMEOUT, IDLE_TIMEOUT, KEEPALIVE_INTERVAL, MAX_RECONNECT_DELAY, PROTOCOL_VERSION,
-    Remote, Session, SessionEnd, Socket, TransportFrame, WebSocketAgentConfig,
+    CONNECT_TIMEOUT, IDLE_TIMEOUT, KEEPALIVE_INTERVAL, LoggedCommand, MAX_RECONNECT_DELAY,
+    PROTOCOL_VERSION, Remote, Session, SessionEnd, Socket, TransportFrame, WebSocketAgentConfig,
 };
 use crate::agent::{
     AgentCommand, AgentResponse,
     host::{NETWORK_CHANGED, hostname},
     queue::{DispatchQueue, QueueError},
-    transport::{TransportConfig, root_store},
+    transport::{MtlsEndpoint, root_store},
 };
 use crate::{
     auth::{
@@ -30,18 +30,28 @@ use std::{
 use tokio::time::sleep;
 use tokio_tungstenite::{Connector, connect_async_tls_with_config, tungstenite::Message};
 
+impl LoggedCommand {
+    pub(super) fn of(command: &AgentCommand) -> Self {
+        Self {
+            id: command.id.clone(),
+            module: command.module.clone(),
+            action: command.action.clone(),
+        }
+    }
+}
+
 impl Remote {
-    pub(super) fn record(&self, command: &AgentCommand, response: &AgentResponse) {
+    pub(super) fn record(&self, command: LoggedCommand, response: &AgentResponse) {
         self.audit.record(&audit::Entry {
             at: unix_timestamp(),
             origin: Origin::Remote,
             client: None,
             uid: None,
-            username: command.user.clone(),
+            username: None,
             host_id: Some(self.host_id.clone()),
-            command_id: command.id.clone(),
-            module: command.module.clone(),
-            action: command.action.clone(),
+            command_id: command.id,
+            module: command.module,
+            action: command.action,
             ok: response.ok,
             error: response.error.clone(),
             detail: None,
@@ -62,13 +72,13 @@ pub async fn run_with_queue(
     queue: DispatchQueue,
     audit: AuditLog,
 ) -> Result<()> {
-    let url = config.transport.wss_url()?.to_owned();
+    let endpoint = config.transport.endpoint()?;
 
     let mut attempt = 0_u32;
     let mut renewal = RenewalState::default();
 
     loop {
-        match connect_once(&url, &config, queue.clone(), &audit, &mut renewal).await {
+        match connect_once(&endpoint, &config, queue.clone(), &audit, &mut renewal).await {
             // Reconnect straight away with the renewed certificate, whether
             // or not `reconnect` is set: the session only ended to swap it.
             Ok(SessionEnd::Renewed) => {
@@ -108,14 +118,14 @@ pub async fn run_with_queue(
 /// `Ok` on a clean close so the caller's reconnect loop can re-enter with a
 /// fresh backoff.
 async fn connect_once(
-    url: &str,
+    endpoint: &MtlsEndpoint,
     config: &WebSocketAgentConfig,
     queue: DispatchQueue,
     audit: &AuditLog,
     renewal: &mut RenewalState,
 ) -> Result<SessionEnd> {
-    let files = ClientFiles::from_transport(&config.transport);
-    let mut socket = open(url, &config.transport, files.as_ref(), renewal).await?;
+    let files = ClientFiles::from_endpoint(endpoint);
+    let mut socket = open(endpoint, &files, renewal).await?;
 
     TransportFrame::Hello {
         host_id: config.host_id.clone(),
@@ -129,7 +139,7 @@ async fn connect_once(
     .await?;
 
     let mut session = Session {
-        renewer: files.and_then(|files| Renewer::new(files, &config.host_id)),
+        renewer: Renewer::new(files, &config.host_id),
         queue,
         remote: Remote {
             host_id: config.host_id.clone(),
@@ -176,8 +186,9 @@ async fn connect_once(
     }
 }
 
-pub(super) async fn dial(url: &str, transport: &TransportConfig) -> Result<Socket> {
-    let connector = tls_connector(transport)?;
+pub(super) async fn dial(endpoint: &MtlsEndpoint) -> Result<Socket> {
+    let url = endpoint.url.as_str();
+    let connector = tls_connector(endpoint)?;
     let (socket, response) = tokio::time::timeout(
         CONNECT_TIMEOUT,
         connect_async_tls_with_config(url, None, false, Some(connector)),
@@ -267,30 +278,23 @@ impl Session {
     }
 }
 
-fn tls_connector(config: &TransportConfig) -> Result<Connector> {
-    let ca_path = config
-        .server_ca_path
-        .as_deref()
-        .context("missing server CA path for outbound WSS")?;
-    let cert_path = config
-        .client_cert_path
-        .as_deref()
-        .context("missing client certificate path for outbound WSS")?;
-    let key_path = config
-        .client_key_path
-        .as_deref()
-        .context("missing client key path for outbound WSS")?;
-
-    let ca =
-        std::fs::read(ca_path).with_context(|| format!("failed to open server CA `{ca_path}`"))?;
+fn tls_connector(endpoint: &MtlsEndpoint) -> Result<Connector> {
+    let ca_path = endpoint.ca.display();
+    let ca = std::fs::read(&endpoint.ca)
+        .with_context(|| format!("failed to open server CA `{ca_path}`"))?;
     let roots = root_store(&ca, &format!("server CA `{ca_path}`"))?;
 
-    let certificates = CertificateDer::pem_file_iter(cert_path)
-        .with_context(|| format!("failed to open client certificate `{cert_path}`"))?
+    let certificates = CertificateDer::pem_file_iter(&endpoint.cert)
+        .with_context(|| {
+            format!(
+                "failed to open client certificate `{}`",
+                endpoint.cert.display()
+            )
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()
         .context("failed to parse client certificate")?;
-    let key = PrivateKeyDer::from_pem_file(key_path)
-        .with_context(|| format!("failed to read client key `{key_path}`"))?;
+    let key = PrivateKeyDer::from_pem_file(&endpoint.key)
+        .with_context(|| format!("failed to read client key `{}`", endpoint.key.display()))?;
     let client = rustls::ClientConfig::builder()
         .with_root_certificates(roots)
         .with_client_auth_cert(certificates, key)

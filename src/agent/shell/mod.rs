@@ -47,7 +47,11 @@ use tokio::task::JoinHandle;
 
 use crate::auth::api::Request;
 
-use self::{frames::ExitReason, pty::PtySpawner};
+use self::{
+    frames::{ExitReason, WindowSize},
+    pty::{PtySpawner, ShellUnit, SpawnedShell},
+};
+use crate::auth::shell::ShellGrant;
 
 /// Largest input message: one paste. Larger ones end the shell.
 pub const MAX_INPUT_BYTES: usize = 1 << 20;
@@ -97,16 +101,23 @@ struct Inner {
 struct Open {
     /// Per UID.
     per_user: HashMap<u32, usize>,
-    /// Their units (`tetra-shell-….service`), so the startup sweep leaves
-    /// them alone.
-    units: HashSet<String>,
+    /// Their units, so the startup sweep leaves them alone.
+    units: HashSet<ShellUnit>,
 }
 
 /// A shell's place under [`ShellLimits`], given back when dropped.
 struct Slot {
     inner: Arc<Inner>,
     uid: u32,
-    unit: String,
+    unit: ShellUnit,
+}
+
+/// A started shell holding its slot, from [`ShellServer::open`].
+struct Opened {
+    grant: ShellGrant,
+    slot: Slot,
+    shell: SpawnedShell,
+    size: WindowSize,
 }
 
 /// How a shell ended.

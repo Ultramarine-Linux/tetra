@@ -29,7 +29,7 @@
 //! independently to each.
 //!
 //! Scope is selected per request via `scope: "apps" | "system"` (default
-//! `apps`, see [`AppScope`]). Apps-scope files are rootless Quadlets of the
+//! `apps`, see [`AppScope`](crate::types::AppScope)). Apps-scope files are rootless Quadlets of the
 //! `ultramarine-apps` account and are handed to it after each write; system
 //! scope is rootful, for real system services. Every action also accepts
 //! optional `base_dir` / `files_base_dir` overrides, which is what makes the
@@ -41,19 +41,18 @@
 
 use serde_json::json;
 
-use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
 use crate::agent::modules::app_scope::{
     ManagedFile, QUADLET_EXTENSIONS, is_quadlet_filename, list_companion_files, owner_name,
-    quadlet_base_dir, quadlet_files_base_dir, scope_owner, scope_tree, validate_quadlet,
+    scope_owner, scope_tree, validate_quadlet,
 };
 use crate::agent::selinux::apply_selinux;
 use crate::agent::tree::safe_join;
 use crate::agent::tree::{Kind, Tree};
 use crate::prelude::*;
-use crate::types::AppScope;
+use crate::types::QuadletLocation;
 use crate::types::SelinuxOptions;
+use crate::{actions, module_impl};
 
 /// Agent module backing the `quadlets` feature. See the module-level docs
 /// for the unit-vs-companion distinction and the scope model.
@@ -111,25 +110,24 @@ const COMPANION_MODE: u32 = 0o644;
 
 actions!(Action [payload user] => {
     List {
-        base_dir: Option<PathBuf>,
-        #[serde(default)]
-        scope: AppScope,
+        #[serde(flatten)]
+        location: QuadletLocation,
     } => {
-        let base_dir = quadlet_base_dir(payload.base_dir, payload.scope);
-        let tree = scope_tree(&base_dir, payload.scope, None);
+        let scope = payload.location.scope;
+        let base_dir = payload.location.quadlet_dir();
+        let tree = scope_tree(&base_dir, scope, None);
         Ok(json!({ "base_dir": base_dir, "files": QuadletFile::list(&tree, &base_dir)? }))
     },
     ListFiles {
-        base_dir: Option<PathBuf>,
-        files_base_dir: Option<PathBuf>,
-        #[serde(default)]
-        scope: AppScope,
+        #[serde(flatten)]
+        location: QuadletLocation,
     } => {
-        let base_dir = quadlet_base_dir(payload.base_dir, payload.scope);
-        let files_base_dir = quadlet_files_base_dir(payload.files_base_dir, payload.scope, None)?;
-        let mut files = ManagedFile::list(&scope_tree(&base_dir, payload.scope, None), &base_dir)?;
+        let scope = payload.location.scope;
+        let base_dir = payload.location.quadlet_dir();
+        let files_base_dir = payload.location.files_dir(None)?;
+        let mut files = ManagedFile::list(&scope_tree(&base_dir, scope, None), &base_dir)?;
         files.extend(list_companion_files(
-            &scope_tree(&files_base_dir, payload.scope, None),
+            &scope_tree(&files_base_dir, scope, None),
             &files_base_dir,
         )?);
         // Quadlet entries first, then companions, each group sorted by filename.
@@ -142,28 +140,20 @@ actions!(Action [payload user] => {
         Ok(json!({ "base_dir": base_dir, "files_base_dir": files_base_dir, "files": files }))
     },
     Read {
-        base_dir: Option<PathBuf>,
-        files_base_dir: Option<PathBuf>,
-        #[serde(default)]
-        scope: AppScope,
+        #[serde(flatten)]
+        location: QuadletLocation,
         filename: String,
         #[serde(default)]
         companion: bool,
     } => {
-        let (base_dir, path) = target(
-            payload.base_dir,
-            payload.files_base_dir,
-            payload.scope,
-            &payload.filename,
-            payload.companion,
-        )?;
-        let contents = scope_tree(&base_dir, payload.scope, None).read_to_string(&path)?;
+        let scope = payload.location.scope;
+        let (base_dir, path) = target(&payload.location, &payload.filename, payload.companion)?;
+        let contents = scope_tree(&base_dir, scope, None).read_to_string(&path)?;
         Ok(json!({ "base_dir": base_dir, "filename": payload.filename, "contents": contents }))
     },
     Write {
-        base_dir: Option<PathBuf>,
-        #[serde(default)]
-        scope: AppScope,
+        #[serde(flatten)]
+        location: QuadletLocation,
         filename: String,
         contents: String,
         #[serde(default)]
@@ -171,12 +161,13 @@ actions!(Action [payload user] => {
         #[serde(default)]
         selinux: Option<SelinuxOptions>,
     } => {
+        let scope = payload.location.scope;
         validate_quadlet(&payload.filename, &payload.contents)?;
-        let base_dir = quadlet_base_dir(payload.base_dir, payload.scope);
-        let owner = scope_owner(payload.scope, payload.dry_run, &[&base_dir])?;
+        let base_dir = payload.location.quadlet_dir();
+        let owner = scope_owner(scope, payload.dry_run, &[&base_dir])?;
         let path = safe_join(&base_dir, &payload.filename)?;
         if !payload.dry_run {
-            scope_tree(&base_dir, payload.scope, owner).write(
+            scope_tree(&base_dir, scope, owner).write(
                 &path,
                 payload.contents.as_bytes(),
                 UNIT_MODE,
@@ -186,30 +177,23 @@ actions!(Action [payload user] => {
             apply_selinux(payload.selinux.as_ref(), Some(&path), payload.dry_run)?;
         Ok(json!({
             "base_dir": base_dir, "filename": payload.filename, "path": path,
-            "owner": owner_name(payload.scope),
+            "owner": owner_name(scope),
             "written": !payload.dry_run,
             "dry_run": payload.dry_run, "selinux": selinux,
         }))
     },
     Delete {
-        base_dir: Option<PathBuf>,
-        files_base_dir: Option<PathBuf>,
-        #[serde(default)]
-        scope: AppScope,
+        #[serde(flatten)]
+        location: QuadletLocation,
         filename: String,
         #[serde(default)]
         companion: bool,
         #[serde(default)]
         dry_run: bool,
     } => {
-        let (base_dir, path) = target(
-            payload.base_dir,
-            payload.files_base_dir,
-            payload.scope,
-            &payload.filename,
-            payload.companion,
-        )?;
-        if !payload.dry_run && !scope_tree(&base_dir, payload.scope, None).remove_file(&path)? {
+        let scope = payload.location.scope;
+        let (base_dir, path) = target(&payload.location, &payload.filename, payload.companion)?;
+        if !payload.dry_run && !scope_tree(&base_dir, scope, None).remove_file(&path)? {
             return Err(io::Error::from(io::ErrorKind::NotFound))
                 .with_context(|| format!("failed to delete `{}`", path.display()));
         }
@@ -227,10 +211,8 @@ actions!(Action [payload user] => {
         Ok(json!({ "filename": payload.filename, "valid": true }))
     },
     Install {
-        base_dir: Option<PathBuf>,
-        files_base_dir: Option<PathBuf>,
-        #[serde(default)]
-        scope: AppScope,
+        #[serde(flatten)]
+        location: QuadletLocation,
         resources: Vec<InstallResource>,
         #[serde(default)]
         files: Vec<InstallResource>,
@@ -239,7 +221,8 @@ actions!(Action [payload user] => {
         #[serde(default)]
         selinux: Option<SelinuxOptions>,
     } => {
-        let base_dir = quadlet_base_dir(payload.base_dir, payload.scope);
+        let scope = payload.location.scope;
+        let base_dir = payload.location.quadlet_dir();
         // The companion bundle is named after the first Quadlet
         // resource's stem (`site.container` -> `site`). Callers are
         // expected to put the primary unit first; with no Quadlets,
@@ -249,17 +232,13 @@ actions!(Action [payload user] => {
             .first()
             .map(|resource| quadlet_bundle_name(&resource.filename))
             .transpose()?;
-        let files_base_dir = quadlet_files_base_dir(
-            payload.files_base_dir,
-            payload.scope,
-            bundle_name.as_deref(),
-        )?;
-        let owner = scope_owner(payload.scope, payload.dry_run, &[&base_dir, &files_base_dir])?;
+        let files_base_dir = payload.location.files_dir(bundle_name.as_deref())?;
+        let owner = scope_owner(scope, payload.dry_run, &[&base_dir, &files_base_dir])?;
         // Create both roots up front so a permission or disk failure
         // surfaces before any file is written, rather than midway
         // through the bundle.
-        let units = scope_tree(&base_dir, payload.scope, owner.clone());
-        let companions = scope_tree(&files_base_dir, payload.scope, owner);
+        let units = scope_tree(&base_dir, scope, owner.clone());
+        let companions = scope_tree(&files_base_dir, scope, owner);
         if !payload.dry_run {
             units.create_dir(&base_dir)?;
             companions.create_dir(&files_base_dir)?;
@@ -309,22 +288,14 @@ actions!(Action [payload user] => {
 
         Ok(json!({
             "base_dir": base_dir, "files_base_dir": files_base_dir, "installed": installed, "files": files,
-            "owner": owner_name(payload.scope),
+            "owner": owner_name(scope),
             "written": !payload.dry_run,
             "dry_run": payload.dry_run, "selinux": selinux_ops,
         }))
     },
 });
 
-impl Mod for QuadletsModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(QuadletsModule, INFO, Action);
 
 impl QuadletFile {
     /// List Quadlet unit files directly under `base_dir` (non-recursive). Only
@@ -387,17 +358,15 @@ fn quadlet_bundle_name(pathstr: &str) -> Result<String> {
 /// derived; Quadlets resolve against the flat scan directory. The path may
 /// not leave the directory; the [`Tree`] that opens it refuses symlinks.
 fn target(
-    base_dir: Option<PathBuf>,
-    files_base_dir: Option<PathBuf>,
-    scope: AppScope,
+    location: &QuadletLocation,
     filename: &str,
     companion: bool,
 ) -> Result<(PathBuf, PathBuf)> {
     let base_dir = if companion {
-        quadlet_files_base_dir(files_base_dir, scope, None)?
+        location.files_dir(None)?
     } else {
         quadlet_bundle_name(filename)?;
-        quadlet_base_dir(base_dir, scope)
+        location.quadlet_dir()
     };
     let path = safe_join(&base_dir, filename)?;
     Ok((base_dir, path))
@@ -408,6 +377,7 @@ mod tests {
     use super::*;
     use crate::agent::apps_account::AppsAccount;
     use crate::agent::modules::Act;
+    use crate::types::AppScope;
 
     #[test]
     fn rejects_paths_outside_base_dir() {
@@ -427,10 +397,18 @@ mod tests {
         validate_quadlet("app.container", "[Service]\nExecStart=true\n").unwrap_err();
     }
 
+    fn location(scope: AppScope, base_dir: Option<&str>) -> QuadletLocation {
+        QuadletLocation {
+            scope,
+            base_dir: base_dir.map(PathBuf::from),
+            files_base_dir: None,
+        }
+    }
+
     #[test]
     fn system_scope_uses_system_quadlet_directory() {
         assert_eq!(
-            quadlet_base_dir(None, AppScope::System),
+            location(AppScope::System, None).quadlet_dir(),
             PathBuf::from("/etc/containers/systemd")
         );
     }
@@ -438,7 +416,9 @@ mod tests {
     #[test]
     fn system_scope_uses_var_lib_for_companion_files() {
         assert_eq!(
-            quadlet_files_base_dir(None, AppScope::System, Some("app")).unwrap(),
+            location(AppScope::System, None)
+                .files_dir(Some("app"))
+                .unwrap(),
             PathBuf::from("/var/lib/tetra/quadlets/app")
         );
     }
@@ -446,19 +426,21 @@ mod tests {
     #[test]
     fn apps_scope_is_the_default_and_lives_in_the_apps_home() {
         let list: List = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(list.scope, AppScope::Apps);
+        assert_eq!(list.location.scope, AppScope::Apps);
         let home = AppsAccount::resolve().home;
         assert_eq!(
-            quadlet_base_dir(None, AppScope::Apps),
+            location(AppScope::Apps, None).quadlet_dir(),
             home.join(".config/containers/systemd")
         );
         assert_eq!(
-            quadlet_files_base_dir(None, AppScope::Apps, Some("app")).unwrap(),
+            location(AppScope::Apps, None)
+                .files_dir(Some("app"))
+                .unwrap(),
             home.join(".local/share/tetra/quadlets/app")
         );
         // Overrides win in any scope.
         assert_eq!(
-            quadlet_base_dir(Some("/srv/q".into()), AppScope::Apps),
+            location(AppScope::Apps, Some("/srv/q")).quadlet_dir(),
             Path::new("/srv/q")
         );
         assert_eq!(owner_name(AppScope::Apps), "ultramarine-apps");
@@ -535,8 +517,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.container");
         let response = Write {
-            base_dir: Some(dir.path().to_path_buf()),
-            scope: AppScope::Apps,
+            location: QuadletLocation {
+                scope: AppScope::Apps,
+                base_dir: Some(dir.path().to_path_buf()),
+                files_base_dir: None,
+            },
             filename: "app.container".into(),
             contents: "[Container]\nImage=example\n".into(),
             dry_run: true,
@@ -554,9 +539,11 @@ mod tests {
     fn install_can_restore_quadlet_contexts() {
         let dir = tempfile::tempdir().unwrap();
         let response = Install {
-            base_dir: Some(dir.path().to_path_buf()),
-            files_base_dir: None,
-            scope: AppScope::Apps,
+            location: QuadletLocation {
+                scope: AppScope::Apps,
+                base_dir: Some(dir.path().to_path_buf()),
+                files_base_dir: None,
+            },
             resources: vec![InstallResource {
                 filename: "app.container".into(),
                 contents: "[Container]\nImage=example\n".into(),
@@ -593,9 +580,11 @@ mod tests {
         let quadlet_dir = tempfile::tempdir().unwrap();
         let files_dir = tempfile::tempdir().unwrap();
         let response = Install {
-            base_dir: Some(quadlet_dir.path().to_path_buf()),
-            files_base_dir: Some(files_dir.path().to_path_buf()),
-            scope: AppScope::Apps,
+            location: QuadletLocation {
+                scope: AppScope::Apps,
+                base_dir: Some(quadlet_dir.path().to_path_buf()),
+                files_base_dir: Some(files_dir.path().to_path_buf()),
+            },
             resources: vec![InstallResource {
                 filename: "site.container".into(),
                 contents: "[Container]\nImage=nginx\n".into(),
@@ -653,9 +642,11 @@ mod tests {
         fs::write(files_dir.path().join("site/index.html"), "<h1>Hello</h1>\n").unwrap();
 
         let response = ListFiles {
-            base_dir: Some(quadlet_dir.path().to_path_buf()),
-            files_base_dir: Some(files_dir.path().to_path_buf()),
-            scope: AppScope::Apps,
+            location: QuadletLocation {
+                scope: AppScope::Apps,
+                base_dir: Some(quadlet_dir.path().to_path_buf()),
+                files_base_dir: Some(files_dir.path().to_path_buf()),
+            },
         }
         .handle(None)
         .unwrap();
@@ -675,9 +666,11 @@ mod tests {
         fs::write(files_dir.path().join("site/index.html"), "<h1>Hello</h1>\n").unwrap();
 
         let response = Read {
-            base_dir: None,
-            files_base_dir: Some(files_dir.path().to_path_buf()),
-            scope: AppScope::Apps,
+            location: QuadletLocation {
+                scope: AppScope::Apps,
+                base_dir: None,
+                files_base_dir: Some(files_dir.path().to_path_buf()),
+            },
             filename: "site/index.html".into(),
             companion: true,
         }

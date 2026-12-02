@@ -9,6 +9,7 @@ use crate::{
         accounts::AccountSource,
         api::{ApiError, ApiResult, ErrorCode},
         authz::{self, Principal},
+        op::Op,
         passkey::{self, CEREMONY_TTL, Registration},
         recovery,
         sessions::SessionKind,
@@ -91,7 +92,7 @@ impl AuthService {
             Principal::Setup => {
                 json!({
                     "setup": authz::SETUP_ALLOWED.iter().map(|(m, a)| format!("{m}.{a}")).collect::<Vec<_>>(),
-                    "operations": authz::SETUP_OPERATIONS,
+                    "operations": Op::ALL.iter().filter(|op| op.setup_allowed()).collect::<Vec<_>>(),
                 })
             }
             Principal::RemoteController => Value::Null,
@@ -178,8 +179,6 @@ impl AuthService {
                     client: caller.client,
                     uid,
                     secret,
-                    attempts: 0,
-                    expires_at,
                 },
                 expires_at,
                 now,
@@ -190,13 +189,13 @@ impl AuthService {
         )
     }
 
-    pub(super) fn totp_confirm(&self, caller: &Caller, p: TotpConfirmParams) -> ApiResult {
+    pub(super) fn totp_confirm(&self, caller: &Caller, p: &TotpConfirmParams) -> ApiResult {
         let (uid, username) = caller.user()?;
         let now = self.now();
         let Some(mut pending) = self
             .inner
             .enrollments
-            .take(&p.enrollment, now)
+            .take_attempt(&p.enrollment, now)
             .filter(|pending| pending.uid == uid && pending.client == caller.client)
         else {
             return Err(ApiError::new(
@@ -205,17 +204,10 @@ impl AuthService {
             ));
         };
         let Some(step) = totp::verify(&pending.secret, &p.code, now, None) else {
-            pending.attempts = pending.attempts.saturating_add(1);
-            if pending.attempts < SECOND_FACTOR_ATTEMPTS {
-                let expires_at = pending.expires_at;
-                self.inner.enrollments.restore(
-                    p.enrollment,
-                    Some(&user_owner(uid)),
-                    pending,
-                    expires_at,
-                    now,
-                );
-            }
+            pending.failed();
+            self.inner
+                .enrollments
+                .retry(pending, SECOND_FACTOR_ATTEMPTS, now);
             return Err(ApiError::invalid_credentials());
         };
         let key = self.key()?;

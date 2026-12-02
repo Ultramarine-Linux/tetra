@@ -61,16 +61,20 @@ const HANGUP_GRACE: Duration = Duration::from_secs(5);
 /// `systemctl`.
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
 /// Start of every web shell's unit name.
-pub const UNIT_PREFIX: &str = "tetra-shell-";
+const UNIT_PREFIX: &str = "tetra-shell-";
 /// Every web shell's unit.
 const UNIT_GLOB: &str = "tetra-shell-*.service";
+
+/// A web shell's transient unit, `tetra-shell-<uid>-<random>`. Displays
+/// without `.service`, as `systemd-run --unit` takes it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ShellUnit(String);
 
 /// What to start.
 #[derive(Debug, Clone, Copy)]
 pub struct ShellRequest<'a> {
     pub grant: &'a ShellGrant,
-    /// Transient unit name, without `.service`.
-    pub unit: &'a str,
+    pub unit: &'a ShellUnit,
     pub size: WindowSize,
 }
 
@@ -128,6 +132,6 @@ struct PtyMaster(AsyncFd<Arc<OwnedFd>>);
 
 struct SystemdRunProcess {
     child: tokio::process::Child,
-    unit: String,
+    unit: ShellUnit,
     systemctl: PathBuf,
 }

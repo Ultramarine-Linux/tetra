@@ -23,9 +23,9 @@
 //!   directory handles opened with `O_NOFOLLOW`, and the file is renamed into
 //!   place: a symlink planted at `.ssh` or `authorized_keys` makes the action
 //!   fail or is replaced, never followed.
-//! - Account and group names are validated ([`validate_name`]) before they
-//!   reach a command line, so a name such as `--help` cannot be read as an
-//!   option.
+//! - Account and group names are validated ([`validate_name`]) when the
+//!   payload is parsed (`AccountName`), before they reach a command line,
+//!   so a name such as `--help` cannot be read as an option.
 
 use std::{
     io::Write as _,
@@ -40,11 +40,10 @@ use nix::{
 };
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::{option_arg, run_for};
+use crate::agent::host_command::{HostCommand, option_arg};
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
 /// Group whose members are Tetra administrators (with `wheel`).
 pub const ADMIN_GROUP: &str = "ultramarine-admin";
@@ -56,8 +55,13 @@ const AUTHORIZED_KEYS: &str = "authorized_keys";
 /// Longest accepted account or group name (the `utmp` limit).
 const MAX_NAME_LEN: usize = 32;
 
+/// An account or group name, checked by [`validate_name`] as it is parsed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String")]
+struct AccountName(String);
+
 /// Marker type for the users module. Stateless; all behavior lives in the
-/// [`Mod`] impl and the static [`INFO`] descriptor.
+/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct UsersModule;
 
@@ -89,15 +93,18 @@ const INFO: ModuleInfo = ModuleInfo {
     ],
 };
 
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     List => Ok(json!({ "users": parse_passwd(&read_file("/etc/passwd")?) })),
     Groups => Ok(json!({ "groups": parse_group(&read_file("/etc/group")?) })),
-    Status { name: String } => {
-        validate_name(&payload.name)?;
-        Ok(run_for(&INFO, "status", user, "id", [&payload.name], false)?.into_json())
+    Status { name: AccountName } => {
+        Ok(HostCommand::new("id")
+            .args([&payload.name])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json())
     },
     Create {
-        name: String,
+        name: AccountName,
         shell: Option<String>,
         home: Option<String>,
         #[serde(default)]
@@ -105,7 +112,6 @@ actions!(Action [payload user] => {
         #[serde(default)]
         dry_run: bool,
     } => {
-        validate_name(&payload.name)?;
         let mut args = Vec::new();
         // `useradd` spells the home flag `--home-dir` (unlike
         // `usermod`'s `--home` below).
@@ -114,65 +120,74 @@ actions!(Action [payload user] => {
         }
         option_arg(&mut args, "--shell", payload.shell);
         option_arg(&mut args, "--home-dir", payload.home);
-        args.push(payload.name);
-        Ok(run_for(&INFO, "create", user, "useradd", &args, payload.dry_run)?.into_json())
+        args.push(payload.name.into());
+        Ok(HostCommand::new("useradd")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     Update {
-        name: String,
+        name: AccountName,
         shell: Option<String>,
         home: Option<String>,
-        groups: Option<Vec<String>>,
+        groups: Option<Vec<AccountName>>,
         #[serde(default)]
         dry_run: bool,
     } => {
-        validate_name(&payload.name)?;
         let mut args = Vec::new();
         option_arg(&mut args, "--shell", payload.shell);
         option_arg(&mut args, "--home", payload.home);
         if let Some(groups) = payload.groups {
-            groups.iter().try_for_each(|group| validate_name(group))?;
+            let groups: Vec<&str> = groups.iter().map(AsRef::as_ref).collect();
             args.extend(["--groups".into(), groups.join(",")]);
         }
-        args.push(payload.name);
-        Ok(run_for(&INFO, "update", user, "usermod", &args, payload.dry_run)?.into_json())
+        args.push(payload.name.into());
+        Ok(HostCommand::new("usermod")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     Delete {
-        name: String,
+        name: AccountName,
         #[serde(default)]
         dry_run: bool,
     } => {
-        validate_name(&payload.name)?;
-        Ok(run_for(&INFO, "delete", user, "userdel", [&payload.name], payload.dry_run)?.into_json())
+        Ok(HostCommand::new("userdel")
+            .args([&payload.name])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     SetPassword {
-        name: String,
+        name: AccountName,
         password_hash: String,
         #[serde(default)]
         dry_run: bool,
     } => {
-        validate_name(&payload.name)?;
         validate_password_hash(&payload.password_hash)?;
         let line = format!("{}:{}\n", payload.name, payload.password_hash);
         let display = format!("chpasswd --encrypted <<< '{}:<password hash>'", payload.name);
-        let result = crate::agent::host_command::run_command_with_input(
-            "chpasswd",
-            &["--encrypted"],
-            line.as_bytes(),
-            display,
-            payload.dry_run,
-        )?;
+        let result = HostCommand::new("chpasswd")
+            .args(["--encrypted"])
+            .stdin(line.as_bytes(), display)
+            .dry_run(payload.dry_run)
+            .run()?;
         Ok(json!(result))
     },
     SetAuthorizedKeys {
-        name: String,
+        name: AccountName,
         /// OpenSSH public key lines; an empty list clears the file.
         keys: Vec<String>,
         #[serde(default)]
         dry_run: bool,
     } => {
-        validate_name(&payload.name)?;
         let contents = authorized_keys(&payload.keys)?;
-        let account = nix::unistd::User::from_name(&payload.name)
+        let account = nix::unistd::User::from_name(payload.name.as_ref())
             .with_context(|| format!("failed to look up `{}`", payload.name))?
             .with_context(|| format!("no account named `{}`", payload.name))?;
         let path = account.dir.join(".ssh").join(AUTHORIZED_KEYS);
@@ -193,25 +208,45 @@ actions!(Action [payload user] => {
         }))
     },
     AddAdmin {
-        name: String,
+        name: AccountName,
         #[serde(default)]
         dry_run: bool,
     } => {
-        validate_name(&payload.name)?;
-        Ok(run_for(
-            &INFO, "add_admin", user,
-            "usermod", ["--append", "--groups", ADMIN_GROUP, &payload.name], payload.dry_run,
-        )?.into_json())
+        Ok(HostCommand::new("usermod")
+            .args(["--append", "--groups", ADMIN_GROUP, payload.name.as_ref()])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
 });
 
-impl Mod for UsersModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
+module_impl!(UsersModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
+impl TryFrom<String> for AccountName {
+    type Error = anyhow::Error;
+
+    fn try_from(name: String) -> Result<Self> {
+        validate_name(&name)?;
+        Ok(Self(name))
+    }
+}
+
+impl From<AccountName> for String {
+    fn from(name: AccountName) -> Self {
+        name.0
+    }
+}
+
+impl AsRef<str> for AccountName {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for AccountName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -397,6 +432,7 @@ fn parse_group(contents: &str) -> Vec<Value> {
 mod tests {
     use super::*;
     use crate::agent::modules::Act;
+    use crate::agent::modules::Mod;
 
     #[test]
     fn parses_passwd_entries() {
@@ -415,7 +451,7 @@ mod tests {
     #[test]
     fn dry_run_create_does_not_call_useradd() {
         let response = Create {
-            name: "testuser".into(),
+            name: account("testuser"),
             shell: None,
             home: None,
             system: false,
@@ -433,7 +469,7 @@ mod tests {
     fn set_password_keeps_the_hash_out_of_the_command() {
         let hash = "$y$j9T$salt$hash";
         let response = SetPassword {
-            name: "alice".into(),
+            name: account("alice"),
             password_hash: hash.into(),
             dry_run: true,
         }
@@ -449,7 +485,7 @@ mod tests {
         // The hash cannot add a field or a line for another account.
         for bad in ["", "$y$x:0", "$y$x\nroot:$y$y", "$y$ x", "$y$\tx"] {
             let error = SetPassword {
-                name: "alice".into(),
+                name: account("alice"),
                 password_hash: bad.into(),
                 dry_run: true,
             }
@@ -466,7 +502,7 @@ mod tests {
     #[test]
     fn add_admin_appends_the_admin_group() {
         let response = AddAdmin {
-            name: "alice".into(),
+            name: account("alice"),
             dry_run: true,
         }
         .handle(None)
@@ -476,6 +512,10 @@ mod tests {
             "usermod --append --groups ultramarine-admin alice"
         );
         assert!(INFO.is_privileged("add_admin"));
+    }
+
+    fn account(name: &str) -> AccountName {
+        AccountName::try_from(name.to_owned()).unwrap()
     }
 
     #[test]
@@ -621,7 +661,7 @@ mod tests {
             .unwrap()
             .name;
         let response = SetAuthorizedKeys {
-            name,
+            name: account(&name),
             keys: vec![KEY.into()],
             dry_run: true,
         }
@@ -636,7 +676,7 @@ mod tests {
                 .ends_with("/.ssh/authorized_keys")
         );
         SetAuthorizedKeys {
-            name: "no-such-user-tetra-test".into(),
+            name: account("no-such-user-tetra-test"),
             keys: vec![],
             dry_run: true,
         }

@@ -9,17 +9,19 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::{Mod, config_file};
+use crate::agent::modules::config_file;
 use crate::agent::tree::read_text;
-use crate::prelude::*;
 use crate::types::{DryRunRequest, SambaConfigRequest, SambaWriteConfigRequest};
+use crate::{actions, module_impl};
 
 const SMB_UNIT: &str = "smb.service";
 
 /// Samba module entry point registered under feature `samba`.
+///
+/// Dispatches `samba` actions. Config reads/writes target `smb.conf`;
+/// service actions shell out to `systemctl` against `smb.service`.
 #[derive(Clone, Copy, Debug)]
 pub struct SambaModule;
 
@@ -42,19 +44,9 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["set_config", "reload", "enable", "disable"],
 };
 
-/// Dispatches `samba` actions. Config reads/writes target `smb.conf`;
-/// service actions shell out to `systemctl` against `smb.service`.
-impl Mod for SambaModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
+module_impl!(SambaModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     ListShares: SambaConfigRequest => {
         let contents = read_text(&payload.path)?;
         Ok(json!({ "path": payload.path, "shares": parse_samba_shares(&contents) }))
@@ -63,11 +55,14 @@ actions!(Action [payload user] => {
     SetConfig: SambaWriteConfigRequest => {
         config_file::set(&payload.path, &payload.contents, payload.selinux.as_ref(), payload.dry_run)
     },
-    Reload: DryRunRequest => Ok(run_for(
-        &INFO, "reload", user, "systemctl", ["reload-or-restart", SMB_UNIT], payload.dry_run,
-    )?.into_json()),
-    Enable: DryRunRequest => config_file::unit_toggle(&INFO, user, SMB_UNIT, true, payload.dry_run),
-    Disable: DryRunRequest => config_file::unit_toggle(&INFO, user, SMB_UNIT, false, payload.dry_run),
+    Reload: DryRunRequest => Ok(HostCommand::new("systemctl")
+        .args(["reload-or-restart", SMB_UNIT])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json()),
+    Enable: DryRunRequest => config_file::unit_toggle(&INFO, action, user, SMB_UNIT, payload.dry_run),
+    Disable: DryRunRequest => config_file::unit_toggle(&INFO, action, user, SMB_UNIT, payload.dry_run),
 });
 
 /// Extracts share section names from smb.conf contents.

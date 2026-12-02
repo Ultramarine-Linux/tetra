@@ -268,7 +268,8 @@ async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
 #[cfg(feature = "reverse-proxy")]
 fn migrate_legacy_proxy_sites() {
     use std::path::Path;
-    use tetra::agent::{host_command::run_command_output_as, modules::reverse_proxy};
+    use tetra::agent::{host_command::HostCommand, modules::reverse_proxy};
+    use tetra::auth::service::CADDY_UNIT;
 
     let legacy = Path::new(reverse_proxy::LEGACY_CONFIG_DIR);
     let sites_dir = Path::new(reverse_proxy::DEFAULT_CONFIG_DIR);
@@ -278,8 +279,8 @@ fn migrate_legacy_proxy_sites() {
             for path in &moved {
                 eprintln!("moved a reverse_proxy site to `{}`", path.display());
             }
-            let reload = ["--no-block", "try-reload-or-restart", "caddy.service"];
-            if let Err(error) = run_command_output_as("systemctl", reload, false, None) {
+            let reload = ["--no-block", "try-reload-or-restart", CADDY_UNIT];
+            if let Err(error) = HostCommand::new("systemctl").args(reload).run() {
                 eprintln!("failed to reload Caddy: {error:#}");
             }
         }

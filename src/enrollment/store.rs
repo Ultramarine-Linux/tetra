@@ -140,7 +140,7 @@ impl Enrollment {
     /// Outbound transport settings for this enrollment.
     #[must_use]
     pub fn transport(&self) -> TransportConfig {
-        let path = |file: &str| Some(self.directory.join(file).to_string_lossy().into_owned());
+        let path = |file: &str| Some(self.directory.join(file));
         TransportConfig {
             control_plane_url: self.controller.control_plane_url.clone(),
             client_cert_path: path(CLIENT_CERT_FILE),
@@ -193,10 +193,10 @@ mod tests {
             "wss://control.example.test/tetra/agent"
         );
         assert_eq!(
-            transport.client_key_path.as_deref(),
-            Some(directory.join("client.key").to_str().unwrap())
+            transport.client_key_path,
+            Some(directory.join("client.key"))
         );
-        transport.wss_url().unwrap();
+        transport.endpoint().unwrap();
     }
 
     #[test]
@@ -216,8 +216,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("remote");
         let saved = Enrollment::save(&directory, record(), CREDENTIALS).unwrap();
-        let files =
-            crate::enrollment::renewal::ClientFiles::from_transport(&saved.transport()).unwrap();
+        let files = crate::enrollment::renewal::ClientFiles::from_endpoint(
+            &saved.transport().endpoint().unwrap(),
+        );
         files.stage("new key", "new cert").unwrap();
         for file in STAGED_FILES {
             assert!(directory.join(file).exists(), "{file}");

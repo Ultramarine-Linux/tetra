@@ -11,20 +11,19 @@
 //! underlying CLI uses its native spelling.
 //!
 //! Reads run as the `ultramarine-apps` account by default
-//! ([`Mod::default_run_as`]), since that is where user apps' containers live;
+//! ([`Mod::default_run_as`](super::Mod::default_run_as)), since that is where user apps' containers live;
 //! `run_as` picks the signed-in user or root instead. `inspect` hides
 //! environment values unless an administrator sends `show_env: true`.
 
-use crate::actions;
 use crate::agent::dispatcher::RunAs;
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, REDACTED, positional};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
 use crate::types::NamedPayload;
+use crate::{actions, module_impl};
 
 /// Marker type for the podman module. Stateless; all behavior lives in the
-/// [`Mod`] impl and the static [`INFO`] descriptor.
+/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct PodmanModule;
 
@@ -50,82 +49,78 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["start", "stop", "restart", "remove"],
 };
 
-impl Mod for PodmanModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
+module_impl!(PodmanModule, INFO, Action;
     /// User apps' containers are the apps account's, so that is the view
     /// reads show unless the payload says otherwise.
     fn default_run_as(&self, _: &str, _: &Value) -> RunAs {
         RunAs::Apps
     }
+);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     Containers => {
-        run_for(
-            &INFO, "containers", user,
-            "podman", ["ps", "--all", "--format", "json"], false,
-        )?.into_json_stdout()
+        HostCommand::new("podman")
+            .args(["ps", "--all", "--format", "json"])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json_stdout()
     },
     Inspect {
         name: String,
         #[serde(default)]
         show_env: bool,
     } => {
-        let mut result = run_for(
-            &INFO, "inspect", user,
-            "podman", ["inspect", positional("name", &payload.name)?], false,
-        )?.into_json_stdout()?;
+        let mut result = HostCommand::new("podman")
+            .args(["inspect", positional("name", &payload.name)?])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json_stdout()?;
         if !payload.show_env {
             redact_env(&mut result);
         }
         Ok(result)
     },
     Images => {
-        run_for(
-            &INFO, "images", user,
-            "podman", ["images", "--format", "json"], false,
-        )?.into_json_stdout()
+        HostCommand::new("podman")
+            .args(["images", "--format", "json"])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json_stdout()
     },
     Volumes => {
-        run_for(
-            &INFO, "volumes", user,
-            "podman", ["volume", "ls", "--format", "json"], false,
-        )?.into_json_stdout()
+        HostCommand::new("podman")
+            .args(["volume", "ls", "--format", "json"])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json_stdout()
     },
     Networks => {
-        run_for(
-            &INFO, "networks", user,
-            "podman", ["network", "ls", "--format", "json"], false,
-        )?.into_json_stdout()
+        HostCommand::new("podman")
+            .args(["network", "ls", "--format", "json"])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json_stdout()
     },
     Logs {
         name: String,
         #[serde(default = "default_log_lines")]
         lines: u16,
     } => {
-        Ok(run_for(
-            &INFO, "logs", user,
-            "podman",
-            [
+        Ok(HostCommand::new("podman")
+            .args([
                 "logs",
                 "--tail",
                 &payload.lines.to_string(),
                 positional("name", &payload.name)?,
-            ],
-            false,
-        )?.into_json())
+            ])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json())
     },
-    Start: NamedPayload => container_verb("start", user, "start", &payload),
-    Stop: NamedPayload => container_verb("stop", user, "stop", &payload),
-    Restart: NamedPayload => container_verb("restart", user, "restart", &payload),
-    Remove: NamedPayload => container_verb("remove", user, "rm", &payload),
+    Start: NamedPayload => container_verb(action, user, "start", &payload),
+    Stop: NamedPayload => container_verb(action, user, "stop", &payload),
+    Restart: NamedPayload => container_verb(action, user, "restart", &payload),
+    Remove: NamedPayload => container_verb(action, user, "rm", &payload),
 });
 
 fn container_verb(
@@ -134,15 +129,12 @@ fn container_verb(
     verb: &str,
     payload: &NamedPayload,
 ) -> Result<Value> {
-    Ok(run_for(
-        &INFO,
-        action,
-        user,
-        "podman",
-        [verb, positional("name", &payload.name)?],
-        payload.dry_run,
-    )?
-    .into_json())
+    Ok(HostCommand::new("podman")
+        .args([verb, positional("name", &payload.name)?])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json())
 }
 
 const fn default_log_lines() -> u16 {
@@ -203,6 +195,7 @@ fn redact_env(result: &mut Value) {
 mod tests {
     use super::*;
     use crate::agent::modules::Act;
+    use crate::agent::modules::Mod;
 
     #[test]
     fn dry_run_remove_does_not_call_podman() {

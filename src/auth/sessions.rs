@@ -277,23 +277,7 @@ impl SessionStore {
         if !token.starts_with(TOKEN_PREFIX) {
             return Err(SessionError::Invalid);
         }
-        let hash = hash_token(token);
-        let mut state = self.lock();
-        let session = state.sessions.get(&hash).ok_or(SessionError::Invalid)?;
-        if session.client != client {
-            return Err(SessionError::WrongClient);
-        }
-        if !live(&self.policy, session, now) {
-            state.sessions.remove(&hash);
-            state.dirty = true;
-            return Err(SessionError::Expired);
-        }
-        let session = state.sessions.get_mut(&hash).ok_or(SessionError::Invalid)?;
-        session.last_seen = now;
-        let session = session.clone();
-        state.dirty = true;
-        drop(state);
-        Ok(session)
+        self.checked(&mut self.lock(), &hash_token(token), client, true, now)
     }
 
     /// Look up the live session with the public `id` for `client`, without a
@@ -310,30 +294,42 @@ impl SessionStore {
         now: i64,
     ) -> Result<Session, SessionError> {
         let mut state = self.lock();
-        let (hash, session) = state
+        let hash = state
             .sessions
             .iter()
             .find(|(_, session)| session.id == id)
+            .map(|(hash, _)| hash.clone())
             .ok_or(SessionError::Invalid)?;
+        let session = self.checked(&mut state, &hash, client, touch, now);
+        drop(state);
+        session
+    }
+
+    /// The session stored under `hash`, if it belongs to `client` and is
+    /// still live. An expired one is removed. With `touch`, record a use.
+    fn checked(
+        &self,
+        state: &mut State,
+        hash: &str,
+        client: ClientKind,
+        touch: bool,
+        now: i64,
+    ) -> Result<Session, SessionError> {
+        let session = state.sessions.get(hash).ok_or(SessionError::Invalid)?;
         if session.client != client {
             return Err(SessionError::WrongClient);
         }
-        let hash = hash.clone();
         if !live(&self.policy, session, now) {
-            state.sessions.remove(&hash);
+            state.sessions.remove(hash);
             state.dirty = true;
             return Err(SessionError::Expired);
         }
-        let session = state.sessions.get_mut(&hash).ok_or(SessionError::Invalid)?;
+        let session = state.sessions.get_mut(hash).ok_or(SessionError::Invalid)?;
         if touch {
             session.last_seen = now;
-        }
-        let session = session.clone();
-        if touch {
             state.dirty = true;
         }
-        drop(state);
-        Ok(session)
+        Ok(session.clone())
     }
 
     /// Revoke every session matching `select`, returning how many were

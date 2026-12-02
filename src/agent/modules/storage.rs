@@ -9,11 +9,10 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
-use crate::agent::host_command::{option_arg, run, run_for};
+use crate::agent::host_command::{HostCommand, option_arg};
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::agent::selinux::apply_selinux;
 use crate::types::SelinuxOptions;
@@ -41,7 +40,7 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["mount", "unmount", "configure"],
 };
 
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     List => Ok(json!({
         // unwrap_or_default swallows read/parse errors and yields an
         // empty list — `list` is best-effort inventory, not a health
@@ -52,10 +51,11 @@ actions!(Action [payload user] => {
     Status {
         path: PathBuf,
     } => {
-        let result = run_for(
-            &INFO, "status", user,
-            "df", ["-h", positional("path", &payload.path.to_string_lossy())?], false,
-        )?.into_json();
+        let result = HostCommand::new("df")
+            .args(["-h", positional("path", &payload.path.to_string_lossy())?])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json();
         Ok(json!({ "result": result, "zfs": discover_zfs() }))
     },
     Zfs => Ok(discover_zfs()),
@@ -76,7 +76,12 @@ actions!(Action [payload user] => {
         positional("source", &payload.source)?;
         positional("target", &payload.target)?;
         args.extend([payload.source, payload.target]);
-        let mount = run_for(&INFO, "mount", user, "mount", &args, payload.dry_run)?.into_json();
+        let mount = HostCommand::new("mount")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json();
         let selinux = apply_selinux(payload.selinux.as_ref(), Some(&target), payload.dry_run)?;
         Ok(json!({ "mount": mount, "selinux": selinux }))
     },
@@ -84,10 +89,12 @@ actions!(Action [payload user] => {
         path: PathBuf,
         #[serde(default)]
         dry_run: bool,
-    } => Ok(run_for(
-        &INFO, "unmount", user,
-        "umount", [positional("path", &payload.path.to_string_lossy())?], payload.dry_run,
-    )?.into_json()),
+    } => Ok(HostCommand::new("umount")
+        .args([positional("path", &payload.path.to_string_lossy())?])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json()),
     Configure {
         #[serde(default = "default_fstab_path")]
         fstab_path: PathBuf,
@@ -115,15 +122,7 @@ actions!(Action [payload user] => {
     },
 });
 
-impl Mod for StorageModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(StorageModule, INFO, Action);
 
 /// Discover ZFS without making its absence an error. Distributions may expose
 /// the tools in different locations, so invoking by PATH is preferable to
@@ -174,7 +173,7 @@ fn discover_zfs() -> Value {
 }
 
 fn run_zfs_list(program: &str, args: &[&str], fields: &[&str]) -> (bool, Vec<Value>) {
-    let Ok(output) = run(program, args) else {
+    let Ok(output) = HostCommand::new(program).args(args).run() else {
         return (false, Vec::new());
     };
     let rows = output

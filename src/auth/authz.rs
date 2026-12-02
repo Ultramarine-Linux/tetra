@@ -21,7 +21,7 @@
 //! - Actions missing from the table are admin-only, so a new action is never
 //!   accidentally open. A test checks that every action of every compiled
 //!   module is listed.
-//! - The setup session may only use the operations in [`SETUP_OPERATIONS`]
+//! - The setup session may only use the operations [`Op::setup_allowed`] lists
 //!   and run the module actions in [`SETUP_ALLOWED`], each named
 //!   individually; actions in [`SETUP_ONLY_WITHOUT_ADMIN`] only while no
 //!   eligible administrator exists, and actions in
@@ -281,22 +281,6 @@ pub const SETUP_OWN_ACCOUNTS_ONLY: &[(&str, &str)] = &[
     ("users", "add_admin"),
 ];
 
-/// The socket operations (other than login and `setup.redeem`) the setup
-/// session may use.
-///
-/// `access.set` and `setup.complete` are operations rather
-/// than module actions because Tetra itself owns the dashboard's Caddy site,
-/// its credentials and the handoff to the dashboard.
-pub const SETUP_OPERATIONS: &[&str] = &[
-    "session.info",
-    "session.logout",
-    "setup.status",
-    "setup.complete",
-    "access.get",
-    "access.set",
-    "module.dispatch",
-];
-
 /// Payload fields that need more than the action itself: each entry is the
 /// module (`*` for any), the field, the values that need nothing extra, and
 /// what any other value needs. Most are administrator-only (and remote
@@ -370,6 +354,24 @@ pub struct GrantStore {
 }
 
 impl Page {
+    /// The page's name on the wire and in `grants.json`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Launcher => "launcher",
+            SystemServices => "system_services",
+            Apps => "apps",
+            Containers => "containers",
+            Storage => "storage",
+            Sharing => "sharing",
+            Network => "network",
+            VirtualMachines => "virtual_machines",
+            Settings => "settings",
+            Users => "users",
+            Self::Files => "files",
+        }
+    }
+
     /// Name shown in the dashboard's grant editor.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -401,6 +403,29 @@ impl Page {
         Users,
         Self::Files,
     ];
+}
+
+impl Level {
+    /// The level's name on the wire and in `grants.json`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            View => "view",
+            Manage => "manage",
+        }
+    }
+}
+
+impl std::fmt::Display for Requirement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Authenticated => f.write_str("a signed-in session"),
+            Self::Page(page, level) => {
+                write!(f, "{} permission on {}", level.as_str(), page.as_str())
+            }
+            AdminOnly => f.write_str("administrator access"),
+        }
+    }
 }
 
 const fn page(page: Page, level: Level) -> Requirement {
@@ -461,12 +486,6 @@ pub fn requirement(module: &str, action: &str) -> Requirement {
         .map_or(AdminOnly, |(_, _, requirement)| *requirement)
 }
 
-/// Whether the setup session may use the socket operation `op`.
-#[must_use]
-pub fn setup_allows_operation(op: &str) -> bool {
-    SETUP_OPERATIONS.contains(&op)
-}
-
 /// Whether `level` on `page` can be granted: some action needs exactly it.
 #[must_use]
 pub fn grantable(page: Page, level: Level) -> bool {
@@ -517,7 +536,10 @@ impl Principal {
 /// The page a stored key names, if this build knows it (earlier names
 /// included).
 fn parse_page(key: &str) -> Option<Page> {
-    serde_json::from_value(Value::String(key.to_owned())).ok()
+    match key {
+        "services" => Some(SystemServices),
+        _ => Page::ALL.into_iter().find(|page| page.as_str() == key),
+    }
 }
 
 /// The pages and levels of `stored` that this build knows. Unknown entries
@@ -609,9 +631,8 @@ impl GrantStore {
             if let Some(level) = level {
                 ensure!(
                     grantable(*page, *level),
-                    "{} on {} cannot be granted",
-                    serde_json::to_string(level)?,
-                    serde_json::to_string(page)?
+                    "{} cannot be granted",
+                    Requirement::Page(*page, *level)
                 );
             }
         }
@@ -623,20 +644,15 @@ impl GrantStore {
             // Also drops the page's entries under earlier names.
             grants.retain(|key, _| parse_page(key) != Some(*page));
             if let Some(level) = level {
-                let key = serde_json::to_value(page)?
-                    .as_str()
-                    .context("page names are strings")?
-                    .to_owned();
-                grants.insert(key, Tolerant::Known(*level));
+                grants.insert(page.as_str().to_owned(), Tolerant::Known(*level));
             }
         }
         let result = known_permissions(grants);
         if grants.is_empty() {
             file.grants.remove(&uid);
         }
-        let written = store::write(&self.path, &mut file);
-        self.cache.invalidate(&());
-        written?;
+        self.cache
+            .write_through(&(), || store::write(&self.path, &mut file))?;
         Ok(result)
     }
 }
@@ -666,6 +682,7 @@ pub fn catalog() -> Value {
 mod tests {
     use super::*;
     use crate::agent::Dispatcher;
+    use crate::auth::op::Op;
 
     fn user(admin: bool, permissions: Permissions) -> Principal {
         Principal::User {
@@ -849,23 +866,14 @@ mod tests {
     }
 
     #[test]
-    fn setup_operations_are_listed() {
-        for op in [
-            "access.set",
-            "setup.complete",
-            "module.dispatch",
-            "session.info",
-        ] {
-            assert!(setup_allows_operation(op), "{op}");
+    fn page_and_level_names_match_serde() {
+        for page in Page::ALL {
+            assert_eq!(serde_json::to_value(page).unwrap(), page.as_str());
+            assert_eq!(parse_page(page.as_str()), Some(page));
         }
-        for op in [
-            "admin.grants_set",
-            "admin.actions",
-            "account.totp_begin",
-            "session.list",
-            "authz.catalog",
-        ] {
-            assert!(!setup_allows_operation(op), "{op}");
+        assert_eq!(parse_page("services"), Some(SystemServices));
+        for level in [View, Manage] {
+            assert_eq!(serde_json::to_value(level).unwrap(), level.as_str());
         }
     }
 
@@ -915,8 +923,8 @@ mod tests {
         assert!(user(false, default_permissions()).allows("shell", "open"));
         assert!(user(false, Permissions::new()).allows("shell", "open"));
         assert!(!Principal::Setup.allows("shell", "open"));
-        assert!(!setup_allows_operation("shell.ticket"));
-        assert!(!setup_allows_operation("shell.open"));
+        assert!(!Op::ShellTicket.setup_allowed());
+        assert!(!Op::ShellOpen.setup_allowed());
     }
 
     #[test]

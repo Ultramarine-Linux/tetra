@@ -86,7 +86,7 @@ impl PtySpawner for SystemdRun {
             resizer: Box::new(resizer),
             process: Box::new(SystemdRunProcess {
                 child,
-                unit: format!("{}.service", request.unit),
+                unit: request.unit.clone(),
                 systemctl: self.systemctl.clone(),
             }),
         })

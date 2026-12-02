@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rcgen::KeyPair;
 
 use super::{certificate_signing_request, check_client_certificate, store::write_private};
-use crate::agent::transport::TransportConfig;
+use crate::agent::transport::MtlsEndpoint;
 use crate::prelude::*;
 
 /// Suffix of a staged certificate or key.
@@ -58,14 +58,13 @@ pub struct Request {
 }
 
 impl ClientFiles {
-    /// The client files `transport` uses, or `None` when it has no client
-    /// certificate (an incomplete config).
+    /// The client files `endpoint` presents.
     #[must_use]
-    pub fn from_transport(transport: &TransportConfig) -> Option<Self> {
-        Some(Self {
-            certificate: transport.client_cert_path.as_deref()?.into(),
-            key: transport.client_key_path.as_deref()?.into(),
-        })
+    pub fn from_endpoint(endpoint: &MtlsEndpoint) -> Self {
+        Self {
+            certificate: endpoint.cert.clone(),
+            key: endpoint.key.clone(),
+        }
     }
 
     fn staged_certificate(&self) -> PathBuf {
@@ -82,14 +81,13 @@ impl ClientFiles {
         self.staged_certificate().exists() && self.staged_key().exists()
     }
 
-    /// `transport` with the staged pair in place of the current one.
+    /// `endpoint` with the staged pair in place of the current one.
     #[must_use]
-    pub fn staged_transport(&self, transport: &TransportConfig) -> TransportConfig {
-        let path = |path: PathBuf| Some(path.to_string_lossy().into_owned());
-        TransportConfig {
-            client_cert_path: path(self.staged_certificate()),
-            client_key_path: path(self.staged_key()),
-            ..transport.clone()
+    pub fn staged_endpoint(&self, endpoint: &MtlsEndpoint) -> MtlsEndpoint {
+        MtlsEndpoint {
+            cert: self.staged_certificate(),
+            key: self.staged_key(),
+            ..endpoint.clone()
         }
     }
 
@@ -238,23 +236,24 @@ mod tests {
 
     #[test]
     fn staged_files_sit_next_to_the_current_ones() {
-        let transport = TransportConfig {
-            control_plane_url: "wss://control.example.test/tetra/agent".into(),
-            client_cert_path: Some("/var/lib/tetra/remote/client.crt".into()),
-            client_key_path: Some("/var/lib/tetra/remote/client.key".into()),
-            server_ca_path: Some("/var/lib/tetra/remote/server-ca.crt".into()),
+        let endpoint = MtlsEndpoint {
+            url: "wss://control.example.test/tetra/agent".into(),
+            cert: "/var/lib/tetra/remote/client.crt".into(),
+            key: "/var/lib/tetra/remote/client.key".into(),
+            ca: "/var/lib/tetra/remote/server-ca.crt".into(),
         };
-        let files = ClientFiles::from_transport(&transport).unwrap();
-        let staged = files.staged_transport(&transport);
+        let files = ClientFiles::from_endpoint(&endpoint);
+        let staged = files.staged_endpoint(&endpoint);
         assert_eq!(
-            staged.client_cert_path.as_deref(),
-            Some("/var/lib/tetra/remote/client.crt.next")
+            staged.cert,
+            Path::new("/var/lib/tetra/remote/client.crt.next")
         );
         assert_eq!(
-            staged.client_key_path.as_deref(),
-            Some("/var/lib/tetra/remote/client.key.next")
+            staged.key,
+            Path::new("/var/lib/tetra/remote/client.key.next")
         );
-        assert_eq!(staged.server_ca_path, transport.server_ca_path);
+        assert_eq!(staged.ca, endpoint.ca);
+        assert_eq!(staged.url, endpoint.url);
     }
 
     #[test]

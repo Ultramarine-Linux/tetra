@@ -195,7 +195,7 @@ async fn a_shell_pipes_bytes_resizes_and_reports_its_exit() {
             rows: 30
         }
     );
-    assert!(shell.unit.starts_with("tetra-shell-1000-"));
+    assert!(shell.unit.as_str().starts_with("tetra-shell-1000-"));
     assert_eq!(h.server.open_shells(), 1);
 
     socket

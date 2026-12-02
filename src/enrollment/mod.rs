@@ -68,6 +68,17 @@ pub struct UnenrollOptions {
     pub skip_service: bool,
 }
 
+/// What `run` resolved from its options and prompts.
+#[derive(Debug)]
+struct Inputs {
+    /// Controller base URL, without a trailing `/`.
+    dashboard_url: String,
+    /// Browser-reachable base URL, without a trailing `/`.
+    verification_url: String,
+    hostname: String,
+    display_name: String,
+}
+
 #[derive(Debug, Serialize)]
 struct CreateRequest<'a> {
     enrollment_version: u32,
@@ -86,11 +97,16 @@ struct CreateResponse {
     interval: u64,
 }
 
+/// The controller's answer to a poll, tagged by `status`.
 #[derive(Debug, Deserialize)]
-struct PollResponse {
-    status: String,
-    #[serde(flatten)]
-    approval: Option<Approval>,
+#[serde(tag = "status", rename_all = "snake_case")]
+enum PollStatus {
+    AuthorizationPending,
+    Approved(Approval),
+    AccessDenied,
+    ExpiredToken,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Fields the controller returns with `"status": "approved"`.

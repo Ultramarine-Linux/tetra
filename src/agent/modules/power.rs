@@ -6,12 +6,11 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::run_dry;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
 use crate::types::DryRunRequest;
+use crate::{actions, module_impl};
 
 /// Marker type for the power module.
 #[derive(Clone, Copy, Debug)]
@@ -29,19 +28,11 @@ const INFO: ModuleInfo = ModuleInfo {
 /// Seconds between the response and the shutdown.
 pub const DELAY_SECONDS: u32 = 3;
 
-impl Mod for PowerModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
+module_impl!(PowerModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
-    Reboot: DryRunRequest => schedule("reboot", payload.dry_run),
-    Poweroff: DryRunRequest => schedule("poweroff", payload.dry_run),
+actions!(Action [payload user action] => {
+    Reboot: DryRunRequest => schedule(action, payload.dry_run),
+    Poweroff: DryRunRequest => schedule(action, payload.dry_run),
 });
 
 /// Run `systemctl <verb>` after [`DELAY_SECONDS`]. A second request while
@@ -50,19 +41,18 @@ fn schedule(verb: &str, dry_run: bool) -> Result<Value> {
     let on_active = format!("--on-active={DELAY_SECONDS}");
     let unit = format!("--unit=tetra-power-{verb}");
     let description = format!("--description=Tetra {verb} requested through power.{verb}");
-    let result = run_dry(
-        "systemd-run",
-        [
+    let result = HostCommand::new("systemd-run")
+        .args([
             on_active.as_str(),
             unit.as_str(),
             description.as_str(),
             "--collect",
             "systemctl",
             verb,
-        ],
-        dry_run,
-    )?
-    .into_json();
+        ])
+        .dry_run(dry_run)
+        .run()?
+        .into_json();
     Ok(json!({
         "action": verb,
         "in_seconds": DELAY_SECONDS,
@@ -76,6 +66,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::agent::modules::Mod;
 
     #[test]
     fn reboot_and_poweroff_are_scheduled_after_the_response() {

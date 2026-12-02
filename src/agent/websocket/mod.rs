@@ -104,6 +104,14 @@ struct Remote {
     audit: AuditLog,
 }
 
+/// The parts of a remote command the action log keeps. The payload is left
+/// out so a (possibly multi-megabyte) one isn't copied just to be dropped.
+struct LoggedCommand {
+    id: String,
+    module: String,
+    action: String,
+}
+
 /// Why a session ended without an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionEnd {

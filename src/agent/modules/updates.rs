@@ -184,6 +184,11 @@ impl Mod for UpdatesModule {
     fn handle(&self, action: &str, payload: Value, _user: Option<&str>) -> Result<Value> {
         handle(&Paths::default(), action, payload)
     }
+
+    #[cfg(test)]
+    fn action_names(&self) -> Option<&'static [&'static str]> {
+        Some(crate::agent::module_support::variant_names::<Action>())
+    }
 }
 
 impl Mod for UpdatesWithPaths {
@@ -193,6 +198,11 @@ impl Mod for UpdatesWithPaths {
 
     fn handle(&self, action: &str, payload: Value, _user: Option<&str>) -> Result<Value> {
         handle(&self.0, action, payload)
+    }
+
+    #[cfg(test)]
+    fn action_names(&self) -> Option<&'static [&'static str]> {
+        Some(crate::agent::module_support::variant_names::<Action>())
     }
 }
 

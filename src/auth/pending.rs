@@ -27,6 +27,18 @@ struct Entry<T> {
     owner: Option<String>,
     created: u64,
     expires_at: i64,
+    /// Failed attempts so far, counted by [`Attempt::failed`].
+    failures: u32,
+    value: T,
+}
+
+/// An entry taken out by [`Pending::take_attempt`], which
+/// [`Pending::retry`] can put back after a failed attempt.
+pub struct Attempt<T> {
+    id: String,
+    owner: Option<String>,
+    expires_at: i64,
+    failures: u32,
     value: T,
 }
 
@@ -53,23 +65,53 @@ impl<T> Pending<T> {
         let mut bytes = [0_u8; 24];
         rand::fill(&mut bytes);
         let id = URL_SAFE_NO_PAD.encode(bytes);
-        self.put(id.clone(), owner, value, expires_at, now)
+        self.put(id.clone(), owner, value, expires_at, 0, now)
             .then_some(id)
     }
 
     /// Remove and return the live entry for `id`.
     pub fn take(&self, id: &str, now: i64) -> Option<T> {
-        let entry = self.lock().remove(id)?;
-        (entry.expires_at > now).then_some(entry.value)
+        self.take_attempt(id, now).map(|attempt| attempt.value)
     }
 
-    /// Put an entry back (for example after a failed attempt that may be
-    /// retried), under the same limits as [`Self::insert`].
-    pub fn restore(&self, id: String, owner: Option<&str>, value: T, expires_at: i64, now: i64) {
-        self.put(id, owner, value, expires_at, now);
+    /// Remove the live entry for `id`, keeping what [`Self::retry`] needs to
+    /// put it back.
+    pub fn take_attempt(&self, id: &str, now: i64) -> Option<Attempt<T>> {
+        let (id, entry) = self.lock().remove_entry(id)?;
+        (entry.expires_at > now).then_some(Attempt {
+            id,
+            owner: entry.owner,
+            expires_at: entry.expires_at,
+            failures: entry.failures,
+            value: entry.value,
+        })
     }
 
-    fn put(&self, id: String, owner: Option<&str>, value: T, expires_at: i64, now: i64) -> bool {
+    /// Put `attempt` back under its ID, owner and expiry, so it may be tried
+    /// again, unless it has failed `max_failures` times. Under the same limits as
+    /// [`Self::insert`].
+    pub fn retry(&self, attempt: Attempt<T>, max_failures: u32, now: i64) {
+        if attempt.failures < max_failures {
+            self.put(
+                attempt.id,
+                attempt.owner.as_deref(),
+                attempt.value,
+                attempt.expires_at,
+                attempt.failures,
+                now,
+            );
+        }
+    }
+
+    fn put(
+        &self,
+        id: String,
+        owner: Option<&str>,
+        value: T,
+        expires_at: i64,
+        failures: u32,
+        now: i64,
+    ) -> bool {
         let mut entries = self.lock();
         entries.retain(|_, entry| entry.expires_at > now);
         if let Some(owner) = owner {
@@ -95,6 +137,7 @@ impl<T> Pending<T> {
                 owner: owner.map(str::to_owned),
                 created: next_sequence(),
                 expires_at,
+                failures,
                 value,
             },
         );
@@ -110,6 +153,21 @@ impl<T> Pending<T> {
         self.entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl<T> Attempt<T> {
+    /// Count a failed attempt towards [`Pending::retry`]'s limit.
+    pub const fn failed(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+    }
+}
+
+impl<T> std::ops::Deref for Attempt<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
     }
 }
 
@@ -170,15 +228,36 @@ mod tests {
     }
 
     #[test]
+    fn retried_entries_keep_their_failures() {
+        let pending = Pending::default();
+        let id = pending.insert(Some("o"), "a", 100, 0).unwrap();
+        let mut attempt = pending.take_attempt(&id, 10).unwrap();
+        attempt.failed();
+        pending.retry(attempt, 2, 10);
+        let mut attempt = pending.take_attempt(&id, 20).unwrap();
+        assert_eq!(*attempt, "a");
+        attempt.failed();
+        pending.retry(attempt, 2, 20);
+        assert_eq!(pending.take(&id, 30), None);
+    }
+
+    #[test]
     fn pending_entries_are_bounded() {
         let pending = Pending::default();
         for _ in 0..MAX_PENDING {
             pending.insert(None, (), 100, 0).unwrap();
         }
         assert!(pending.insert(Some("new"), (), 100, 0).is_none());
-        // Restoring does not exceed the limit either.
-        pending.restore("restored".into(), Some("new"), (), 100, 0);
-        assert!(pending.take("restored", 0).is_none());
+        // Retrying does not exceed the limit either.
+        let retried = Attempt {
+            id: "retried".into(),
+            owner: Some("new".into()),
+            expires_at: 100,
+            failures: 0,
+            value: (),
+        };
+        pending.retry(retried, 1, 0);
+        assert!(pending.take("retried", 0).is_none());
         // Expired entries make room again.
         assert!(pending.insert(Some("new"), (), 200, 100).is_some());
     }

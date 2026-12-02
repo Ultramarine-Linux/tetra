@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use serde_json::json;
 
-use super::{host_command::run_dry, module_support::positional};
+use super::{host_command::HostCommand, module_support::positional};
 use crate::types::SelinuxOptions;
 
 /// Whether the host has SELinux enabled.
@@ -83,11 +83,10 @@ pub fn apply_selinux(
         let context_type = positional("context_type", context_type)?;
         let pattern = positional("path_pattern", &pattern)?;
         let fcontext = |verb| {
-            run_dry(
-                "semanage",
-                ["fcontext", verb, "-t", context_type, pattern],
-                dry_run,
-            )
+            HostCommand::new("semanage")
+                .args(["fcontext", verb, "-t", context_type, pattern])
+                .dry_run(dry_run)
+                .run()
         };
         // `-a` refuses a pattern that already has a local rule (the second
         // `apps.update` with the same options); `-m` changes that rule.
@@ -102,7 +101,13 @@ pub fn apply_selinux(
         let mut args = Vec::new();
         args.extend(options.recursive.then_some("-R"));
         args.extend_from_slice(&["-v", positional("path", path)?]);
-        operations.push(run_dry("restorecon", &args, dry_run)?.into_json());
+        operations.push(
+            HostCommand::new("restorecon")
+                .args(&args)
+                .dry_run(dry_run)
+                .run()?
+                .into_json(),
+        );
     }
 
     Ok(operations)
@@ -123,7 +128,13 @@ pub fn restorecon(path: &Path, flags: &[&str], dry_run: bool) -> Result<Vec<Valu
     let path = path.to_string_lossy();
     let mut args = flags.to_vec();
     args.push(&path);
-    Ok(vec![run_dry("restorecon", &args, dry_run)?.into_json()])
+    Ok(vec![
+        HostCommand::new("restorecon")
+            .args(&args)
+            .dry_run(dry_run)
+            .run()?
+            .into_json(),
+    ])
 }
 
 /// # Errors

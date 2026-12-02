@@ -17,6 +17,7 @@ use crate::auth::{
     audit::{self, AuditLog, Origin},
     authz::{self, GrantStore, Principal},
     launcher::LauncherStore,
+    op::Op,
     pending::Pending,
     seal::StoreKey,
     sessions::{
@@ -30,8 +31,7 @@ use crate::{agent::queue::DispatchQueue, prelude::*};
 
 use super::config::AuthConfig;
 use super::{
-    AUDITED_OPERATIONS, AuthService, Backends, Caller, Inner, PAM_CONCURRENCY, REAUTH_WINDOW,
-    Routed,
+    AuthService, Backends, Caller, HelloFacts, Inner, PAM_CONCURRENCY, REAUTH_WINDOW, Routed,
 };
 
 pub(super) fn require_client(client: ClientKind, expected: ClientKind) -> Result<(), ApiError> {
@@ -170,17 +170,17 @@ impl AuthService {
     ///
     /// # Errors
     /// Fails only when the blocking task panics.
-    pub async fn hello(&self) -> Result<Value> {
+    pub async fn hello(&self) -> Result<HelloFacts> {
         let this = self.clone();
         Ok(tokio::task::spawn_blocking(move || this.hello_facts()).await?)
     }
 
     /// Facts for the `hello` frame.
-    pub(super) fn hello_facts(&self) -> Value {
-        json!({
-            "setup_required": !self.inner.setup.is_complete(),
-            "passkeys_available": self.webauthn().is_ok(),
-        })
+    pub(super) fn hello_facts(&self) -> HelloFacts {
+        HelloFacts {
+            setup_required: !self.inner.setup.is_complete(),
+            passkeys_available: self.webauthn().is_ok(),
+        }
     }
 
     /// Write session `last_seen` updates every `interval`, forever.
@@ -223,12 +223,15 @@ impl AuthService {
     /// it runs in one [`blocking`] call ([`Self::route_sync`]).
     async fn route(&self, client: ClientKind, request: &Arc<Request>) -> ApiResult {
         let p = &request.params;
-        match request.op.as_str() {
-            "auth.password" => return self.auth_password(client, params(p)?).await,
-            "auth.passkey_finish" => return self.auth_passkey_finish(client, params(p)?).await,
+        let op = Op::from_name(&request.op);
+        match op {
+            Some(Op::AuthPassword) => return self.auth_password(client, params(p)?).await,
+            Some(Op::AuthPasskeyFinish) => {
+                return self.auth_passkey_finish(client, params(p)?).await;
+            }
             // Turns a connection into a shell stream, so the transport
             // handles it, and only as a connection's first request.
-            "shell.open" => {
+            Some(Op::ShellOpen) => {
                 return Err(ApiError::bad_request(
                     "shell.open must be the first request on a new connection",
                 ));
@@ -237,7 +240,7 @@ impl AuthService {
         }
         let this = self.clone();
         let shared = Arc::clone(request);
-        match blocking(move || this.route_sync(client, &shared)).await?? {
+        match blocking(move || this.route_sync(client, op, &shared)).await?? {
             Routed::Done(value) => Ok(value),
             // Module actions are recorded by `dispatch`, with their own
             // outcome.
@@ -247,66 +250,72 @@ impl AuthService {
 
     /// The synchronous part of [`Self::route`]: authenticate, authorize and
     /// run every operation but the logins that need PAM, and record the
-    /// [`AUDITED_OPERATIONS`] before answering. `module.dispatch` comes back
-    /// authenticated, for `route` to queue.
+    /// [`Op::audited`] ones before answering. `module.dispatch` comes back
+    /// authenticated, for `route` to queue. `op` is `None` for a name that
+    /// is not an operation.
     pub(super) fn route_sync(
         &self,
         client: ClientKind,
+        op: Option<Op>,
         request: &Request,
     ) -> Result<Routed, ApiError> {
-        let p = &request.params;
-        let unauthenticated = match request.op.as_str() {
-            "auth.second_factor" => Some(self.auth_second_factor(client, params(p)?)),
-            "auth.passkey_begin" => Some(self.auth_passkey_begin(client, &params(p)?)),
-            "setup.status" => Some(self.setup_status(client, request.token.as_deref())),
-            "setup.redeem" => Some(self.setup_redeem(client, &params(p)?)),
-            "launcher.can_access" => Some(self.launcher_can_access(client, &params(p)?)),
-            _ => None,
-        };
-        if let Some(result) = unauthenticated {
-            return result.map(Routed::Done);
+        if let Some(op) = op.filter(|op| op.unauthenticated()) {
+            return self
+                .route_unauthenticated(client, op, request)
+                .map(Routed::Done);
         }
+        let p = &request.params;
         let caller = self.authenticate(client, request.token.as_deref())?;
-        if caller.principal == Principal::Setup && !authz::setup_allows_operation(&request.op) {
+        if caller.principal == Principal::Setup && !op.is_some_and(Op::setup_allowed) {
             return Err(ApiError::forbidden(format!(
                 "the setup session may not use `{}`",
                 request.op
             )));
         }
-        let result = match request.op.as_str() {
-            "session.info" => Ok(Self::session_info(&caller)),
-            "session.logout" => self.session_logout(&caller),
-            "session.list" => self.session_list(&caller, params(p)?),
-            "session.revoke" => self.session_revoke(&caller, &params(p)?),
-            "account.status" => self.account_status(&caller),
-            "account.totp_begin" => self.totp_begin(&caller),
-            "account.totp_confirm" => self.totp_confirm(&caller, params(p)?),
-            "account.totp_disable" => self.totp_disable(&caller, &params(p)?),
-            "account.recovery_regenerate" => self.recovery_regenerate(&caller, &params(p)?),
-            "account.passkey_register_begin" => self.passkey_register_begin(&caller, params(p)?),
-            "account.passkey_register_finish" => self.passkey_register_finish(&caller, params(p)?),
-            "account.passkey_list" => self.passkey_list(&caller),
-            "account.passkey_remove" => self.passkey_remove(&caller, &params(p)?),
-            "authz.catalog" => Ok(authz::catalog()),
-            "admin.grants_get" => self.grants_get(&caller, params(p)?),
-            "admin.grants_set" => self.grants_set(&caller, &params(p)?),
-            "admin.sessions_revoke" => self.admin_sessions_revoke(&caller, params(p)?),
-            "admin.actions" => self.admin_actions(&caller, params(p)?),
-            "launcher.list" => self.launcher_list(&caller),
-            "launcher.get" => self.launcher_get(&caller, &params(p)?),
-            "launcher.set" => self.launcher_set(&caller, params(p)?),
-            "launcher.remove" => self.launcher_remove(&caller, &params(p)?),
-            "launcher.public_get" => self.launcher_public_get(&caller),
-            "launcher.public_set" => self.launcher_public_set(&caller, params(p)?),
-            "access.get" => self.access_get(),
-            "access.set" => self.access_set(&caller, params(p)?),
-            "setup.complete" => self.setup_complete(&caller),
-            "module.dispatch" => return Ok(Routed::Dispatch(Arc::new(caller))),
-            "shell.ticket" => self.shell_ticket(&caller, params(p)?),
-            op => Err(ApiError::new(
+        let Some(op) = op else {
+            return Err(ApiError::new(
                 ErrorCode::UnknownOperation,
-                format!("unknown operation `{op}`"),
-            )),
+                format!("unknown operation `{}`", request.op),
+            ));
+        };
+        let result = match op {
+            Op::SessionInfo => Ok(Self::session_info(&caller)),
+            Op::SessionLogout => self.session_logout(&caller),
+            Op::SessionList => self.session_list(&caller, params(p)?),
+            Op::SessionRevoke => self.session_revoke(&caller, &params(p)?),
+            Op::AccountStatus => self.account_status(&caller),
+            Op::AccountTotpBegin => self.totp_begin(&caller),
+            Op::AccountTotpConfirm => self.totp_confirm(&caller, &params(p)?),
+            Op::AccountTotpDisable => self.totp_disable(&caller, &params(p)?),
+            Op::AccountRecoveryRegenerate => self.recovery_regenerate(&caller, &params(p)?),
+            Op::AccountPasskeyRegisterBegin => self.passkey_register_begin(&caller, params(p)?),
+            Op::AccountPasskeyRegisterFinish => self.passkey_register_finish(&caller, params(p)?),
+            Op::AccountPasskeyList => self.passkey_list(&caller),
+            Op::AccountPasskeyRemove => self.passkey_remove(&caller, &params(p)?),
+            Op::AuthzCatalog => Ok(authz::catalog()),
+            Op::AdminGrantsGet => self.grants_get(&caller, params(p)?),
+            Op::AdminGrantsSet => self.grants_set(&caller, &params(p)?),
+            Op::AdminSessionsRevoke => self.admin_sessions_revoke(&caller, params(p)?),
+            Op::AdminActions => self.admin_actions(&caller, params(p)?),
+            Op::LauncherList => self.launcher_list(&caller),
+            Op::LauncherGet => self.launcher_get(&caller, &params(p)?),
+            Op::LauncherSet => self.launcher_set(&caller, params(p)?),
+            Op::LauncherRemove => self.launcher_remove(&caller, &params(p)?),
+            Op::LauncherPublicGet => self.launcher_public_get(&caller),
+            Op::LauncherPublicSet => self.launcher_public_set(&caller, params(p)?),
+            Op::AccessGet => self.access_get(),
+            Op::AccessSet => self.access_set(&caller, params(p)?),
+            Op::SetupComplete => self.setup_complete(&caller),
+            Op::ModuleDispatch => return Ok(Routed::Dispatch(Arc::new(caller))),
+            Op::ShellTicket => self.shell_ticket(&caller, params(p)?),
+            Op::AuthPassword
+            | Op::AuthSecondFactor
+            | Op::AuthPasskeyBegin
+            | Op::AuthPasskeyFinish
+            | Op::SetupStatus
+            | Op::SetupRedeem
+            | Op::LauncherCanAccess
+            | Op::ShellOpen => unreachable!("{} is routed before authentication", op.as_str()),
         };
         // Requests refused before anything changed are not recorded.
         let refused = matches!(
@@ -316,17 +325,28 @@ impl AuthService {
                 ..
             })
         );
-        if !refused
-            && AUDITED_OPERATIONS.contains(&request.op.as_str())
-            && let Some((module, action)) = request.op.split_once('.')
-        {
+        if !refused && op.audited() {
             let outcome = result
                 .as_ref()
                 .map(drop)
                 .map_err(|error| error.message.as_str());
-            self.record_action(&caller, &request.id, module, action, outcome);
+            self.record_action(&caller, &request.id, op.module(), op.action(), outcome);
         }
         result.map(Routed::Done)
+    }
+
+    /// The [`Op::unauthenticated`] operations that [`Self::route`] leaves to
+    /// [`Self::route_sync`].
+    fn route_unauthenticated(&self, client: ClientKind, op: Op, request: &Request) -> ApiResult {
+        let p = &request.params;
+        match op {
+            Op::AuthSecondFactor => self.auth_second_factor(client, &params(p)?),
+            Op::AuthPasskeyBegin => self.auth_passkey_begin(client, &params(p)?),
+            Op::SetupStatus => self.setup_status(client, request.token.as_deref()),
+            Op::SetupRedeem => self.setup_redeem(client, &params(p)?),
+            Op::LauncherCanAccess => self.launcher_can_access(client, &params(p)?),
+            _ => unreachable!("{} is not a synchronous login", op.as_str()),
+        }
     }
 
     // --- Accounts and sessions ------------------------------------------

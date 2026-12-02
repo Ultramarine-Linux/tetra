@@ -64,16 +64,15 @@
 
 use serde_json::json;
 
-use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, REDACTED, unix_now};
-use crate::agent::modules::Mod;
 use crate::agent::tree::Tree;
 use crate::catalog::load_values;
 use crate::prelude::*;
 use crate::types::{
     AppCreateRequest, AppGetRequest, AppListRequest, AppManifest, AppRequest, AppScope,
-    AppUpdateRequest, SelinuxOptions, ServiceScope,
+    AppUpdateRequest, QuadletLocation, SelinuxOptions, ServiceScope,
 };
+use crate::{actions, module_impl};
 
 use super::ServicesModule;
 use install::{finish_install, validate_app_name};
@@ -207,7 +206,11 @@ actions!(Action [payload user] => {
         let mut invalid = Vec::new();
         let mut roots = Vec::new();
         for &scope in payload.scope.scopes() {
-            let dirs = AppDirs::resolve(payload.base_dir.clone(), payload.files_base_dir.clone(), scope)?;
+            let dirs = AppDirs::resolve(&QuadletLocation {
+                scope,
+                base_dir: payload.base_dir.clone(),
+                files_base_dir: payload.files_base_dir.clone(),
+            })?;
             dirs.list(&mut apps, &mut invalid)?;
             roots.push(json!({ "scope": scope, "files_base_dir": dirs.files_root() }));
         }
@@ -221,7 +224,7 @@ actions!(Action [payload user] => {
         Ok(response)
     },
     Get: AppGetRequest => {
-        let dirs = AppDirs::resolve(payload.base_dir, payload.files_base_dir, payload.scope)?;
+        let dirs = AppDirs::resolve(&payload.location)?;
         let (bundle, mut manifest) = dirs.load(&payload.name)?;
         let units = dirs.unit_states(&manifest.units)?;
         let files = bundle.companion_files()?;
@@ -237,8 +240,8 @@ actions!(Action [payload user] => {
     },
     Create: AppCreateRequest => {
         validate_app_name(&payload.name)?;
-        let dirs = AppDirs::resolve(payload.base_dir.clone(), payload.files_base_dir.clone(), payload.scope)?
-            .owned(payload.scope, payload.dry_run)?;
+        let dirs = AppDirs::resolve(&payload.location)?
+            .owned(payload.location.scope, payload.dry_run)?;
         let bundle = dirs.bundle(&payload.name)?;
         ensure!(
             !bundle.exists()?,
@@ -261,7 +264,7 @@ actions!(Action [payload user] => {
             allow_unpinned_images: payload.allow_unpinned_images,
             version: MANIFEST_VERSION,
             name: payload.name,
-            scope: payload.scope,
+            scope: payload.location.scope,
             recipe_id: recipe.recipe_id,
             recipe_version: recipe.version,
             recipe: source,
@@ -280,8 +283,8 @@ actions!(Action [payload user] => {
         })
     },
     Update: AppUpdateRequest => {
-        let dirs = AppDirs::resolve(payload.base_dir.clone(), payload.files_base_dir.clone(), payload.scope)?
-            .owned(payload.scope, payload.dry_run)?;
+        let dirs = AppDirs::resolve(&payload.location)?
+            .owned(payload.location.scope, payload.dry_run)?;
         let (bundle, mut manifest) = dirs.load(&payload.name)?;
 
         // A new recipe source replaces the stored one (recipe upgrade);
@@ -324,13 +327,13 @@ actions!(Action [payload user] => {
         })
     },
     Remove: AppRequest => {
-        let dirs = AppDirs::resolve(payload.base_dir, payload.files_base_dir, payload.scope)?;
+        let dirs = AppDirs::resolve(&payload.location)?;
         let (bundle, manifest) = dirs.load(&payload.name)?;
         let services = manifest.services();
 
         // Stop before deleting anything so systemd can still resolve
         // the units.
-        let phase = Systemd::new(payload.scope, payload.dry_run, user);
+        let phase = Systemd::new(payload.location.scope, payload.dry_run, user);
         let mut systemd = if payload.converge {
             phase.teardown(&services)
         } else {
@@ -351,12 +354,4 @@ actions!(Action [payload user] => {
     },
 });
 
-impl Mod for AppsModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(AppsModule, INFO, Action);

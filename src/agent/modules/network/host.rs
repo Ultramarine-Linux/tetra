@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::agent::host_command::{CommandResult, run};
+use crate::agent::host_command::{CommandResult, HostCommand};
 use crate::agent::selinux::restorecon;
 use crate::prelude::*;
 
@@ -61,13 +61,15 @@ pub(super) fn ensure_wireless(interface: &str) -> Result<()> {
 
 impl NetworkManagerHost {
     fn nmcli(args: &[&str]) -> Result<CommandResult> {
-        run("nmcli", args)
+        HostCommand::new("nmcli").args(args).run()
     }
 }
 
 impl NetworkHost for NetworkManagerHost {
     fn routable_addresses(&self, interface: &str) -> Result<Vec<IpAddr>> {
-        let result = run("ip", ["-json", "addr", "show", "dev", interface])?;
+        let result = HostCommand::new("ip")
+            .args(["-json", "addr", "show", "dev", interface])
+            .run()?;
         let data: Value = serde_json::from_str(&result.stdout)
             .context("failed to parse `ip -json addr show` output")?;
         Ok(parse_ip_addr_json(&data)
@@ -80,12 +82,11 @@ impl NetworkHost for NetworkManagerHost {
     fn default_gateways(&self, interface: &str) -> Result<Vec<IpAddr>> {
         let mut gateways = Vec::new();
         for family in ["-4", "-6"] {
-            let result = run(
-                "ip",
-                [
+            let result = HostCommand::new("ip")
+                .args([
                     "-json", family, "route", "show", "default", "dev", interface,
-                ],
-            )?;
+                ])
+                .run()?;
             let routes: Value = serde_json::from_str(&result.stdout)
                 .context("failed to parse `ip -json route show` output")?;
             gateways.extend(

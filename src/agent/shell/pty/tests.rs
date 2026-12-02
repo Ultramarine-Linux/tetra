@@ -2,9 +2,13 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 
 use super::spawn::{open_pty, start};
-use super::units::{is_shell_unit, shell_units};
+use super::units::shell_units;
 use super::*;
 use crate::auth::sessions::ClientKind;
+
+fn unit(service: &str) -> ShellUnit {
+    ShellUnit::from_service(service).unwrap()
+}
 
 fn grant(uid: u32, shell: &str) -> ShellGrant {
     ShellGrant {
@@ -20,9 +24,10 @@ fn grant(uid: u32, shell: &str) -> ShellGrant {
 fn systemd_run_runs_the_login_shell_as_the_user() {
     let spawner = SystemdRun::new(DEFAULT_PAM_SERVICE.into());
     let grant = grant(1000, "/bin/bash");
+    let unit = unit("tetra-shell-1000-abc.service");
     let request = ShellRequest {
         grant: &grant,
-        unit: "tetra-shell-1000-abc",
+        unit: &unit,
         size: WindowSize { cols: 80, rows: 24 },
     };
     let arguments = spawner.arguments(&request).unwrap();
@@ -44,10 +49,11 @@ fn systemd_run_runs_the_login_shell_as_the_user() {
 #[test]
 fn systemd_run_refuses_root_and_odd_shells() {
     let spawner = SystemdRun::new(DEFAULT_PAM_SERVICE.into());
+    let unit = unit("tetra-shell-1000-abc.service");
     for grant in [grant(0, "/bin/bash"), grant(1000, "bash")] {
         let request = ShellRequest {
             grant: &grant,
-            unit: "u",
+            unit: &unit,
             size: WindowSize { cols: 80, rows: 24 },
         };
         spawner.arguments(&request).unwrap_err();
@@ -56,7 +62,7 @@ fn systemd_run_refuses_root_and_odd_shells() {
     let grant = grant(1000, "/bin/bash");
     let request = ShellRequest {
         grant: &grant,
-        unit: "u",
+        unit: &unit,
         size: WindowSize { cols: 80, rows: 24 },
     };
     bad.arguments(&request).unwrap_err();
@@ -145,7 +151,7 @@ async fn programs_start_on_their_own_controlling_terminal() {
 fn process(child: tokio::process::Child, systemctl: &FakeSystemctl) -> SystemdRunProcess {
     SystemdRunProcess {
         child,
-        unit: "tetra-shell-1000-abc.service".into(),
+        unit: unit("tetra-shell-1000-abc.service"),
         systemctl: systemctl.path(),
     }
 }
@@ -196,16 +202,27 @@ fn shell_units_are_read_from_the_listing() {
                        tetra-shell-x;rm.service loaded active running odd\n\
                        tetra-shell-.service loaded active running odd\n\
                        \n";
+    let services: Vec<String> = shell_units(listing)
+        .iter()
+        .map(ShellUnit::service)
+        .collect();
     assert_eq!(
-        shell_units(listing),
+        services,
         [
             "tetra-shell-1000-1a2b3c.service",
             "tetra-shell-1001-ffff.service",
             "tetra-shell-test-42.service",
         ]
     );
-    assert!(!is_shell_unit("tetra-shell-1000-abc.socket"));
-    assert!(!is_shell_unit("-tetra-shell-1000-abc.service"));
+    assert_eq!(
+        unit("tetra-shell-1000-abc.service").to_string(),
+        "tetra-shell-1000-abc"
+    );
+    assert_eq!(ShellUnit::from_service("tetra-shell-1000-abc.socket"), None);
+    assert_eq!(
+        ShellUnit::from_service("-tetra-shell-1000-abc.service"),
+        None
+    );
 }
 
 #[tokio::test]
@@ -216,7 +233,7 @@ async fn leftover_units_are_listed_and_stopped_but_live_ones_kept() {
              tetra-shell-1001-cc.service loaded active running c\n",
     );
     stop_leftover_units(&systemctl.path(), |unit| {
-        unit == "tetra-shell-1001-cc.service"
+        unit.service() == "tetra-shell-1001-cc.service"
     })
     .await;
     assert_eq!(
@@ -254,7 +271,7 @@ async fn real_systemd_shell_runs_as_the_user() {
     };
     let pam = std::env::var("TETRA_TEST_SHELL_PAM").unwrap_or_else(|_| "login".into());
     let spawner = SystemdRun::new(pam);
-    let unit = format!("tetra-shell-test-{}", std::process::id());
+    let unit = unit(&format!("tetra-shell-test-{}.service", std::process::id()));
     let mut shell = spawner
         .spawn(&ShellRequest {
             grant: &grant,

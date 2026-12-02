@@ -2,19 +2,14 @@
 //! the systemd drop-ins modules install.
 
 use crate::prelude::*;
-use std::{ffi::OsStr, process::Command};
+use std::process::Command;
 
 use serde_json::json;
 
 use super::module_support::ModuleInfo;
 
-/// Whether the module supports running non-privileged actions as a non-root
-/// user via `runuser`. When `true`, safe actions can be executed unprivileged
-/// by passing a user to the `_for_module` helpers.
-pub const DEFAULT_USER_SUPPORT: bool = cfg!(target_os = "linux");
-
-/// No arguments, for [`run`], [`run_dry`] and [`run_for`].
-pub const NO_ARGS: [&str; 0] = [];
+/// Whether [`HostCommand::as_user`] can switch users with `runuser`.
+pub const RUNUSER_SUPPORT: bool = cfg!(target_os = "linux");
 
 /// Upper bound for one host command.
 ///
@@ -23,7 +18,7 @@ pub const NO_ARGS: [&str; 0] = [];
 pub const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(15);
 
 /// The result of running (or dry-running) a host command. Serialized as JSON
-/// by the `run_command*` helpers and returned to the dashboard so the UI can
+/// by [`HostCommand::run`]'s callers and returned to the dashboard so the UI can
 /// show what actually ran, not just the final value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandResult {
@@ -32,6 +27,30 @@ pub struct CommandResult {
     pub stdout: String,
     pub stderr: String,
     pub dry_run: bool,
+}
+
+/// A host command to run, built up and then [`run`](Self::run):
+///
+/// ```ignore
+/// HostCommand::new("systemctl").args(["restart", unit]).dry_run(dry_run).run()?
+/// ```
+///
+/// It runs as Tetra's own user unless [`as_user`](Self::as_user) (or
+/// [`for_action`](Self::for_action)) names another one, and is only planned
+/// in a [`dry_run`](Self::dry_run).
+#[must_use]
+pub struct HostCommand<'a> {
+    program: &'a str,
+    args: Vec<String>,
+    user: Option<&'a str>,
+    dry_run: bool,
+    stdin: Option<Stdin<'a>>,
+}
+
+/// Input for [`HostCommand::stdin`], and what stands in for the command line.
+struct Stdin<'a> {
+    input: &'a [u8],
+    display: String,
 }
 
 /// Runs a program with arguments, for [`Commands`].
@@ -54,57 +73,25 @@ pub fn option_arg(args: &mut Vec<String>, flag: &str, value: Option<String>) {
     }
 }
 
-/// Run `program args` as Tetra's own user.
-///
-/// # Errors
-/// See [`run_command_output_as`].
-pub fn run<I, S>(program: &str, args: I) -> Result<CommandResult>
-where
-    I: IntoIterator<Item = S> + Copy,
-    S: AsRef<OsStr> + std::fmt::Display,
-{
-    run_command_output_as(program, args, false, None)
-}
-
-/// [`run`], or only plan the command when `dry_run` is set.
-///
-/// # Errors
-/// See [`run_command_output_as`].
-pub fn run_dry<I, S>(program: &str, args: I, dry_run: bool) -> Result<CommandResult>
-where
-    I: IntoIterator<Item = S> + Copy,
-    S: AsRef<OsStr> + std::fmt::Display,
-{
-    run_command_output_as(program, args, dry_run, None)
-}
-
-/// Run `program args` for a module's `action`: as `user`, unless the
-/// action is privileged ([`ModuleInfo::effective_user`]), and only planned
-/// when `dry_run` is set.
-///
-/// # Errors
-/// See [`run_command_output_as`].
-pub fn run_for<I, S>(
-    info: &ModuleInfo,
-    action: &str,
-    user: Option<&str>,
-    program: &str,
-    args: I,
-    dry_run: bool,
-) -> Result<CommandResult>
-where
-    I: IntoIterator<Item = S> + Copy,
-    S: AsRef<OsStr> + std::fmt::Display,
-{
-    run_command_output_as(program, args, dry_run, info.effective_user(action, user))
-}
-
 impl CommandResult {
     /// The result as JSON: `command`, `status`, `stdout`, `stderr` and
     /// `dry_run`.
     #[must_use]
     pub fn into_json(self) -> Value {
         json!(self)
+    }
+
+    /// [`into_json`](Self::into_json), plus `parse(stdout)` in `key`.
+    #[must_use]
+    pub fn into_json_with<T, F>(self, key: &str, parse: F) -> Value
+    where
+        T: Serialize,
+        F: FnOnce(&str) -> T,
+    {
+        let parsed = json!(parse(&self.stdout));
+        let mut json = self.into_json();
+        json[key] = parsed;
+        json
     }
 
     /// [`into_json`](Self::into_json), plus stdout parsed as JSON in `data`.
@@ -114,14 +101,7 @@ impl CommandResult {
     pub fn into_json_stdout(self) -> Result<Value> {
         let data: Value =
             serde_json::from_str(&self.stdout).context("failed to parse command stdout as JSON")?;
-        Ok(json!({
-            "command": self.command,
-            "status": self.status,
-            "stdout": self.stdout,
-            "stderr": self.stderr,
-            "dry_run": self.dry_run,
-            "data": data,
-        }))
+        Ok(self.into_json_with("data", |_| data))
     }
 
     const fn planned(command: String) -> Self {
@@ -296,51 +276,97 @@ fn output_with_deadline(
     })
 }
 
-/// Run a host command, optionally impersonating `default_user`.
-///
-/// When `default_user` is `Some` (and Tetra runs as root), the command is
-/// wrapped in `runuser -u <user> -- <program> <args>`, with
-/// `XDG_RUNTIME_DIR=/run/user/<uid>` when that directory exists (rootless
-/// Podman and `systemctl --user` need it; the lingering `ultramarine-apps`
-/// account always has one). This lets Tetra run as root while executing
-/// day-to-day operations (podman inspect, reading configs) with
-/// unprivileged credentials. Privileged actions bypass this wrapper by
-/// passing `default_user: None`.
-///
-/// # Errors
-/// An error is returned if the command fails to start, times out, or exits
-/// with a non-zero status code.
-pub fn run_command_output_as<I, S>(
-    program: &str,
-    args: I,
-    dry_run: bool,
-    default_user: Option<&str>,
-) -> Result<CommandResult>
-where
-    I: IntoIterator<Item = S> + Copy,
-    S: AsRef<OsStr> + std::fmt::Display,
-{
-    let display = command_display(program, args);
-    if dry_run {
-        return Ok(CommandResult::planned(display));
-    }
-    let mut command = match default_user {
-        Some(user) if DEFAULT_USER_SUPPORT && nix::unistd::geteuid().is_root() => {
-            let mut command = Command::new("runuser");
-            command.args(["-u", user, "--", program]);
-            // `runuser` keeps the environment, and Tetra's has no runtime
-            // directory: point rootless Podman and `systemctl --user` at
-            // the user's manager, when it runs.
-            if let Some(runtime_dir) = user_runtime_dir(user) {
-                command.env("XDG_RUNTIME_DIR", runtime_dir);
-            }
-            command
+impl<'a> HostCommand<'a> {
+    pub const fn new(program: &'a str) -> Self {
+        Self {
+            program,
+            args: Vec::new(),
+            user: None,
+            dry_run: false,
+            stdin: None,
         }
-        _ => Command::new(program),
-    };
-    let (output, _) = output_with_timeout(command.args(args), None)
-        .with_context(|| format!("failed to run `{display}`"))?;
-    CommandResult::finish(display, &output)
+    }
+
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.args
+            .extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
+        self
+    }
+
+    /// Run as `user` through `runuser`, when Tetra runs as root, with
+    /// `XDG_RUNTIME_DIR=/run/user/<uid>` when that directory exists (rootless
+    /// Podman and `systemctl --user` need it, and the lingering
+    /// `ultramarine-apps` account always has one). `None` runs as Tetra's
+    /// own user.
+    pub const fn as_user(mut self, user: Option<&'a str>) -> Self {
+        self.user = user;
+        self
+    }
+
+    /// Run as `user` for a module's `action`, unless the action is
+    /// privileged ([`ModuleInfo::effective_user`]).
+    pub fn for_action(self, info: &ModuleInfo, action: &str, user: Option<&'a str>) -> Self {
+        self.as_user(info.effective_user(action, user))
+    }
+
+    /// Only plan the command when `dry_run` is set.
+    pub const fn dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = dry_run;
+        self
+    }
+
+    /// Write `input` to the command's stdin.
+    ///
+    /// For a secret that must not appear on a command line, where any local
+    /// user can read it. `display` stands in for the command in the result
+    /// and in errors, so it must not contain the secret either.
+    pub fn stdin<S: Into<String>>(mut self, input: &'a [u8], display: S) -> Self {
+        self.stdin = Some(Stdin {
+            input,
+            display: display.into(),
+        });
+        self
+    }
+
+    /// # Errors
+    /// Fails when the command cannot start, times out, or exits with a
+    /// non-zero status, or when its stdin input cannot be written.
+    pub fn run(self) -> Result<CommandResult> {
+        let mut command = self.command();
+        let (input, display) = match self.stdin {
+            Some(Stdin { input, display }) => (Some(input), display),
+            None => (None, command_display(self.program, &self.args)),
+        };
+        if self.dry_run {
+            return Ok(CommandResult::planned(display));
+        }
+        let (output, written) = output_with_timeout(command.args(&self.args), input)
+            .with_context(|| format!("failed to run `{display}`"))?;
+        let result = CommandResult::finish(display, &output)?;
+        written.with_context(|| format!("failed to write to `{}`", result.command))?;
+        Ok(result)
+    }
+
+    fn command(&self) -> Command {
+        match self.user {
+            Some(user) if RUNUSER_SUPPORT && nix::unistd::geteuid().is_root() => {
+                let mut command = Command::new("runuser");
+                command.args(["-u", user, "--", self.program]);
+                // `runuser` keeps the environment, and Tetra's has no runtime
+                // directory: point rootless Podman and `systemctl --user` at
+                // the user's manager, when it runs.
+                if let Some(runtime_dir) = user_runtime_dir(user) {
+                    command.env("XDG_RUNTIME_DIR", runtime_dir);
+                }
+                command
+            }
+            _ => Command::new(self.program),
+        }
+    }
 }
 
 /// `/run/user/<uid>` of `user`, when it exists.
@@ -349,35 +375,13 @@ fn user_runtime_dir(user: &str) -> Option<PathBuf> {
     Some(super::apps_account::runtime_dir(uid.as_raw())).filter(|dir| dir.is_dir())
 }
 
-/// Run `program` with `input` on its stdin, as Tetra's own user.
-///
-/// For a secret that must not appear on a command line, where any local user
-/// can read it. `display` stands in for the command in the result and in
-/// errors, so it must not contain the secret either.
-///
-/// # Errors
-/// Fails when the command cannot start, or exits with a non-zero status.
-pub fn run_command_with_input(
-    program: &str,
-    args: &[&str],
-    input: &[u8],
-    display: String,
-    dry_run: bool,
-) -> Result<CommandResult> {
-    if dry_run {
-        return Ok(CommandResult::planned(display));
-    }
-    let (output, written) = output_with_timeout(Command::new(program).args(args), Some(input))
-        .with_context(|| format!("failed to run `{program}`"))?;
-    let result = CommandResult::finish(display, &output)?;
-    written.with_context(|| format!("failed to write to `{}`", result.command))?;
-    Ok(result)
-}
-
 /// Whether `systemctl is-enabled` reports `unit` as `enabled`.
 #[must_use]
 pub fn unit_enabled(unit: &str) -> bool {
-    run("systemctl", ["is-enabled", unit]).is_ok_and(|result| result.stdout.trim() == "enabled")
+    HostCommand::new("systemctl")
+        .args(["is-enabled", unit])
+        .run()
+        .is_ok_and(|result| result.stdout.trim() == "enabled")
 }
 
 /// Tetra's drop-in for `unit` in `systemd_dir`
@@ -415,11 +419,11 @@ pub fn command_display<I: IntoIterator<Item = S>, S: std::fmt::Display, P: std::
 }
 
 impl<'a> Commands<'a> {
-    /// Run commands as root with [`run_command_output_as`].
+    /// Run commands as Tetra's own user with [`HostCommand`].
     #[must_use]
     pub fn new(dry_run: bool) -> Self {
         Self::with_runner(dry_run, move |program, args| {
-            run_command_output_as(program, args, dry_run, None)
+            HostCommand::new(program).args(args).dry_run(dry_run).run()
         })
     }
 
@@ -583,21 +587,20 @@ mod tests {
 
     #[test]
     fn input_goes_to_stdin_and_stays_out_of_the_result() {
-        let display = || "cat <secret>".to_owned();
-        let result = run_command_with_input("cat", &[], b"hunter2", display(), false).unwrap();
+        let result = HostCommand::new("cat")
+            .stdin(b"hunter2", "cat <secret>")
+            .run()
+            .unwrap();
         assert_eq!(result.stdout, "hunter2");
         assert_eq!(result.command, "cat <secret>");
         assert_eq!(result.status, Some(0));
 
-        let error = run_command_with_input(
-            "sh",
-            &["-c", "cat >/dev/null; echo nope >&2; exit 3"],
-            b"hunter2",
-            "sh <secret>".into(),
-            false,
-        )
-        .unwrap_err()
-        .to_string();
+        let error = HostCommand::new("sh")
+            .args(["-c", "cat >/dev/null; echo nope >&2; exit 3"])
+            .stdin(b"hunter2", "sh <secret>")
+            .run()
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("`sh <secret>` failed"), "{error}");
         assert!(error.contains("nope"), "{error}");
         assert!(
@@ -605,16 +608,22 @@ mod tests {
             "{error}"
         );
 
-        let result =
-            run_command_with_input("definitely-not-a-real-command", &[], b"x", display(), true)
-                .unwrap();
+        let result = HostCommand::new("definitely-not-a-real-command")
+            .stdin(b"x", "cat <secret>")
+            .dry_run(true)
+            .run()
+            .unwrap();
         assert!(result.dry_run);
         assert_eq!(result.command, "cat <secret>");
     }
 
     #[test]
     fn dry_run_command_does_not_execute() {
-        let result = run_dry("definitely-not-a-real-command", ["arg"], true).unwrap();
+        let result = HostCommand::new("definitely-not-a-real-command")
+            .args(["arg"])
+            .dry_run(true)
+            .run()
+            .unwrap();
         assert_eq!(result.command, "definitely-not-a-real-command arg");
         assert!(result.dry_run);
         assert_eq!(result.status, None);

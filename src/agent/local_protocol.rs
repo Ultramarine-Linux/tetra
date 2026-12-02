@@ -20,7 +20,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{Semaphore, mpsc},
@@ -191,13 +190,12 @@ impl LocalServer {
         };
 
         let hello = self.auth.hello().await?;
-        let flag = |name: &str| hello.get(name).and_then(Value::as_bool).unwrap_or_default();
         sink.send(text(&ServerFrame::Hello {
             protocol_version: PROTOCOL_VERSION.to_owned(),
             client,
             host_fingerprint: self.host_fingerprint.clone(),
-            setup_required: flag("setup_required"),
-            passkeys_available: flag("passkeys_available"),
+            setup_required: hello.setup_required,
+            passkeys_available: hello.passkeys_available,
         })?)
         .await?;
 

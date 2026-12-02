@@ -21,11 +21,10 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::agent::tree::safe_join;
 pub use crate::auth::dns::DnsValue;
@@ -151,7 +150,7 @@ const SITE_MODE: u32 = 0o644;
 pub const SETUP_SITE_FILE: &str = "00-ultramarine-setup.caddyfile";
 const SETUP_HEADER: &str = "# Managed by Tetra setup: Ultramarine Server setup (OOBE)";
 
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     List {
         #[serde(default = "default_config_dir")]
         config_dir: PathBuf,
@@ -180,7 +179,7 @@ actions!(Action [payload user] => {
                 .with_context(|| format!("failed to create `{}`", config_dir.display()))?;
             crate::auth::store::replace(&path, contents.as_bytes(), SITE_MODE)?;
         }
-        let (reload, reload_error) = optional_reload(payload.reload, "write", payload.dry_run, user);
+        let (reload, reload_error) = optional_reload(payload.reload, action, payload.dry_run, user);
 
         Ok(json!({
             "config_dir": config_dir, "filename": filename, "path": path, "contents": contents, "site": site,
@@ -206,7 +205,7 @@ actions!(Action [payload user] => {
         if !payload.dry_run {
             crate::auth::store::remove(&path)?;
         }
-        let (reload, reload_error) = optional_reload(payload.reload, "delete", payload.dry_run, user);
+        let (reload, reload_error) = optional_reload(payload.reload, action, payload.dry_run, user);
 
         Ok(json!({
             "config_dir": config_dir, "filename": filename, "path": path,
@@ -217,7 +216,7 @@ actions!(Action [payload user] => {
     Reload {
         #[serde(default)]
         dry_run: bool,
-    } => reload_caddy("reload", payload.dry_run, user)
+    } => reload_caddy(action, payload.dry_run, user)
 });
 
 fn default_config_dir() -> PathBuf {
@@ -250,15 +249,7 @@ impl SiteMetadata {
     }
 }
 
-impl Mod for ReverseProxyModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(ReverseProxyModule, INFO, Action);
 
 impl SiteRequest {
     fn site(&self) -> Result<SiteMetadata> {
@@ -479,15 +470,12 @@ pub fn migrate_legacy_sites(legacy_dir: &Path, config_dir: &Path) -> Result<Vec<
 /// restarting (which would drop active connections). Dry runs report the
 /// command that would run without invoking systemctl.
 fn reload_caddy(action: &str, dry_run: bool, user: Option<&str>) -> Result<Value> {
-    Ok(run_for(
-        &INFO,
-        action,
-        user,
-        "systemctl",
-        ["reload", "caddy.service"],
-        dry_run,
-    )?
-    .into_json())
+    Ok(HostCommand::new("systemctl")
+        .args(["reload", crate::auth::service::CADDY_UNIT])
+        .for_action(&INFO, action, user)
+        .dry_run(dry_run)
+        .run()?
+        .into_json())
 }
 
 /// One `key value` line of a DNS provider block. Keys are lowercase words;
@@ -644,6 +632,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::agent::modules::Mod;
 
     #[test]
     fn upstreams_need_one_host_and_an_unreserved_port() {

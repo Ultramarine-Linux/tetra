@@ -34,7 +34,7 @@ use serde_json::json;
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
-use crate::agent::host_command::{Commands, drop_in, install_drop_in, run, unit_enabled};
+use crate::agent::host_command::{Commands, HostCommand, drop_in, install_drop_in, unit_enabled};
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, NoPayload, parse_action};
 use crate::auth::{
     access::{AccessConfig, HTTPS_PORT},
@@ -209,6 +209,11 @@ impl Mod for RemoteAccessModule {
     fn handle(&self, action: &str, payload: Value, _user: Option<&str>) -> Result<Value> {
         handle(&Paths::default(), action, payload)
     }
+
+    #[cfg(test)]
+    fn action_names(&self) -> Option<&'static [&'static str]> {
+        Some(crate::agent::module_support::variant_names::<Action>())
+    }
 }
 
 impl Mod for RemoteAccessWithPaths {
@@ -218,6 +223,11 @@ impl Mod for RemoteAccessWithPaths {
 
     fn handle(&self, action: &str, payload: Value, _user: Option<&str>) -> Result<Value> {
         handle(&self.0, action, payload)
+    }
+
+    #[cfg(test)]
+    fn action_names(&self) -> Option<&'static [&'static str]> {
+        Some(crate::agent::module_support::variant_names::<Action>())
     }
 }
 
@@ -510,14 +520,19 @@ fn cloudflared_disable(paths: &Paths, dry_run: bool) -> Result<Value> {
 }
 
 fn unit_active(unit: &str) -> bool {
-    run("systemctl", ["is-active", "--quiet", unit]).is_ok()
+    HostCommand::new("systemctl")
+        .args(["is-active", "--quiet", unit])
+        .run()
+        .is_ok()
 }
 
 fn status() -> Value {
     let mut tailscale =
         json!({ "enabled": unit_enabled(TAILSCALED), "serve": false, "funnel": false });
     if unit_active(TAILSCALED) {
-        if let Some(serve) = run("tailscale", ["serve", "status", "--json"])
+        if let Some(serve) = HostCommand::new("tailscale")
+            .args(["serve", "status", "--json"])
+            .run()
             .ok()
             .and_then(|result| serde_json::from_str(&result.stdout).ok())
         {
@@ -553,7 +568,9 @@ fn serve_state(status: &Value) -> (bool, bool) {
 
 /// This node's `MagicDNS` name, if tailscaled is up and logged in.
 fn current_tailnet_hostname() -> Option<String> {
-    run("tailscale", ["status", "--json", "--self"])
+    HostCommand::new("tailscale")
+        .args(["status", "--json", "--self"])
+        .run()
         .ok()
         .and_then(|result| serde_json::from_str(&result.stdout).ok())
         .and_then(|status: Value| tailnet_hostname(&status))

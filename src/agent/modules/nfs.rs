@@ -9,17 +9,21 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::{Mod, config_file};
+use crate::agent::modules::config_file;
 use crate::agent::tree::read_text;
 use crate::prelude::*;
 use crate::types::{DryRunRequest, NfsConfigRequest, NfsWriteConfigRequest};
+use crate::{actions, module_impl};
 
 const NFS_UNIT: &str = "nfs-server.service";
 
 /// NFS module entry point registered under feature `nfs`.
+///
+/// Dispatches `nfs` actions. Config reads/writes target `/etc/exports`;
+/// `reload` runs `exportfs -ra` so the kernel re-reads the file without a
+/// full service restart; `enable`/`disable` drive `nfs-server.service`.
 #[derive(Clone, Copy, Debug)]
 pub struct NfsModule;
 
@@ -42,20 +46,9 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["set_config", "reload", "enable", "disable"],
 };
 
-/// Dispatches `nfs` actions. Config reads/writes target `/etc/exports`;
-/// `reload` runs `exportfs -ra` so the kernel re-reads the file without a
-/// full service restart; `enable`/`disable` drive `nfs-server.service`.
-impl Mod for NfsModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
+module_impl!(NfsModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     ListExports: NfsConfigRequest => {
         Ok(json!({ "path": payload.path, "exports": parse_exports(&read_text(&payload.path)?) }))
     },
@@ -64,10 +57,15 @@ actions!(Action [payload user] => {
         config_file::set(&payload.path, &payload.contents, payload.selinux.as_ref(), payload.dry_run)
     },
     Reload: DryRunRequest => {
-        Ok(run_for(&INFO, "reload", user, "exportfs", ["-ra"], payload.dry_run)?.into_json())
+        Ok(HostCommand::new("exportfs")
+            .args(["-ra"])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
-    Enable: DryRunRequest => config_file::unit_toggle(&INFO, user, NFS_UNIT, true, payload.dry_run),
-    Disable: DryRunRequest => config_file::unit_toggle(&INFO, user, NFS_UNIT, false, payload.dry_run),
+    Enable: DryRunRequest => config_file::unit_toggle(&INFO, action, user, NFS_UNIT, payload.dry_run),
+    Disable: DryRunRequest => config_file::unit_toggle(&INFO, action, user, NFS_UNIT, payload.dry_run),
 });
 
 /// Parses `/etc/exports` into one record per non-comment, non-blank line.

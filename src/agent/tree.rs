@@ -176,7 +176,7 @@ impl Tree {
         let dir = self
             .open_dir(parent, true)?
             .context("directory missing after creation")?;
-        write_at(&dir, name, contents, mode, self.owner.as_ref(), path, true)
+        write_at(&dir, name, contents, mode, self.owner.as_ref(), path)
             .with_context(|| format!("failed to write `{}`", path.display()))
     }
 
@@ -187,10 +187,7 @@ impl Tree {
     /// one link, or is larger than [`MAX_READ`].
     pub fn read(&self, path: &Path) -> Result<Vec<u8>> {
         let relative = self.relative(path)?;
-        let missing = || {
-            Err(io::Error::from(io::ErrorKind::NotFound))
-                .with_context(|| format!("failed to read `{}`", path.display()))
-        };
+        let missing = || Err(io_err(io::ErrorKind::NotFound, "read", path));
         let Some(anchor) = self.open_anchor(false)? else {
             return missing();
         };
@@ -244,8 +241,7 @@ impl Tree {
         match rfs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(_) => Ok(true),
             Err(Errno::NOENT) => Ok(false),
-            Err(errno) => Err(io::Error::from(errno))
-                .with_context(|| format!("failed to inspect `{}`", path.display())),
+            Err(errno) => Err(io_err(errno, "inspect", path)),
         }
     }
 
@@ -263,8 +259,7 @@ impl Tree {
         match rfs::unlinkat(&dir, name, AtFlags::empty()) {
             Ok(()) => Ok(true),
             Err(Errno::NOENT) => Ok(false),
-            Err(errno) => Err(io::Error::from(errno))
-                .with_context(|| format!("failed to remove `{}`", path.display())),
+            Err(errno) => Err(io_err(errno, "remove", path)),
         }
     }
 
@@ -276,17 +271,14 @@ impl Tree {
     /// removed.
     pub fn remove_dir_all(&self, dir: &Path) -> Result<()> {
         let (parent, name) = self.split(dir)?;
-        let context = || format!("failed to remove `{}`", dir.display());
         let parent = self
             .open_dir(parent, false)?
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
-            .with_context(context)?;
+            .ok_or_else(|| io_err(io::ErrorKind::NotFound, "remove", dir))?;
         let target = rfs::openat2(&parent, name, DIRECTORY, Mode::empty(), RESOLVE)
             .map_err(|errno| self.refused(errno, dir))?;
         empty_dir(&target, dir)?;
         rfs::unlinkat(&parent, name, AtFlags::REMOVEDIR)
-            .map_err(io::Error::from)
-            .with_context(context)
+            .map_err(|errno| io_err(errno, "remove", dir))
     }
 
     /// The entries of `dir`, or `None` when it does not exist.
@@ -355,19 +347,16 @@ impl Tree {
         }
         let anchor = &self.anchor;
         let open = || rfs::open(anchor, DIRECTORY, Mode::empty());
-        let context = || format!("failed to open `{}`", anchor.display());
         match open() {
             Ok(fd) => Ok(Some(fd)),
             Err(Errno::NOENT) if !create => Ok(None),
             Err(Errno::NOENT) => {
-                fs::create_dir_all(anchor)
-                    .with_context(|| format!("failed to create `{}`", anchor.display()))?;
+                fs::create_dir_all(anchor).map_err(|error| io_err(error, "create", anchor))?;
                 open()
                     .map(Some)
-                    .map_err(io::Error::from)
-                    .with_context(context)
+                    .map_err(|errno| io_err(errno, "open", anchor))
             }
-            Err(errno) => Err(io::Error::from(errno)).with_context(context),
+            Err(errno) => Err(io_err(errno, "open", anchor)),
         }
     }
 
@@ -385,10 +374,7 @@ impl Tree {
         let parent = match rfs::open(parent_path, DIRECTORY, Mode::empty()) {
             Ok(fd) => fd,
             Err(Errno::NOENT) if !create => return Ok(None),
-            Err(errno) => {
-                return Err(io::Error::from(errno))
-                    .with_context(|| format!("failed to open `{}`", parent_path.display()));
-            }
+            Err(errno) => return Err(io_err(errno, "open", parent_path)),
         };
         let owner = self.owner.as_ref().filter(|_| create);
         if owner.is_some() {
@@ -411,8 +397,7 @@ impl Tree {
                 "`{}` is a symlink or not a directory; refusing to follow it",
                 home.display()
             ),
-            errno => anyhow::Error::from(io::Error::from(errno))
-                .context(format!("failed to open `{}`", home.display())),
+            errno => io_err(errno, "open", home),
         };
         let mut created = false;
         let fd = match open() {
@@ -422,10 +407,7 @@ impl Tree {
                 match rfs::mkdirat(&parent, name, Mode::from_raw_mode(HOME_MODE)) {
                     Ok(()) => created = true,
                     Err(Errno::EXIST) => {}
-                    Err(errno) => {
-                        return Err(io::Error::from(errno))
-                            .with_context(|| format!("failed to create `{}`", home.display()));
-                    }
+                    Err(errno) => return Err(io_err(errno, "create", home)),
                 }
                 open().map_err(refused)?
             }
@@ -491,10 +473,7 @@ impl Tree {
         let created = match rfs::mkdirat(parent, name, Mode::from_raw_mode(DIR_MODE)) {
             Ok(()) => true,
             Err(Errno::EXIST) => false,
-            Err(errno) => {
-                return Err(io::Error::from(errno))
-                    .with_context(|| format!("failed to create `{}`", path.display()));
-            }
+            Err(errno) => return Err(io_err(errno, "create", path)),
         };
         let fd = open().map_err(|errno| self.refused(errno, path))?;
         if created {
@@ -517,14 +496,18 @@ impl Tree {
                 self.anchor.display()
             ),
             Errno::NOTDIR => anyhow!("`{}` is not a directory", path.display()),
-            errno => anyhow::Error::from(io::Error::from(errno))
-                .context(format!("failed to open `{}`", path.display())),
+            errno => io_err(errno, "open", path),
         }
     }
 }
 
+/// `errno`, from trying to `verb` `path`, as an error that says so.
+fn io_err(errno: impl Into<io::Error>, verb: &str, path: &Path) -> anyhow::Error {
+    anyhow::Error::from(errno.into()).context(format!("failed to {verb} `{}`", path.display()))
+}
+
 /// Write `contents` to `name` in `dir` (see the [module docs](self)), in an
-/// `O_TMPFILE` when `tmpfile` is set and the filesystem has them.
+/// `O_TMPFILE` when the filesystem has them.
 fn write_at(
     dir: &OwnedFd,
     name: &OsStr,
@@ -532,7 +515,48 @@ fn write_at(
     mode: u32,
     owner: Option<&Owner>,
     path: &Path,
-    tmpfile: bool,
+) -> Result<()> {
+    let write = OFlags::WRONLY.union(OFlags::CLOEXEC);
+    let anonymous = rfs::openat(
+        dir,
+        ".",
+        write.union(OFlags::TMPFILE),
+        Mode::from_raw_mode(0o600),
+    );
+    write_through(dir, name, contents, mode, owner, path, anonymous)
+}
+
+/// [`write_at`] through a named temporary, as on a filesystem without
+/// `O_TMPFILE`.
+#[cfg(test)]
+fn write_at_without_tmpfile(
+    dir: &OwnedFd,
+    name: &OsStr,
+    contents: &[u8],
+    mode: u32,
+    owner: Option<&Owner>,
+    path: &Path,
+) -> Result<()> {
+    write_through(
+        dir,
+        name,
+        contents,
+        mode,
+        owner,
+        path,
+        Err(Errno::OPNOTSUPP),
+    )
+}
+
+/// [`write_at`] with `anonymous`, the result of opening an `O_TMPFILE`.
+fn write_through(
+    dir: &OwnedFd,
+    name: &OsStr,
+    contents: &[u8],
+    mode: u32,
+    owner: Option<&Owner>,
+    path: &Path,
+    anonymous: rustix::io::Result<OwnedFd>,
 ) -> Result<()> {
     let mut temporary = OsString::from(".");
     temporary.push(name);
@@ -544,11 +568,6 @@ fn write_at(
     let private = Mode::from_raw_mode(0o600);
     let write = OFlags::WRONLY.union(OFlags::CLOEXEC);
     // Whether the file already has the temporary name.
-    let anonymous = if tmpfile {
-        rfs::openat(dir, ".", write.union(OFlags::TMPFILE), private)
-    } else {
-        Err(Errno::OPNOTSUPP)
-    };
     let (fd, mut named) = match anonymous {
         Ok(fd) => (fd, false),
         // No `O_TMPFILE` on this filesystem (`EISDIR` before Linux 3.11).
@@ -598,7 +617,7 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(OsString, Kind)>> {
     let context = || format!("failed to read `{}`", path.display());
     let mut entries = Vec::new();
     for entry in rfs::Dir::read_from(fd).with_context(context)? {
-        let entry = entry.map_err(io::Error::from).with_context(context)?;
+        let entry = entry.map_err(|errno| io_err(errno, "read", path))?;
         let name = entry.file_name().to_bytes();
         if name == b"." || name == b".." {
             continue;
@@ -609,7 +628,7 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(OsString, Kind)>> {
                 Ok(stat) => Kind::of(FileType::from_raw_mode(stat.st_mode)),
                 // Removed meanwhile.
                 Err(Errno::NOENT) => continue,
-                Err(errno) => return Err(io::Error::from(errno)).with_context(context),
+                Err(errno) => return Err(io_err(errno, "read", path)),
             },
             file_type => Kind::of(file_type),
         };
@@ -620,8 +639,7 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(OsString, Kind)>> {
 
 fn open_subdir(fd: &OwnedFd, name: &OsStr, path: &Path) -> Result<OwnedFd> {
     rfs::openat2(fd, name, DIRECTORY, Mode::empty(), RESOLVE)
-        .map_err(io::Error::from)
-        .with_context(|| format!("failed to open `{}`", path.display()))
+        .map_err(|errno| io_err(errno, "open", path))
 }
 
 /// Remove everything in the open directory `fd` (shown as `path`).
@@ -639,10 +657,7 @@ fn empty_dir(fd: &OwnedFd, path: &Path) -> Result<()> {
         };
         match rfs::unlinkat(fd, &name, flags) {
             Ok(()) | Err(Errno::NOENT) => {}
-            Err(errno) => {
-                return Err(io::Error::from(errno))
-                    .with_context(|| format!("failed to remove `{}`", child.display()));
-            }
+            Err(errno) => return Err(io_err(errno, "remove", &child)),
         }
     }
     Ok(())
@@ -928,14 +943,13 @@ mod tests {
         symlink(&target, home.join("app.json")).unwrap();
         let fd = rfs::open(&home, DIRECTORY, Mode::empty()).unwrap();
         let path = home.join("app.json");
-        write_at(
+        write_at_without_tmpfile(
             &fd,
             "app.json".as_ref(),
             b"{}",
             0o600,
             tree.owner.as_ref(),
             &path,
-            false,
         )
         .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"{}");

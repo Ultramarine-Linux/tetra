@@ -193,9 +193,8 @@ impl UserStore {
             .filter(|record| record.username == username)
             .unwrap_or_else(|| UserRecord::new(uid, username));
         let result = change(&mut record)?;
-        let written = store::write(&self.path(uid), &mut record);
-        self.cache.invalidate(&uid);
-        written?;
+        self.cache
+            .write_through(&uid, || store::write(&self.path(uid), &mut record))?;
         Ok(result)
     }
 

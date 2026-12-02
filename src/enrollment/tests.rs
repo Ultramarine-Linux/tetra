@@ -73,3 +73,55 @@ fn rejects_plaintext_control_plane() {
     approval.control_plane_url = "ws://control.example.test/tetra/agent".into();
     check_approval(&approval, &key_pair).unwrap_err();
 }
+
+#[test]
+fn poll_statuses_parse_from_the_wire() {
+    let parse = |json: &str| serde_json::from_str::<PollStatus>(json).unwrap();
+    assert!(matches!(
+        parse(r#"{ "status": "authorization_pending" }"#),
+        PollStatus::AuthorizationPending
+    ));
+    assert!(matches!(
+        parse(r#"{ "status": "access_denied" }"#),
+        PollStatus::AccessDenied
+    ));
+    assert!(matches!(
+        parse(r#"{ "status": "expired_token" }"#),
+        PollStatus::ExpiredToken
+    ));
+    assert!(matches!(
+        parse(r#"{ "status": "slow_down", "interval": 10 }"#),
+        PollStatus::Unknown
+    ));
+
+    let approved = parse(
+        r#"{
+            "status": "approved",
+            "host_id": "host-01",
+            "control_plane_url": "wss://control.example.test/tetra/agent",
+            "client_certificate": "cert",
+            "server_ca_certificate": "ca",
+            "extra": true
+        }"#,
+    );
+    let PollStatus::Approved(approval) = approved else {
+        panic!("{approved:?}");
+    };
+    assert_eq!(approval.host_id, "host-01");
+    assert_eq!(
+        approval.control_plane_url,
+        "wss://control.example.test/tetra/agent"
+    );
+    assert_eq!(approval.client_certificate, "cert");
+    assert_eq!(approval.server_ca_certificate, "ca");
+}
+
+#[test]
+fn poll_status_rejects_an_incomplete_approval_or_no_status() {
+    for json in [
+        r#"{ "status": "approved", "host_id": "host-01" }"#,
+        r#"{ "host_id": "host-01" }"#,
+    ] {
+        serde_json::from_str::<PollStatus>(json).unwrap_err();
+    }
+}

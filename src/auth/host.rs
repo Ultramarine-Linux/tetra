@@ -30,6 +30,9 @@ pub struct SystemHost;
 
 impl HostControl for SystemHost {
     fn run(&self, program: &str, args: &[&str]) -> Result<()> {
-        crate::agent::host_command::run_command_output_as(program, args, false, None).map(drop)
+        crate::agent::host_command::HostCommand::new(program)
+            .args(args)
+            .run()
+            .map(drop)
     }
 }

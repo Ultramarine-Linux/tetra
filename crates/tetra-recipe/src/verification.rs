@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
@@ -26,6 +26,34 @@ pub struct RecipeSource {
     pub catalog: CatalogKind,
     pub url: Option<String>,
     pub sha256: String,
+}
+
+/// A Quadlet unit section the image policy looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Container,
+    Image,
+    Volume,
+    Network,
+    Pod,
+    Kube,
+    Service,
+}
+
+/// One `key=value` line of a unit, continuation lines joined, in a section
+/// the policy looks at.
+#[derive(Debug)]
+struct Directive {
+    section: Section,
+    key: String,
+    value: String,
+}
+
+/// What a directive that passed the policy provided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Provided {
+    PinnedImage,
+    BundledYaml,
 }
 
 /// SHA-256 of `tetra-recipe-bundle-v1\0`, length-prefixed recipe bytes,
@@ -146,11 +174,45 @@ pub fn verify_images(
             extension != "build",
             "build units are unsupported by the pinned image policy"
         );
-        let mut section = "";
-        let mut continuation = String::new();
         let mut image_seen = false;
         let mut yaml_seen = false;
-        for line in resource.contents.lines() {
+        for directive in logical_lines(&resource.contents) {
+            let directive = directive?;
+            match check_directive(&directive, resources, bundle_dir)? {
+                Some(Provided::PinnedImage) => image_seen = true,
+                Some(Provided::BundledYaml) => yaml_seen = true,
+                None => {}
+            }
+        }
+        ensure!(
+            !matches!(extension, "container" | "image") || image_seen,
+            "{} requires a pinned Image directive",
+            resource.filename
+        );
+        ensure!(
+            extension != "kube" || yaml_seen,
+            "kube unit requires bundled Yaml"
+        );
+    }
+    Ok(())
+}
+
+/// The directives of a unit file in the sections the policy looks at, with
+/// comments dropped and `\` continuation lines joined. Fails at the end on
+/// an unterminated continuation.
+fn logical_lines(contents: &str) -> impl Iterator<Item = Result<Directive>> + '_ {
+    let mut lines = contents.lines();
+    let mut section = None;
+    let mut continuation = String::new();
+    std::iter::from_fn(move || {
+        loop {
+            let Some(line) = lines.next() else {
+                if continuation.is_empty() {
+                    return None;
+                }
+                continuation.clear();
+                return Some(Err(anyhow!("unterminated Quadlet continuation")));
+            };
             let line = line.trim();
             if line.starts_with(['#', ';']) {
                 continue;
@@ -164,60 +226,64 @@ pub fn verify_images(
             let logical = std::mem::take(&mut continuation);
             let line = logical.trim();
             if line.starts_with('[') && line.ends_with(']') {
-                section = resource_section(line);
+                section = Section::from_header(line);
                 continue;
             }
-            let Some((key, value)) = line.split_once('=') else {
+            let (Some(section), Some((key, value))) = (section, line.split_once('=')) else {
                 continue;
             };
-            if section.is_empty() {
-                continue;
-            }
-            let key = key.trim();
-            let value = value.trim();
-            match key {
-                "Image" | "InfraImage" => {
-                    check_image(value)?;
-                    image_seen = true;
-                }
-                "PodmanArgs" | "GlobalArgs" if !value.is_empty() => {
-                    bail!("raw Podman arguments are unsupported by the pinned image policy")
-                }
-                // Only `type=image` mounts pull an image; bind mounts of a
-                // path that happens to contain "image" are fine.
-                "Mount" if value.split(',').any(|option| option.trim() == "type=image") => {
-                    bail!("image mounts are unsupported by the pinned image policy")
-                }
-                "Yaml" if section == "Kube" => {
-                    let yaml = bundled_yaml(resources, value, bundle_dir)?;
-                    yaml_seen = true;
-                    // Anything that won't parse into JSON (non-string keys,
-                    // duplicate keys, non-finite floats) is refused rather
-                    // than skipped.
-                    let documents: Vec<JsonValue> = crate::yaml::from_str_multiple(&yaml.contents)
-                        .context("kube YAML must parse")?;
-                    for value in &documents {
-                        check_yaml(value)?;
-                    }
-                }
-                key if section == "Service" && key.starts_with("Exec") => {
-                    bail!("`{key}=` commands are unsupported by the pinned image policy")
-                }
-                _ => {}
-            }
+            return Some(Ok(Directive {
+                section,
+                key: key.trim().to_owned(),
+                value: value.trim().to_owned(),
+            }));
         }
-        ensure!(continuation.is_empty(), "unterminated Quadlet continuation");
-        ensure!(
-            !matches!(extension, "container" | "image") || image_seen,
-            "{} requires a pinned Image directive",
-            resource.filename
-        );
-        ensure!(
-            extension != "kube" || yaml_seen,
-            "kube unit requires bundled Yaml"
-        );
+    })
+}
+
+/// Apply the pinned image policy to one directive. `resources` and
+/// `bundle_dir` are where a kube unit's `Yaml=` must point.
+fn check_directive(
+    directive: &Directive,
+    resources: &[RenderedResource],
+    bundle_dir: Option<&Path>,
+) -> Result<Option<Provided>> {
+    let Directive {
+        section,
+        key,
+        value,
+    } = directive;
+    match key.as_str() {
+        "Image" | "InfraImage" => {
+            check_image(value)?;
+            return Ok(Some(Provided::PinnedImage));
+        }
+        "PodmanArgs" | "GlobalArgs" if !value.is_empty() => {
+            bail!("raw Podman arguments are unsupported by the pinned image policy")
+        }
+        // Only `type=image` mounts pull an image; bind mounts of a
+        // path that happens to contain "image" are fine.
+        "Mount" if value.split(',').any(|option| option.trim() == "type=image") => {
+            bail!("image mounts are unsupported by the pinned image policy")
+        }
+        "Yaml" if *section == Section::Kube => {
+            let yaml = bundled_yaml(resources, value, bundle_dir)?;
+            // Anything that won't parse into JSON (non-string keys,
+            // duplicate keys, non-finite floats) is refused rather
+            // than skipped.
+            let documents: Vec<JsonValue> =
+                crate::yaml::from_str_multiple(&yaml.contents).context("kube YAML must parse")?;
+            for value in &documents {
+                check_yaml(value)?;
+            }
+            return Ok(Some(Provided::BundledYaml));
+        }
+        key if *section == Section::Service && key.starts_with("Exec") => {
+            bail!("`{key}=` commands are unsupported by the pinned image policy")
+        }
+        _ => {}
     }
-    Ok(())
+    Ok(None)
 }
 
 /// The bundled companion file a pinned kube unit's `Yaml=` names: `value`
@@ -261,16 +327,18 @@ fn bundled_yaml<'a>(
         })
 }
 
-fn resource_section(line: &str) -> &'static str {
-    match line {
-        "[Container]" => "Container",
-        "[Image]" => "Image",
-        "[Volume]" => "Volume",
-        "[Network]" => "Network",
-        "[Pod]" => "Pod",
-        "[Kube]" => "Kube",
-        "[Service]" => "Service",
-        _ => "",
+impl Section {
+    fn from_header(line: &str) -> Option<Self> {
+        Some(match line {
+            "[Container]" => Self::Container,
+            "[Image]" => Self::Image,
+            "[Volume]" => Self::Volume,
+            "[Network]" => Self::Network,
+            "[Pod]" => Self::Pod,
+            "[Kube]" => Self::Kube,
+            "[Service]" => Self::Service,
+            _ => return None,
+        })
     }
 }
 

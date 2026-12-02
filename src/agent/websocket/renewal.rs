@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result};
 use super::connection::dial;
 use super::{Socket, TransportFrame};
 use crate::{
-    agent::transport::TransportConfig,
+    agent::transport::MtlsEndpoint,
     enrollment::renewal::{self, ClientFiles, Lifetime},
 };
 
@@ -31,19 +31,15 @@ pub(super) struct RenewalState {
 /// discarded. If neither connects, the staged pair is kept for the next
 /// attempt, since the controller may just be unreachable.
 pub(super) async fn open(
-    url: &str,
-    transport: &TransportConfig,
-    files: Option<&ClientFiles>,
+    endpoint: &MtlsEndpoint,
+    files: &ClientFiles,
     renewal: &mut RenewalState,
 ) -> Result<Socket> {
-    let Some(files) = files else {
-        return dial(url, transport).await;
-    };
     files.recover()?;
     if !files.is_staged() {
-        return dial(url, transport).await;
+        return dial(endpoint).await;
     }
-    match dial(url, &files.staged_transport(transport)).await {
+    match dial(&files.staged_endpoint(endpoint)).await {
         Ok(socket) => {
             files.promote()?;
             renewal.retry_at = None;
@@ -54,7 +50,7 @@ pub(super) async fn open(
             eprintln!(
                 "renewed client certificate did not work: {error:?}; trying the current certificate"
             );
-            let socket = dial(url, transport).await?;
+            let socket = dial(endpoint).await?;
             files.discard()?;
             eprintln!("discarded the renewed client certificate; keeping the current one");
             Ok(socket)

@@ -7,13 +7,12 @@ use serde_json::Value as JsonValue;
 use serde_json::json;
 
 use crate::agent::modules::app_scope::{
-    ManagedFile, list_companion_files, quadlet_base_dir, quadlet_files_base_dir, scope_owner,
-    scope_tree, validate_quadlet,
+    ManagedFile, list_companion_files, scope_owner, scope_tree, validate_quadlet,
 };
 use crate::agent::tree::{Kind, Tree, safe_join};
 use crate::catalog::{BUNDLE_DIR, RenderedResource, ResourceKind};
 use crate::prelude::*;
-use crate::types::{AppManifest, AppScope};
+use crate::types::{AppManifest, AppScope, QuadletLocation};
 
 use super::{
     APP_MANIFEST, AppBundle, AppDirs, InstallOutcome, MANIFEST_VERSION, PRIVATE_MODE,
@@ -107,13 +106,10 @@ impl AppDirs {
 
     /// Resolve both roots for a request, honoring its directory overrides,
     /// for reading.
-    pub(super) fn resolve(
-        base_dir: Option<PathBuf>,
-        files_base_dir: Option<PathBuf>,
-        scope: AppScope,
-    ) -> Result<Self> {
-        let base_dir = quadlet_base_dir(base_dir, scope);
-        let files_root = quadlet_files_base_dir(files_base_dir, scope, None)?;
+    pub(super) fn resolve(location: &QuadletLocation) -> Result<Self> {
+        let scope = location.scope;
+        let base_dir = location.quadlet_dir();
+        let files_root = location.files_dir(None)?;
         Ok(Self {
             scope,
             units: scope_tree(&base_dir, scope, None),

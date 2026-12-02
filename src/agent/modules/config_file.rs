@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::ModuleInfo;
 use crate::agent::selinux::relabel_written;
 use crate::agent::tree::{read_text, write_text};
@@ -33,23 +33,19 @@ pub(super) fn set(
     relabel_written(path, selinux, dry_run)
 }
 
-/// Runs `systemctl enable|disable --now <unit>`, reported under the
-/// `enable`/`disable` action.
+/// Runs `systemctl <action> --now <unit>` for the module's `enable` or
+/// `disable` action.
 pub(super) fn unit_toggle(
     info: &ModuleInfo,
+    action: &str,
     user: Option<&str>,
     unit: &str,
-    enable: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let action = if enable { "enable" } else { "disable" };
-    Ok(run_for(
-        info,
-        action,
-        user,
-        "systemctl",
-        [action, "--now", unit],
-        dry_run,
-    )?
-    .into_json())
+    Ok(HostCommand::new("systemctl")
+        .args([action, "--now", unit])
+        .for_action(info, action, user)
+        .dry_run(dry_run)
+        .run()?
+        .into_json())
 }

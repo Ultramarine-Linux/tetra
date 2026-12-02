@@ -16,7 +16,7 @@ fn published_code(host: &TestHost) -> String {
 #[tokio::test]
 async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
     let host = fresh();
-    assert_eq!(host.service.hello().await.unwrap()["setup_required"], true);
+    assert!(host.service.hello().await.unwrap().setup_required);
     let code = host.service.publish_setup_code().unwrap().unwrap();
     assert_eq!(published_code(&host), code);
     let banner =
@@ -216,7 +216,7 @@ async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
     assert!(host.config.state_dir.join("setup-complete").exists());
     assert!(!host.config.run_dir.join("setup-code").exists());
     assert!(!host.config.issue_dir.join("50-tetra-setup.issue").exists());
-    assert_eq!(host.service.hello().await.unwrap()["setup_required"], false);
+    assert!(!host.service.hello().await.unwrap().setup_required);
     fails(
         &host.service,
         Oobe,
@@ -252,7 +252,7 @@ async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
 #[tokio::test]
 async fn setup_mode_applies_even_when_an_admin_already_exists() {
     let host = common::host();
-    assert_eq!(host.service.hello().await.unwrap()["setup_required"], true);
+    assert!(host.service.hello().await.unwrap().setup_required);
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let redeemed = ok(
         &host.service,

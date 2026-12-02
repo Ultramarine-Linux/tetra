@@ -17,16 +17,15 @@
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::run_for;
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
 use crate::types::NamedPayload;
 use crate::types::{VirtualMachineCreateRequest, VirtualMachineLogsRequest};
+use crate::{actions, module_impl};
 
 /// Marker type for the `virtual_machines` module. Stateless; all behavior lives
-/// in the [`Mod`] impl and the static [`INFO`] descriptor.
+/// in the [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct VirtualMachinesModule;
 
@@ -50,78 +49,58 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["start", "stop", "restart", "create", "delete"],
 };
 
-impl Mod for VirtualMachinesModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
+module_impl!(VirtualMachinesModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     // `list --all` includes powered-off domains, not just running ones.
     // `list` is a read and therefore never dry-run.
     List => {
-        let result = run_for(&INFO, "list", user, "virsh", ["list", "--all"], false)?;
-        let domains = parse_virsh_list(&result.stdout);
-        Ok(json!({
-            "command": result.command,
-            "status": result.status,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-            "dry_run": result.dry_run,
-            "domains": domains,
-        }))
+        let result = HostCommand::new("virsh")
+            .args(["list", "--all"])
+            .for_action(&INFO, action, user)
+            .run()?;
+        Ok(result.into_json_with("domains", parse_virsh_list))
     },
     Status: NamedPayload => {
-        let result = run_for(
-            &INFO, "status", user,
-            "virsh", ["dominfo", positional("name", &payload.name)?], false,
-        )?;
-        let info = parse_virsh_dominfo(&result.stdout);
-        Ok(json!({
-            "command": result.command,
-            "status": result.status,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-            "dry_run": result.dry_run,
-            "domain": info,
-        }))
+        let result = HostCommand::new("virsh")
+            .args(["dominfo", positional("name", &payload.name)?])
+            .for_action(&INFO, action, user)
+            .run()?;
+        Ok(result.into_json_with("domain", parse_virsh_dominfo))
     },
     // Logs come from the libvirtd unit journal, not `virsh`, since
     // virsh itself does not expose host-side daemon logs.
     Logs: VirtualMachineLogsRequest => {
-        Ok(run_for(
-            &INFO, "logs", user,
-            "journalctl",
-            [
+        Ok(HostCommand::new("journalctl")
+            .args([
                 "--no-pager",
                 "-u",
                 "libvirtd.service",
                 "-n",
                 &payload.lines.to_string(),
-            ],
-            false,
-        )?.into_json())
+            ])
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json())
     },
-    Start: NamedPayload => domain_verb("start", user, "start", &payload),
+    Start: NamedPayload => domain_verb(action, user, "start", &payload),
 
     // `stop` uses `shutdown` for a graceful guest-initiated shutdown
     // rather than `destroy` (hard power-off).
-    Stop: NamedPayload => domain_verb("stop", user, "shutdown", &payload),
+    Stop: NamedPayload => domain_verb(action, user, "shutdown", &payload),
     // `restart` uses `reboot`, the guest-graceful equivalent.
-    Restart: NamedPayload => domain_verb("restart", user, "reboot", &payload),
+    Restart: NamedPayload => domain_verb(action, user, "reboot", &payload),
     // `create` maps to `define`: register a persistent domain from the
     // given XML file. See the module docs for why we avoid `virsh create`.
-    Create: VirtualMachineCreateRequest  => Ok(run_for(
-        &INFO, "create", user,
-        "virsh", ["define", positional("xml_path", &payload.xml_path)?], payload.dry_run,
-    )?.into_json()),
+    Create: VirtualMachineCreateRequest  => Ok(HostCommand::new("virsh")
+        .args(["define", positional("xml_path", &payload.xml_path)?])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json()),
     // `delete` maps to `undefine`: remove the domain registration. It
     // does not delete disk images by default.
-    Delete: NamedPayload => domain_verb("delete", user, "undefine", &payload),
+    Delete: NamedPayload => domain_verb(action, user, "undefine", &payload),
 });
 
 fn domain_verb(
@@ -130,15 +109,12 @@ fn domain_verb(
     verb: &str,
     payload: &NamedPayload,
 ) -> Result<Value> {
-    Ok(run_for(
-        &INFO,
-        action,
-        user,
-        "virsh",
-        [verb, positional("name", &payload.name)?],
-        payload.dry_run,
-    )?
-    .into_json())
+    Ok(HostCommand::new("virsh")
+        .args([verb, positional("name", &payload.name)?])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json())
 }
 
 /// Parses `virsh list --all` output into domain objects.

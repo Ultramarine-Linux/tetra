@@ -600,9 +600,8 @@ impl LauncherStore {
             Ok(result) => result,
             Err(error) => return Ok(Err(error)),
         };
-        let written = store::write(&self.path, &mut file);
-        self.cache.invalidate(&());
-        written?;
+        self.cache
+            .write_through(&(), || store::write(&self.path, &mut file))?;
         self.write_public_page(&file, access)?;
         Ok(Ok(result))
     }

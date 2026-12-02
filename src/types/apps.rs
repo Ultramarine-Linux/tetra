@@ -43,19 +43,28 @@ pub enum AppListScope {
     All,
 }
 
-/// Target of an `apps.remove` action.
+/// Where an action's Quadlets and companion files are.
 ///
-/// Identifies which installed app to remove, in which scope, and whether to
-/// converge systemd (stop/disable + daemon-reload) while removing it. The
-/// directory overrides exist so tests and custom deployments can redirect the
-/// Quadlet scan dir and the companion data root.
-#[derive(Debug, Deserialize)]
-pub struct AppRequest {
-    pub name: String,
+/// That is the scope's directories, unless `base_dir` (the Quadlet scan
+/// directory) or `files_base_dir` (the companion data root) overrides them.
+/// The overrides exist so tests and custom deployments can redirect either.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct QuadletLocation {
     #[serde(default)]
     pub scope: AppScope,
     pub base_dir: Option<PathBuf>,
     pub files_base_dir: Option<PathBuf>,
+}
+
+/// Target of an `apps.remove` action.
+///
+/// Identifies which installed app to remove, where, and whether to converge
+/// systemd (stop/disable + daemon-reload) while removing it.
+#[derive(Debug, Deserialize)]
+pub struct AppRequest {
+    pub name: String,
+    #[serde(flatten)]
+    pub location: QuadletLocation,
     #[serde(default = "default_true")]
     pub converge: bool,
     #[serde(default)]
@@ -98,10 +107,8 @@ pub struct AppCreateRequest {
     #[serde(default)]
     pub allow_unpinned_images: bool,
     pub name: String,
-    #[serde(default)]
-    pub scope: AppScope,
-    pub base_dir: Option<PathBuf>,
-    pub files_base_dir: Option<PathBuf>,
+    #[serde(flatten)]
+    pub location: QuadletLocation,
     pub recipe: Option<String>,
     #[serde(default)]
     pub templates: BTreeMap<String, String>,
@@ -129,10 +136,8 @@ pub struct AppUpdateRequest {
     pub source: Option<RecipeSource>,
     pub allow_unpinned_images: Option<bool>,
     pub name: String,
-    #[serde(default)]
-    pub scope: AppScope,
-    pub base_dir: Option<PathBuf>,
-    pub files_base_dir: Option<PathBuf>,
+    #[serde(flatten)]
+    pub location: QuadletLocation,
     pub recipe: Option<String>,
     pub templates: Option<BTreeMap<String, String>>,
     pub recipe_path: Option<PathBuf>,
@@ -152,10 +157,8 @@ pub struct AppUpdateRequest {
 #[derive(Debug, Deserialize)]
 pub struct AppGetRequest {
     pub name: String,
-    #[serde(default)]
-    pub scope: AppScope,
-    pub base_dir: Option<PathBuf>,
-    pub files_base_dir: Option<PathBuf>,
+    #[serde(flatten)]
+    pub location: QuadletLocation,
 }
 
 /// Payload for `apps.list`: enumerate installed app bundles under the

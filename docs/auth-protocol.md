@@ -669,7 +669,7 @@ action that passes authorization is recorded in the action log.
   or make root, a service account or the installer's user an administrator
   (`SETUP_OWN_ACCOUNTS_ONLY`). Of the socket operations it may only use `session.info`,
   `session.logout`, `setup.status`, `setup.complete`, `access.get`,
-  `access.set` and `module.dispatch` (`SETUP_OPERATIONS`); anything else is
+  `access.set` and `module.dispatch` (`Op::setup_allowed`); anything else is
   `forbidden`.
 - `capabilities` and `plan` of every module, and `settings.get_system`, are
   open to any signed-in user. The setup session gets only the actions listed

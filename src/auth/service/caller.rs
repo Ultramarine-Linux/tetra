@@ -1,7 +1,6 @@
 //! What every request goes through: who is calling and what they may do.
 
 use super::Caller;
-use super::runtime::json_value;
 use crate::auth::{
     api::ApiError,
     authz::{self, Principal},
@@ -36,11 +35,9 @@ impl Caller {
         }
         let reason = match (&self.principal, authz::requirement(module, action)) {
             (Principal::Setup, _) => "the setup session may only run OOBE operations".to_owned(),
-            (_, authz::Requirement::Page(page, level)) => format!(
-                "{module}.{action} needs {} permission on {}",
-                json_value(&level).as_str().unwrap_or_default(),
-                json_value(&page).as_str().unwrap_or_default()
-            ),
+            (_, requirement @ authz::Requirement::Page(..)) => {
+                format!("{module}.{action} needs {requirement}")
+            }
             _ => format!("{module}.{action} is limited to administrators"),
         };
         Err(ApiError::forbidden(reason))

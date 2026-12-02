@@ -2,7 +2,7 @@
 
 use super::store::{ControllerRecord, Credentials, Enrollment};
 use super::{
-    Approval, CreateRequest, CreateResponse, ENROLLMENT_VERSION, Options, PollResponse,
+    Approval, CreateRequest, CreateResponse, ENROLLMENT_VERSION, Inputs, Options, PollStatus,
     UnenrollOptions,
 };
 use crate::agent::config::RuntimeConfig;
@@ -13,15 +13,29 @@ use rcgen::{
 };
 use reqwest::Client;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject as _};
-use std::{io::Write, process::Command, time::Duration};
+use std::{io::Write, path::Path, process::Command, time::Duration};
 use tokio::time::sleep;
 
 /// Enroll this host for outbound remote control.
 ///
 /// Refuses to run while `remote.enabled` is off or while an enrollment (even a
 /// partial one) is already stored.
-#[allow(clippy::too_many_lines)]
 pub async fn run(mut options: Options) -> Result<()> {
+    let inputs = resolve_inputs(&mut options)?;
+
+    let key_pair = KeyPair::generate().context("failed to generate client key pair")?;
+    let csr = certificate_signing_request(&key_pair, &inputs.hostname)?;
+
+    let client = http_client(options.insecure)?;
+    let device =
+        create_device_request(&client, &inputs, &csr, options.approval_file.as_deref()).await?;
+    let approval = poll_until_approved(&client, &inputs.dashboard_url, &device).await?;
+    persist_and_restart(&options, inputs.dashboard_url, &approval, &key_pair)
+}
+
+/// Check that enrolling is allowed, then fill in the controller URL and the
+/// host's names from `options`, prompting for what is missing.
+fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
     let runtime = RuntimeConfig::load(&options.runtime_config)?;
     ensure!(
         runtime.remote.enabled,
@@ -47,7 +61,9 @@ pub async fn run(mut options: Options) -> Result<()> {
     let verification_url = options
         .verification_url
         .take()
-        .unwrap_or_else(|| dashboard_url.clone());
+        .unwrap_or_else(|| dashboard_url.clone())
+        .trim_end_matches('/')
+        .to_owned();
 
     let hostname = options
         .hostname
@@ -58,28 +74,43 @@ pub async fn run(mut options: Options) -> Result<()> {
         .display_name
         .take()
         .unwrap_or_else(|| prompt("Host display name", &hostname));
+    Ok(Inputs {
+        dashboard_url,
+        verification_url,
+        hostname,
+        display_name,
+    })
+}
 
-    let key_pair = KeyPair::generate().context("failed to generate client key pair")?;
-    let csr = certificate_signing_request(&key_pair, &hostname)?;
-
+fn http_client(insecure: bool) -> Result<Client> {
     // reqwest uses the process-wide provider; `main` installs it, library
     // callers may not have.
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
-    let client = Client::builder()
-        .danger_accept_invalid_certs(options.insecure)
+    Client::builder()
+        .danger_accept_invalid_certs(insecure)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()
-        .context("failed to create controller HTTP client")?;
+        .context("failed to create controller HTTP client")
+}
+
+/// Send the CSR to the controller and tell the administrator where to
+/// approve it, also in `approval_file` when one is given.
+async fn create_device_request(
+    client: &Client,
+    inputs: &Inputs,
+    csr: &str,
+    approval_file: Option<&Path>,
+) -> Result<CreateResponse> {
     let response = client
-        .post(format!("{dashboard_url}/api/tetra/device"))
+        .post(format!("{}/api/tetra/device", inputs.dashboard_url))
         .json(&CreateRequest {
             enrollment_version: ENROLLMENT_VERSION,
-            display_name: &display_name,
-            hostname: &hostname,
-            csr: &csr,
+            display_name: &inputs.display_name,
+            hostname: &inputs.hostname,
+            csr,
         })
         .send()
         .await
@@ -89,10 +120,11 @@ pub async fn run(mut options: Options) -> Result<()> {
         .json()
         .await
         .context("invalid enrollment response")?;
-    if let Some(path) = &options.approval_file {
+    let verification_url = &inputs.verification_url;
+    if let Some(path) = approval_file {
         // Atomic, so whatever watches the file never reads half of it.
         let approval = serde_json::to_vec_pretty(&serde_json::json!({
-            "verification_uri": format!("{}/tetra/device", verification_url.trim_end_matches('/')),
+            "verification_uri": format!("{verification_url}/tetra/device"),
             "user_code": device.user_code,
             "expires_in": device.expires_in
         }))?;
@@ -100,18 +132,25 @@ pub async fn run(mut options: Options) -> Result<()> {
     }
 
     println!(
-        "Open {}/tetra/device?code={}",
-        verification_url.trim_end_matches('/'),
+        "Open {verification_url}/tetra/device?code={}",
         device.user_code
     );
     println!("Enter enrollment code: {}", device.user_code);
     println!("Waiting for approval...");
+    Ok(device)
+}
 
+/// Poll the controller until the request is approved, denied or expired.
+async fn poll_until_approved(
+    client: &Client,
+    dashboard_url: &str,
+    device: &CreateResponse,
+) -> Result<Approval> {
     let deadline = std::time::Instant::now()
         .checked_add(Duration::from_secs(device.expires_in))
         .context("enrollment expiry is outside the supported time range")?;
     let poll_every = Duration::from_secs(device.interval.clamp(1, 60));
-    let approval = loop {
+    loop {
         // A transient network error must not throw away the generated key
         // (and with it an approval the admin may be about to give).
         let response = match client
@@ -128,31 +167,40 @@ pub async fn run(mut options: Options) -> Result<()> {
             }
             Err(error) => return Err(error).context("failed to poll enrollment"),
         };
-        let status: PollResponse = check_response(response).await?.json().await?;
-        match status.status.as_str() {
-            "authorization_pending" => {
+        let status: PollStatus = check_response(response)
+            .await?
+            .json()
+            .await
+            .context("invalid enrollment status response")?;
+        match status {
+            PollStatus::AuthorizationPending => {
                 if std::time::Instant::now() >= deadline {
                     bail!("enrollment expired");
                 }
                 sleep(poll_every).await;
             }
-            "approved" => {
-                break status
-                    .approval
-                    .context("approval is missing host_id, control_plane_url or certificates")?;
-            }
-            "access_denied" => bail!("the enrollment request was denied"),
-            "expired_token" => bail!("enrollment expired"),
-            other => bail!("controller returned unknown enrollment status `{other}`"),
+            PollStatus::Approved(approval) => return Ok(approval),
+            PollStatus::AccessDenied => bail!("the enrollment request was denied"),
+            PollStatus::ExpiredToken => bail!("enrollment expired"),
+            PollStatus::Unknown => bail!("controller returned an unknown enrollment status"),
         }
-    };
+    }
+}
 
-    check_approval(&approval, &key_pair)?;
+/// Check the approval, save it with our key, and restart the agent so it
+/// connects out.
+fn persist_and_restart(
+    options: &Options,
+    dashboard_url: String,
+    approval: &Approval,
+    key_pair: &KeyPair,
+) -> Result<()> {
+    check_approval(approval, key_pair)?;
     let enrollment = Enrollment::save(
         &options.enrollment_dir,
         ControllerRecord {
-            host_id: approval.host_id,
-            control_plane_url: approval.control_plane_url,
+            host_id: approval.host_id.clone(),
+            control_plane_url: approval.control_plane_url.clone(),
             dashboard_url,
         },
         Credentials {

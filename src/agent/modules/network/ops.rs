@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::agent::host_command::run;
+use crate::agent::host_command::HostCommand;
 use crate::agent::selinux::restorecon;
 use crate::prelude::*;
 use crate::types::{
@@ -23,9 +23,8 @@ pub(super) fn scan_wifi(interface: &str, rescan: Option<bool>) -> Result<Vec<wif
         Some(false) => "no",
         None => "auto",
     };
-    let result = run(
-        "nmcli",
-        [
+    let result = HostCommand::new("nmcli")
+        .args([
             "--terse",
             "--escape",
             "yes",
@@ -38,8 +37,8 @@ pub(super) fn scan_wifi(interface: &str, rescan: Option<bool>) -> Result<Vec<wif
             rescan,
             "ifname",
             interface,
-        ],
-    )?;
+        ])
+        .run()?;
     Ok(wifi::parse_scan(&result.stdout))
 }
 

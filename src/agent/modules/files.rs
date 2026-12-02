@@ -9,17 +9,15 @@
 
 use serde_json::json;
 
-use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
-use crate::agent::modules::Mod;
 use crate::agent::selinux::relabel_written;
 use crate::agent::tree::{read_text, write_text};
-use crate::prelude::*;
+use crate::{actions, module_impl};
 
 use crate::types::{FileReadRequest, FileWriteRequest};
 
 /// Marker type for the files module. Stateless; all behavior lives in the
-/// [`Mod`] impl and the static [`INFO`] descriptor.
+/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct FilesModule;
 
@@ -32,15 +30,7 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["write"],
 };
 
-impl Mod for FilesModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(FilesModule, INFO, Action);
 
 actions!(Action [payload user] => {
     Read: FileReadRequest => {
@@ -58,6 +48,7 @@ actions!(Action [payload user] => {
 mod tests {
     use super::*;
     use crate::agent::modules::Act;
+    use crate::prelude::fs;
     use crate::types::SelinuxOptions;
 
     #[test]

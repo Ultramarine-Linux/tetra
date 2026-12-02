@@ -43,11 +43,10 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
-use crate::agent::host_command::{CommandResult, run_for};
+use crate::agent::host_command::{CommandResult, HostCommand};
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::types::{
     DryRunRequest, NetworkConfigRequest, NetworkConfigureRequest, NetworkConfirmRequest,
@@ -145,9 +144,12 @@ enum InterfaceKind {
 /// [`NetworkHost`] backed by `ip`, `nmcli`, and `restorecon`.
 struct NetworkManagerHost;
 
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     Interfaces => {
-        let addresses = run_for(&INFO, "interfaces", user, "ip", ["-json", "addr", "show"], false)
+        let addresses = HostCommand::new("ip")
+            .args(["-json", "addr", "show"])
+            .for_action(&INFO, action, user)
+            .run()
             .ok()
             .and_then(|result: CommandResult| serde_json::from_str(&result.stdout).ok())
             .map_or_default(|data: Value| parse_ip_addr_json(&data));
@@ -161,15 +163,20 @@ actions!(Action [payload user] => {
             keyfile::validate_interface(interface)?;
         }
         let args = payload.ip_args();
-        let mut response = run_for(&INFO, "status", user, "ip", &args, false)?.into_json_stdout()?;
+        let mut response = HostCommand::new("ip")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .run()?
+            .into_json_stdout()?;
         response["addresses"] = serde_json::to_value(parse_ip_addr_json(&response["data"]))?;
         Ok(response)
     },
     Dns => Ok(json!({ "resolv_conf": read_optional("/etc/resolv.conf") })),
-    Routes => run_for(
-        &INFO, "routes", user,
-        "ip", ["-json", "route", "show"], false,
-    )?.into_json_stdout(),
+    Routes => HostCommand::new("ip")
+        .args(["-json", "route", "show"])
+        .for_action(&INFO, action, user)
+        .run()?
+        .into_json_stdout(),
     Configure: NetworkConfigureRequest => {
         configure(
             &payload,
@@ -188,10 +195,12 @@ actions!(Action [payload user] => {
         set_config(&payload, Path::new(SYSTEM_CONNECTIONS_DIR))
     },
     Reload: DryRunRequest => {
-        Ok(run_for(
-            &INFO, "reload", user,
-            "systemctl", ["reload-or-restart", "NetworkManager.service"], payload.dry_run,
-        )?.into_json())
+        Ok(HostCommand::new("systemctl")
+            .args(["reload-or-restart", "NetworkManager.service"])
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     ScanWifi: NetworkScanWifiRequest => {
         Ok(json!({ "networks": scan_wifi(&payload.interface, payload.rescan)? }))
@@ -207,12 +216,4 @@ actions!(Action [payload user] => {
     },
 });
 
-impl Mod for NetworkModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(NetworkModule, INFO, Action);

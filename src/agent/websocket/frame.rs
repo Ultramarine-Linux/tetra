@@ -1,7 +1,7 @@
 //! Encoding and decoding the frames the dashboard and agent exchange.
 
 use super::connection::dispatch_with_keepalive;
-use super::{Remote, TransportFrame};
+use super::{LoggedCommand, Remote, TransportFrame};
 use crate::agent::queue::{DispatchQueue, QueueError};
 use crate::auth::authz::Principal;
 use anyhow::{Context as _, Result, bail};
@@ -21,6 +21,18 @@ impl TransportFrame {
             .send(Message::Text(text.into()))
             .await
             .context("failed to send websocket frame")
+    }
+
+    async fn send_error<S>(socket: &mut S, error: impl Into<String>) -> Result<()>
+    where
+        S: SinkExt<Message> + Unpin,
+        <S as futures_util::Sink<Message>>::Error: std::error::Error + Send + Sync + 'static,
+    {
+        Self::Error {
+            error: error.into(),
+        }
+        .send(socket)
+        .await
     }
 
     /// Dispatch one received frame. `Command` frames are authorized as the
@@ -43,39 +55,28 @@ impl TransportFrame {
             Self::Command { command }
                 if !Principal::RemoteController.allows(&command.module, &command.action) =>
             {
-                Self::Error {
-                    error: format!("{}.{} is not allowed", command.module, command.action),
-                }
-                .send(socket)
-                .await?;
+                let error = format!("{}.{} is not allowed", command.module, command.action);
+                Self::send_error(socket, error).await?;
             }
             Self::Command { mut command } => {
                 // `user` is for transports that authenticated a host user;
                 // the controller cannot pick one (or put it in the log).
                 command.user = None;
-                // The action log only needs the envelope; don't deep-copy a
-                // (possibly multi-megabyte) payload for it.
-                let payload = std::mem::take(&mut command.payload);
-                let logged = command.clone();
-                command.payload = payload;
+                let logged = LoggedCommand::of(&command);
                 match dispatch_with_keepalive(socket, queue, command).await? {
                     Ok(response) => {
-                        remote.record(&logged, &response);
+                        remote.record(logged, &response);
                         Self::Response { response }.send(socket).await?;
                     }
                     Err(QueueError::Full) => {
-                        Self::Error {
-                            error: "Tetra command queue is full; retry after backoff".into(),
-                        }
-                        .send(socket)
+                        Self::send_error(
+                            socket,
+                            "Tetra command queue is full; retry after backoff",
+                        )
                         .await?;
                     }
                     Err(QueueError::Closed) => {
-                        Self::Error {
-                            error: "Tetra command queue is unavailable".into(),
-                        }
-                        .send(socket)
-                        .await?;
+                        Self::send_error(socket, "Tetra command queue is unavailable").await?;
                         bail!("dispatch queue closed")
                     }
                 }
@@ -90,11 +91,7 @@ impl TransportFrame {
             | Self::Renew { .. }
             | Self::Renewed { .. }
             | Self::RenewFailed { .. } => {
-                Self::Error {
-                    error: "unsupported frame from control plane".into(),
-                }
-                .send(socket)
-                .await?;
+                Self::send_error(socket, "unsupported frame from control plane").await?;
             }
         }
 

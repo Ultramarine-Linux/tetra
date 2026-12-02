@@ -18,6 +18,7 @@ tetra/
 │   ├── auth/             # Login, sessions, authorization (see auth-protocol.md)
 │   │   ├── service/      # AuthService: every local-socket operation (one file per area; shell_ops.rs: shell.ticket)
 │   │   ├── api.rs        # Request/response/error types
+│   │   ├── op.rs         # Op: every socket operation, with its audit, setup and token rules
 │   │   ├── accounts.rs   # Login eligibility and admin groups
 │   │   ├── pam.rs        # PAM password verification
 │   │   ├── totp.rs, recovery.rs, passkey.rs  # Second factor and passkeys
@@ -217,15 +218,15 @@ for `list`/`status` in apps scope) overrides `default_run_as` to
 ### Adding a new module
 
 1. Create `src/agent/modules/my_module.rs`.
-2. Implement `Mod` and declare the actions with `actions!`:
+2. Declare the actions with `actions!` and implement `Mod` with `module_impl!`:
 
 ```rust
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional, run_for};
-use crate::agent::modules::Mod;
+use crate::agent::host_command::HostCommand;
+use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
 #[derive(Clone, Copy, Debug)]
 pub struct MyModule;
@@ -239,26 +240,25 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["do_something"],
 };
 
-impl Mod for MyModule {
-    fn info(&self) -> ModuleInfo { INFO }
+// `info` returns `INFO` and `handle` dispatches to `Action`. Other `Mod`
+// methods (like `default_run_as`) go after a `;`.
+module_impl!(MyModule, INFO, Action);
 
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
-
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     // No payload: accepts any object, or `null`.
     Status => Ok(json!({ "ok": true })),
-    // Inline payload struct; `payload` and `user` are in scope.
+    // Inline payload struct. `payload`, `user` and `action` (the action's
+    // own name, here "do_something") are in scope.
     DoSomething {
         name: String,
         #[serde(default)]
         dry_run: bool,
-    } => Ok(run_for(
-        &INFO, "do_something", user,
-        "my-tool", ["apply", positional("name", &payload.name)?], payload.dry_run,
-    )?.into_json()),
+    } => Ok(HostCommand::new("my-tool")
+        .args(["apply", positional("name", &payload.name)?])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json()),
     // Or a named payload type: `Read: ReadRequest => { ... }`.
 });
 ```
@@ -266,9 +266,11 @@ actions!(Action [payload user] => {
    `actions!` generates one `Deserialize` struct per action and an enum whose
    variants are the actions in snake case. `Action::from_payload` reads an
    omitted payload (`null`) as `{}`, so actions whose fields all have defaults
-   accept it, and unknown actions fail with a serde error. A module whose
-   handlers need state (`updates` and `remote_access` carry their paths)
-   writes the enum by hand and calls `module_support::parse_action`.
+   accept it, and unknown actions fail with a serde error. `Action::NAMES`
+   lists the action names, and a test in `modules/mod.rs` checks them against
+   every registered module's `INFO.actions`. A module whose handlers need
+   state (`updates` and `remote_access` carry their paths) writes the enum by
+   hand, calls `module_support::parse_action`, and implements `Mod` itself.
 
 3. Add the module to the `modules![...]` list in `src/agent/modules/mod.rs`, as
    `file_name: "cargo-feature" => TypeName`. The macro declares the
@@ -306,15 +308,17 @@ depend on one serde schema.
 
 ### Shared helpers (`module_support`)
 
-- `run` / `run_dry` / `run_for` — run a host command through
-  `run_command_output_as`: `run_dry(program, args, dry_run)` previews it when
-  `dry_run` is set, and `run_for(&INFO, action, user, program, args, dry_run)`
-  runs unprivileged actions as `user` (privileged ones as root). They return a
-  `CommandResult`; `into_json()` turns it into the response object
-  (`command`, `status`, `stdout`, `stderr`, `dry_run`), and
-  `into_json_stdout()` also parses stdout into `data`. Commands time out after
-  `COMMAND_TIMEOUT` (15 minutes).
-- `run_command_with_input` — feed a secret on stdin instead of the command line.
+- `HostCommand` — run a host command:
+  `HostCommand::new(program).args(..).run()`. `.dry_run(dry_run)` only plans
+  it, `.as_user(user)` runs it through `runuser`, and
+  `.for_action(&INFO, action, user)` runs unprivileged actions as `user`
+  (privileged ones as root). `.stdin(secret, display)` feeds a secret on stdin
+  instead of the command line, with `display` standing in for the command.
+  `run` returns a `CommandResult`; `into_json()` turns it into the response
+  object (`command`, `status`, `stdout`, `stderr`, `dry_run`),
+  `into_json_with(key, parse)` adds `parse(stdout)` under `key`, and
+  `into_json_stdout()` parses stdout as JSON into `data`. Commands time out
+  after `COMMAND_TIMEOUT` (15 minutes).
 - `positional` — refuse an empty payload value, or one starting with `-`,
   before it becomes a positional argument (so `podman rm -a` cannot happen).
 - `option_arg` — append `--flag value` when an optional value is set.
@@ -367,7 +371,7 @@ token, and `auth::AuthService` authenticates and authorizes it. See
 Tetra dials out to a control plane over WSS using mTLS. This avoids
 firewall/NAT issues because the connection is outbound. `control_plane_url`
 must be `wss://`, and the client certificate, client key and server CA are all
-required (`TransportConfig::wss_url`). The session is gated by
+required (`TransportConfig::endpoint`). The session is gated by
 `remote.enabled` in `/etc/tetra/tetra.json` (default `false`). `agent-serve`
 re-reads the file on `SIGHUP`, starts the session when the gate opens and drops
 it when the gate closes. `agent-connect` runs the session standalone under the

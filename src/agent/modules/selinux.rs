@@ -15,11 +15,10 @@
 use itertools::Itertools;
 use serde_json::json;
 
-use crate::actions;
-use crate::agent::host_command::{NO_ARGS, run_for};
+use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
-use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::{actions, module_impl};
 
 /// SELinux module entry point registered under feature `selinux`.
 ///
@@ -55,27 +54,21 @@ const INFO: ModuleInfo = ModuleInfo {
     ],
 };
 
-actions!(Action [payload user] => {
+actions!(Action [payload user action] => {
     Status => {
-        let result = run_for(&INFO, "status", user, "sestatus", NO_ARGS, false)?;
-        Ok(json!({
-            "command": result.command, "status": result.status, "stdout": result.stdout, "stderr": result.stderr, "dry_run": result.dry_run,
-            "selinux": parse_sestatus(&result.stdout),
-        }))
+        let result = HostCommand::new("sestatus").for_action(&INFO, action, user).run()?;
+        Ok(result.into_json_with("selinux", parse_sestatus))
     },
     Enforce => {
-        let result = run_for(&INFO, "enforce", user, "getenforce", NO_ARGS, false)?;
-        Ok(json!({
-            "command": result.command, "status": result.status, "stdout": result.stdout, "stderr": result.stderr, "dry_run": result.dry_run,
-            "mode": result.stdout.trim(),
-        }))
+        let result = HostCommand::new("getenforce").for_action(&INFO, action, user).run()?;
+        Ok(result.into_json_with("mode", |stdout| stdout.trim().to_owned()))
     },
     Booleans => {
-        let result = run_for(&INFO, "booleans", user, "getsebool", ["-a"], false)?;
-        Ok(json!({
-            "command": result.command, "status": result.status, "stdout": result.stdout, "stderr": result.stderr, "dry_run": result.dry_run,
-            "booleans": parse_getsebool(&result.stdout),
-        }))
+        let result = HostCommand::new("getsebool")
+            .args(["-a"])
+            .for_action(&INFO, action, user)
+            .run()?;
+        Ok(result.into_json_with("booleans", parse_getsebool))
     },
     SetBoolean {
         name: String,
@@ -92,46 +85,51 @@ actions!(Action [payload user] => {
         positional("name", &payload.name)?;
         args.push(payload.name);
         args.push(boolean_value(payload.value).to_owned());
-        Ok(run_for(&INFO, "set_boolean", user, "setsebool", &args, payload.dry_run)?.into_json())
+        Ok(HostCommand::new("setsebool")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
     FileContexts => {
-        let result = run_for(&INFO, "file_contexts", user, "semanage", ["fcontext", "-l"], false)?;
-        Ok(json!({
-            "command": result.command, "status": result.status, "stdout": result.stdout, "stderr": result.stderr, "dry_run": result.dry_run,
-            "file_contexts": parse_semanage_fcontext(&result.stdout),
-        }))
+        let result = HostCommand::new("semanage")
+            .args(["fcontext", "-l"])
+            .for_action(&INFO, action, user)
+            .run()?;
+        Ok(result.into_json_with("file_contexts", parse_semanage_fcontext))
     },
     AddFileContext {
         path_pattern: String,
         context_type: String,
         #[serde(default)]
         dry_run: bool,
-    } => Ok(run_for(
-        &INFO, "add_file_context", user,
-        "semanage",
-        [
+    } => Ok(HostCommand::new("semanage")
+        .args([
             "fcontext",
             "-a",
             "-t",
             positional("context_type", &payload.context_type)?,
             positional("path_pattern", &payload.path_pattern)?,
-        ],
-        payload.dry_run,
-    )?.into_json()),
+        ])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json()),
     DeleteFileContext {
         path_pattern: String,
         #[serde(default)]
         dry_run: bool,
-    } => Ok(run_for(
-        &INFO, "delete_file_context", user,
-        "semanage",
-        [
+    } => Ok(HostCommand::new("semanage")
+        .args([
             "fcontext",
             "-d",
             positional("path_pattern", &payload.path_pattern)?,
-        ],
-        payload.dry_run,
-    )?.into_json()),
+        ])
+        .for_action(&INFO, action, user)
+        .dry_run(payload.dry_run)
+        .run()?
+        .into_json()),
     RestoreContext {
         path: String,
         #[serde(default)]
@@ -142,22 +140,16 @@ actions!(Action [payload user] => {
         let mut args = Vec::new();
         args.extend(payload.recursive.then_some("-R"));
         args.extend(["-v", positional("path", &payload.path)?]);
-        Ok(run_for(
-            &INFO, "restore_context", user,
-            "restorecon", &args, payload.dry_run,
-        )?.into_json())
+        Ok(HostCommand::new("restorecon")
+            .args(&args)
+            .for_action(&INFO, action, user)
+            .dry_run(payload.dry_run)
+            .run()?
+            .into_json())
     },
 });
 
-impl Mod for SelinuxModule {
-    fn info(&self) -> ModuleInfo {
-        INFO
-    }
-
-    fn handle(&self, action: &str, payload: Value, user: Option<&str>) -> Result<Value> {
-        Action::from_payload(action, payload)?.handle(user)
-    }
-}
+module_impl!(SelinuxModule, INFO, Action);
 
 const fn default_persistent() -> bool {
     true
