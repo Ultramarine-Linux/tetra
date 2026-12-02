@@ -4,7 +4,7 @@
 //! controller), so the dashboard can show a remote action log.
 //!
 //! Written to `/var/lib/tetra/audit/actions.jsonl` (root-only). When the file
-//! passes [`MAX_BYTES`] it is rotated to `actions.jsonl.1`, keeping one old
+//! passes `MAX_BYTES` it is rotated to `actions.jsonl.1`, keeping one old
 //! generation. Payloads are never logged; they may contain secrets.
 
 use std::{

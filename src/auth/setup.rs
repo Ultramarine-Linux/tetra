@@ -14,16 +14,16 @@
 //! put in the SSH banner. The daemon republishes after a rotation and removes
 //! both files when setup completes.
 //!
-//! Wrong codes are rate-limited: after [`FREE_ATTEMPTS`] failures each attempt
-//! waits twice as long as the last (capped at [`MAX_BACKOFF`] seconds), and
-//! after [`ROTATE_AFTER`] failures the code is replaced. The failure count is
+//! Wrong codes are rate-limited: after `FREE_ATTEMPTS` failures each attempt
+//! waits twice as long as the last (capped at `MAX_BACKOFF` seconds), and
+//! after `ROTATE_AFTER` failures the code is replaced. The failure count is
 //! stored, so restarting Tetra does not reset it. This global counter is what
 //! stops guessing from many addresses.
 //!
 //! In front of it, [`AddressThrottle`] slows down one noisy browser address
 //! (as reported by the OOBE in `remote_addr`) much sooner and harder: after
-//! [`ADDRESS_FREE_ATTEMPTS`] failures its waits start at
-//! [`ADDRESS_BASE_BACKOFF`] seconds and double up to [`ADDRESS_MAX_BACKOFF`].
+//! `ADDRESS_FREE_ATTEMPTS` failures its waits start at
+//! `ADDRESS_BASE_BACKOFF` seconds and double up to `ADDRESS_MAX_BACKOFF`.
 //! Attempts it refuses never reach the global counter, so a single address
 //! needs hours rather than minutes to force a rotation that the console then
 //! has to catch up with. It cannot stop many addresses, or a client that

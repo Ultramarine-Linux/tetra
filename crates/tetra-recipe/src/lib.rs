@@ -272,7 +272,7 @@ pub struct Resource {
     /// is a key in the in-memory template bundle.
     pub template: String,
     /// Optional predicate controlling whether this resource is rendered.
-    /// Uses the tiny DSL parsed by [`condition_matches`].
+    /// Uses the tiny DSL parsed by `condition_matches`.
     #[serde(default)]
     pub condition: Option<String>,
     /// Other resource filenames this one conceptually depends on. Declared

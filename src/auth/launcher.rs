@@ -2,7 +2,7 @@
 //! page, stored in `/var/lib/tetra/launcher.json`.
 //!
 //! An entry has a name, an optional icon, a URL and a [`Visibility`]. Every
-//! read goes through the same rule ([`Entry::visible_to`]), so `launcher.list`,
+//! read goes through the same rule (`Entry::visible_to`), so `launcher.list`,
 //! `launcher.get` and `launcher.can_access` always agree. Non-administrators
 //! only ever get an entry's id, name, icon and URL.
 //!

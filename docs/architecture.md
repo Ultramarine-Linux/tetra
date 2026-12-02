@@ -564,9 +564,10 @@ content.
   `PtySpawner` (`agent::shell::pty::FakeSpawner`); the real systemd shell
   test is `#[ignore]`d (it needs root:
   `sudo TETRA_TEST_SHELL_USER=alice cargo test -- --ignored real_systemd`).
-- Integration tests in `tests/` use the fakes in `tetra::auth::testing` (the
-  `testing` feature, enabled for them through `dev-dependencies`), with shared
-  helpers in `tests/common/mod.rs`:
+- Integration tests live in `tests/`. The auth tests use the fakes in
+  `tetra::auth::testing` (the `testing` feature, enabled for them through
+  `dev-dependencies`) and share the helpers in `tests/common/mod.rs`, which
+  only cover auth:
   - `agent_dispatcher.rs` — dispatcher and queue routing, `capabilities`/`plan`, module actions (mostly dry runs and temp directories).
   - `auth_login.rs` — password, TOTP, recovery codes and sessions.
   - `auth_passkeys.rs` — passkey registration and login, passkey availability.
@@ -576,6 +577,8 @@ content.
   - `auth_oobe.rs` — the OOBE flow: setup allowlist, `access.set`, throttle, handoff.
   - `auth_shell.rs` — web shell tickets: single use, expiry, binding to the session and account, the session checks of a running shell.
   - `remote_enrollment.rs` — `tetra enroll`/`unenroll`, the mTLS session and certificate renewal, against an in-process controller (runs the real binary).
+  - `recipe_verification.rs` — recipe source digests and image pinning, kube YAML and `Exec` checks, verification before anything is written, provenance in the manifest.
+  - `packaging_content.rs` — the packaged tmpfiles and PAM files match what the agent expects.
 - The `agent-dispatch` CLI is the easiest way to exercise a module manually:
 
 ```sh

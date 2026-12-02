@@ -208,7 +208,7 @@ fn env_var(key: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DnsValue {
     /// A secret: Caddy's runtime placeholder for this environment variable
-    /// (see [`env_var`]), never the credential.
+    /// (see `env_var`), never the credential.
     Env(String),
     /// A setting, written literally (quoted).
     Literal(String),
