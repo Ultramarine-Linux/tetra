@@ -1,20 +1,3 @@
-//! The session protocol local clients speak over the Unix socket and the
-//! development loopback TCP listener.
-//!
-//! The dashboard and the OOBE send JSON frames over a WebSocket, and every
-//! request carries a Tetra-issued session token. Documented in
-//! `docs/auth-protocol.md`. The transport decides which client a connection
-//! is: the Unix socket from its peer credentials ([`super::peer`]), the
-//! development TCP listener from its `--client` flag.
-//!
-//! Tetra sends `hello` first. The client then sends `request` frames and gets
-//! one `response` per request, matched by `id`. Requests run concurrently, so
-//! one slow PAM check does not hold up other users of a shared connection;
-//! responses may arrive out of order.
-//!
-//! A connection whose first request is `shell.open` becomes a web shell
-//! instead ([`super::shell`]) and carries nothing else.
-
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -44,13 +27,9 @@ use crate::auth::{
 
 use super::shell::{ShellServer, is_shell_open};
 
-/// How long a client may take to finish the WebSocket handshake.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Server-side WebSocket limits for Tetra's listeners: a message or frame a
-/// client sends (file writes included) is at most
-/// [`MAX_READ`](super::tree::MAX_READ). Tungstenite's default is 64 MiB, per
-/// in-flight request.
+// tungstenite's default is 64 MiB per in-flight request, way too much
 pub(crate) fn websocket_config() -> WebSocketConfig {
     let max = usize::try_from(super::tree::MAX_READ).unwrap_or(usize::MAX);
     WebSocketConfig::default()
@@ -58,18 +37,13 @@ pub(crate) fn websocket_config() -> WebSocketConfig {
         .max_frame_size(Some(max))
 }
 
-/// Whether a handshake's `Origin` header matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origins {
-    /// The Unix socket: peers are identified by their credentials.
     Any,
-    /// Loopback TCP: refuse handshakes from web pages.
     RefuseBrowsers,
 }
 
 impl Origins {
-    /// The handshake callback enforcing this policy.
-    // The callback's types are tungstenite's; its error is an HTTP response.
     #[allow(clippy::result_large_err)]
     fn checker(
         self,
@@ -88,7 +62,8 @@ impl Origins {
     }
 }
 
-/// Requests one connection may have in flight.
+// requests run concurrently so one slow PAM check doesn't hold up everyone
+// else on a shared connection
 const MAX_IN_FLIGHT: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,7 +77,6 @@ pub enum ServerFrame {
         passkeys_available: bool,
     },
     Response(Response),
-    /// A frame that could not be parsed, or a refused connection.
     Error {
         error: ApiError,
     },
@@ -114,19 +88,14 @@ pub enum ClientFrame {
     Request(Request),
 }
 
-/// Everything a local connection needs.
 #[derive(Clone)]
 pub struct LocalServer {
     pub auth: AuthService,
     pub host_fingerprint: String,
-    /// Web shells, for connections that start with `shell.open`.
     pub shells: ShellServer,
 }
 
 impl LocalServer {
-    /// Serve one connection from `client` until it disconnects. `None` is a
-    /// peer that is neither the dashboard nor the OOBE: it gets an `error`
-    /// frame and is closed. Errors are logged, not returned.
     pub async fn handle<S>(self, stream: S, client: Option<ClientKind>, peer: String)
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -134,11 +103,9 @@ impl LocalServer {
         self.handle_with(stream, client, peer, Origins::Any).await;
     }
 
-    /// [`handle`](Self::handle) for a listener any local process can reach
-    /// (the development TCP listener): a handshake that carries an `Origin`
-    /// header comes from a web page, which browsers let connect to any
-    /// WebSocket, so it is refused. The dashboard and OOBE backends send no
-    /// `Origin`.
+    // browsers let any web page open a websocket to anything, so a handshake
+    // with an Origin header is a web page and gets refused. the dashboard and
+    // OOBE backends don't send one
     pub async fn handle_refusing_browsers<S>(
         self,
         stream: S,
@@ -199,9 +166,6 @@ impl LocalServer {
         })?)
         .await?;
 
-        // The first request decides what the connection is: `shell.open`
-        // turns it into a shell stream, anything else makes it a request
-        // connection for good.
         let mut first = None;
         while let Some(message) = source.next().await {
             match message? {
@@ -272,7 +236,6 @@ impl LocalServer {
     }
 }
 
-/// A client frame from a text or binary message.
 fn parse(message: &Message) -> serde_json::Result<ClientFrame> {
     match message {
         Message::Text(text) => serde_json::from_str(text),

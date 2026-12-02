@@ -1,5 +1,3 @@
-//! What every request goes through: who is calling and what they may do.
-
 use super::Caller;
 use crate::auth::{
     api::ApiError,
@@ -28,7 +26,6 @@ impl Caller {
         }
     }
 
-    /// Check `module.action` against the authorization table.
     pub(super) fn authorize(&self, module: &str, action: &str) -> Result<(), ApiError> {
         if self.principal.allows(module, action) {
             return Ok(());
@@ -43,7 +40,6 @@ impl Caller {
         Err(ApiError::forbidden(reason))
     }
 
-    /// The caller as a launcher viewer, after checking `launcher.action`.
     pub(super) fn viewer(&self, action: &str) -> Result<Viewer<'_>, ApiError> {
         self.authorize("launcher", action)?;
         let (_, username) = self.user()?;

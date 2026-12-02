@@ -1,6 +1,3 @@
-//! Running host commands: timeouts, `runuser` impersonation, dry runs, and
-//! the systemd drop-ins modules install.
-
 use crate::prelude::*;
 use std::process::Command;
 
@@ -8,18 +5,13 @@ use serde_json::json;
 
 use super::module_support::ModuleInfo;
 
-/// Whether [`HostCommand::as_user`] can switch users with `runuser`.
 pub const RUNUSER_SUPPORT: bool = cfg!(target_os = "linux");
 
-/// Upper bound for one host command.
-///
-/// The dispatch queue runs one command at a time, so a hung child (a `systemctl` job, `virsh`, `podman`) would stall
-/// every transport. Generous enough for an image pull during `systemctl start`.
+// the queue runs one command at a time, so a hung child (systemctl, virsh,
+// podman) would stall every transport. generous enough for an image pull
+// during systemctl start
 pub const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(15);
 
-/// The result of running (or dry-running) a host command. Serialized as JSON
-/// by [`HostCommand::run`]'s callers and returned to the dashboard so the UI can
-/// show what actually ran, not just the final value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandResult {
     pub command: String,
@@ -29,15 +21,6 @@ pub struct CommandResult {
     pub dry_run: bool,
 }
 
-/// A host command to run, built up and then [`run`](Self::run):
-///
-/// ```ignore
-/// HostCommand::new("systemctl").args(["restart", unit]).dry_run(dry_run).run()?
-/// ```
-///
-/// It runs as Tetra's own user unless [`as_user`](Self::as_user) (or
-/// [`for_action`](Self::for_action)) names another one, and is only planned
-/// in a [`dry_run`](Self::dry_run).
 #[must_use]
 pub struct HostCommand<'a> {
     program: &'a str,
@@ -47,26 +30,19 @@ pub struct HostCommand<'a> {
     stdin: Option<Stdin<'a>>,
 }
 
-/// Input for [`HostCommand::stdin`], and what stands in for the command line.
 struct Stdin<'a> {
     input: &'a [u8],
     display: String,
 }
 
-/// Runs a program with arguments, for [`Commands`].
 type Runner<'a> = dyn FnMut(&str, &[&str]) -> Result<CommandResult> + 'a;
 
-/// The commands one action runs (or plans, in a dry run), in order, for its
-/// response: each as its [`CommandResult`], or `{command, error}` when it
-/// failed.
 pub struct Commands<'a> {
     dry_run: bool,
     runner: Box<Runner<'a>>,
-    /// What ran so far.
     pub done: Vec<Value>,
 }
 
-/// Append `flag value` to `args` when `value` is set.
 pub fn option_arg(args: &mut Vec<String>, flag: &str, value: Option<String>) {
     if let Some(value) = value {
         args.extend([flag.to_owned(), value]);
@@ -74,14 +50,11 @@ pub fn option_arg(args: &mut Vec<String>, flag: &str, value: Option<String>) {
 }
 
 impl CommandResult {
-    /// The result as JSON: `command`, `status`, `stdout`, `stderr` and
-    /// `dry_run`.
     #[must_use]
     pub fn into_json(self) -> Value {
         json!(self)
     }
 
-    /// [`into_json`](Self::into_json), plus `parse(stdout)` in `key`.
     #[must_use]
     pub fn into_json_with<T, F>(self, key: &str, parse: F) -> Value
     where
@@ -94,10 +67,6 @@ impl CommandResult {
         json
     }
 
-    /// [`into_json`](Self::into_json), plus stdout parsed as JSON in `data`.
-    ///
-    /// # Errors
-    /// Fails when stdout is not JSON, as it is not in a dry run.
     pub fn into_json_stdout(self) -> Result<Value> {
         let data: Value =
             serde_json::from_str(&self.stdout).context("failed to parse command stdout as JSON")?;
@@ -132,10 +101,9 @@ impl CommandResult {
     }
 }
 
-/// `command.output()` with `input` on its stdin (or none), killing the
-/// child's process group after [`COMMAND_TIMEOUT`]. Also returns whether
-/// all of `input` was written: a command that exits without reading it
-/// closes the pipe, and its status says more than the failed write.
+// also returns whether all of input got written. a command that exits
+// without reading it closes the pipe, and its status says more than the
+// failed write
 pub(crate) fn output_with_timeout(
     command: &mut Command,
     input: Option<&[u8]>,
@@ -198,7 +166,7 @@ fn output_with_deadline(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // Its own group, so the kill also reaches the program under `runuser`.
+        // own process group so the kill also reaches the program under runuser
         .process_group(0)
         .spawn()?;
     let stdout = drain(
@@ -213,8 +181,8 @@ fn output_with_deadline(
             .take()
             .ok_or_else(|| io::Error::other("no stderr"))?,
     );
-    // From a thread of its own, so a child that writes before it reads
-    // cannot deadlock against us.
+    // write from its own thread so a child that writes before it reads can't
+    // deadlock against us
     let writer = match (input, child.stdin.take()) {
         (Some(input), Some(mut stdin)) => {
             let input = input.to_vec();
@@ -226,8 +194,8 @@ fn output_with_deadline(
     let waiter = background(move || child.wait());
     let result = (|| {
         let status = receive(&waiter, deadline)?;
-        // The deadline covers pipe completion too: descendants can retain
-        // any of these descriptors after the direct child has exited.
+        // the deadline covers the pipes too since descendants can hold them open
+        // after the direct child exits
         let stdout = receive(&stdout, deadline)?;
         let stderr = receive(&stderr, deadline)?;
         let written = writer
@@ -252,8 +220,8 @@ fn output_with_deadline(
         kill_command_group(pid);
         // reaps the child, or returns at once if the waiter already did
         waiter.recv().ok();
-        // Do not join pipe workers: even a descendant that escaped the group
-        // must not prevent the dispatch worker from returning.
+        // don't join the pipe workers. a descendant that escaped the group still
+        // can't keep the dispatch worker from returning
     }
     result.map_err(|error: io::Error| {
         if error.kind() == io::ErrorKind::TimedOut {
@@ -285,33 +253,23 @@ impl<'a> HostCommand<'a> {
         self
     }
 
-    /// Run as `user` through `runuser`, when Tetra runs as root, with
-    /// `XDG_RUNTIME_DIR=/run/user/<uid>` when that directory exists (rootless
-    /// Podman and `systemctl --user` need it, and the lingering
-    /// `ultramarine-apps` account always has one). `None` runs as Tetra's
-    /// own user.
     pub const fn as_user(mut self, user: Option<&'a str>) -> Self {
         self.user = user;
         self
     }
 
-    /// Run as `user` for a module's `action`, unless the action is
-    /// privileged ([`ModuleInfo::effective_user`]).
     pub fn for_action(self, info: &ModuleInfo, action: &str, user: Option<&'a str>) -> Self {
         self.as_user(info.effective_user(action, user))
     }
 
-    /// Only plan the command when `dry_run` is set.
     pub const fn dry_run(mut self, dry_run: bool) -> Self {
         self.dry_run = dry_run;
         self
     }
 
-    /// Write `input` to the command's stdin.
-    ///
-    /// For a secret that must not appear on a command line, where any local
-    /// user can read it. `display` stands in for the command in the result
-    /// and in errors, so it must not contain the secret either.
+    // for secrets that can't go on the command line (any local user can read
+    // it). display stands in for the command in results and errors, so keep the
+    // secret out of that too
     pub fn stdin<S: Into<String>>(mut self, input: &'a [u8], display: S) -> Self {
         self.stdin = Some(Stdin {
             input,
@@ -320,9 +278,6 @@ impl<'a> HostCommand<'a> {
         self
     }
 
-    /// # Errors
-    /// Fails when the command cannot start, times out, or exits with a
-    /// non-zero status, or when its stdin input cannot be written.
     pub fn run(self) -> Result<CommandResult> {
         let mut command = self.command();
         let (input, display) = match self.stdin {
@@ -344,9 +299,8 @@ impl<'a> HostCommand<'a> {
             Some(user) if RUNUSER_SUPPORT && nix::unistd::geteuid().is_root() => {
                 let mut command = Command::new("runuser");
                 command.args(["-u", user, "--", self.program]);
-                // `runuser` keeps the environment, and Tetra's has no runtime
-                // directory: point rootless Podman and `systemctl --user` at
-                // the user's manager, when it runs.
+                // runuser keeps tetra's environment, which has no runtime dir, so point
+                // rootless podman and systemctl --user at the user's manager
                 if let Some(runtime_dir) = user_runtime_dir(user) {
                     command.env("XDG_RUNTIME_DIR", runtime_dir);
                 }
@@ -357,13 +311,11 @@ impl<'a> HostCommand<'a> {
     }
 }
 
-/// `/run/user/<uid>` of `user`, when it exists.
 fn user_runtime_dir(user: &str) -> Option<PathBuf> {
     let uid = nix::unistd::User::from_name(user).ok().flatten()?.uid;
     Some(super::apps_account::runtime_dir(uid.as_raw())).filter(|dir| dir.is_dir())
 }
 
-/// Whether `systemctl is-enabled` reports `unit` as `enabled`.
 #[must_use]
 pub fn unit_enabled(unit: &str) -> bool {
     HostCommand::new("systemctl")
@@ -372,18 +324,11 @@ pub fn unit_enabled(unit: &str) -> bool {
         .is_ok_and(|result| result.stdout.trim() == "enabled")
 }
 
-/// Tetra's drop-in for `unit` in `systemd_dir`
-/// (`<systemd_dir>/<unit>.d/50-tetra.conf`).
 #[must_use]
 pub fn drop_in(systemd_dir: &Path, unit: &str) -> PathBuf {
     systemd_dir.join(format!("{unit}.d")).join("50-tetra.conf")
 }
 
-/// Install the drop-in at `path` (mode `0644`) with `contents`, returning
-/// whether it changed. A dry run only compares.
-///
-/// # Errors
-/// Fails when the drop-in cannot be written.
 pub fn install_drop_in(path: &Path, contents: &str, dry_run: bool) -> Result<bool> {
     if dry_run {
         return Ok(fs::read(path).ok().as_deref() != Some(contents.as_bytes()));
@@ -391,8 +336,6 @@ pub fn install_drop_in(path: &Path, contents: &str, dry_run: bool) -> Result<boo
     crate::auth::store::replace_if_changed(path, contents.as_bytes(), 0o644)
 }
 
-/// Render a command and its args as a single space-joined display string.
-/// Used both for dry-run previews and for error messages (`` `foo bar` failed ``).
 #[must_use]
 pub fn command_display<I: IntoIterator<Item = S>, S: std::fmt::Display, P: std::fmt::Display>(
     program: P,
@@ -407,7 +350,6 @@ pub fn command_display<I: IntoIterator<Item = S>, S: std::fmt::Display, P: std::
 }
 
 impl<'a> Commands<'a> {
-    /// Run commands as Tetra's own user with [`HostCommand`].
     #[must_use]
     pub fn new(dry_run: bool) -> Self {
         Self::with_runner(dry_run, move |program, args| {
@@ -415,7 +357,6 @@ impl<'a> Commands<'a> {
         })
     }
 
-    /// Run commands with `runner` (a fake, in tests).
     pub fn with_runner<F>(dry_run: bool, runner: F) -> Self
     where
         F: FnMut(&str, &[&str]) -> Result<CommandResult> + 'a,
@@ -427,8 +368,6 @@ impl<'a> Commands<'a> {
         }
     }
 
-    /// A fake for tests: every command succeeds, except the command line
-    /// `failing`.
     #[cfg(test)]
     #[must_use]
     pub fn fake(dry_run: bool, failing: &'a str) -> Self {
@@ -450,10 +389,6 @@ impl<'a> Commands<'a> {
         self.dry_run
     }
 
-    /// Run a command and record it, failed or not.
-    ///
-    /// # Errors
-    /// Fails when the command does.
     pub fn run(&mut self, program: &str, args: &[&str]) -> Result<()> {
         let result = (self.runner)(program, args);
         self.done.push(match &result {
@@ -466,14 +401,10 @@ impl<'a> Commands<'a> {
         result.map(drop)
     }
 
-    /// Run a command whose failure does not stop the action (cleanup of
-    /// state that may not exist). Returns whether it succeeded.
     pub fn run_ignoring_failure(&mut self, program: &str, args: &[&str]) -> bool {
         self.run(program, args).is_ok()
     }
 
-    /// # Errors
-    /// Fails when the drop-in cannot be written or the reload fails.
     pub fn install_drop_in(&mut self, path: &Path, contents: &str) -> Result<bool> {
         let changed = install_drop_in(path, contents, self.dry_run)?;
         if changed {
@@ -482,8 +413,6 @@ impl<'a> Commands<'a> {
         Ok(changed)
     }
 
-    /// # Errors
-    /// Fails when the drop-in cannot be removed or the reload fails.
     pub fn remove_drop_in(&mut self, path: &Path) -> Result<bool> {
         let removed = if self.dry_run {
             path.exists()
@@ -533,7 +462,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = drop_in(dir.path(), "example.service");
         assert_eq!(path, dir.path().join("example.service.d/50-tetra.conf"));
-        // A dry run only compares.
         assert!(install_drop_in(&path, "[Service]\n", true).unwrap());
         assert!(!path.exists());
         assert!(install_drop_in(&path, "[Service]\n", false).unwrap());
@@ -625,7 +553,6 @@ mod tests {
                 "dry_run": true,
             })
         );
-        // A dry run has no stdout to parse.
         let error = result.into_json_stdout().unwrap_err().to_string();
         assert_eq!(error, "failed to parse command stdout as JSON");
     }

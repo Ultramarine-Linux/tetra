@@ -1,6 +1,3 @@
-//! Whole-file config reads/writes and unit toggles shared by the `samba` and
-//! `nfs` modules.
-
 use std::path::Path;
 
 use serde_json::json;
@@ -12,17 +9,10 @@ use crate::agent::tree::{read_text, write_text};
 use crate::prelude::*;
 use crate::types::SelinuxOptions;
 
-/// Returns `{ path, contents }` for a config file.
 pub(super) fn get(path: &Path) -> Result<Value> {
     Ok(json!({ "path": path, "contents": read_text(path)? }))
 }
 
-/// Replaces a config file wholesale, then applies the optional SELinux
-/// relabel. Callers send the complete desired file rather than a patch.
-///
-/// The default relabel target is the config file itself. Callers that want
-/// to label the shared directory pass an explicit `path` in the selinux
-/// object (e.g. `/srv/media`).
 pub(super) fn set(
     path: &Path,
     contents: &str,
@@ -33,8 +23,6 @@ pub(super) fn set(
     relabel_written(path, selinux, dry_run)
 }
 
-/// Runs `systemctl <action> --now <unit>` for the module's `enable` or
-/// `disable` action.
 pub(super) fn unit_toggle(
     info: &ModuleInfo,
     action: &str,

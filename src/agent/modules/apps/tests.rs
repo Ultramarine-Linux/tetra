@@ -34,8 +34,6 @@ fn demo_templates() -> Value {
     })
 }
 
-/// A create payload rooted at two tempdirs with convergence disabled, so
-/// tests exercise the full file pipeline without touching systemctl.
 fn create_payload(base_dir: &Path, files_base_dir: &Path) -> Value {
     json!({
         "name": "demo",
@@ -271,7 +269,6 @@ fn create_dry_run_previews_pipeline_without_writing() {
         .iter()
         .map(|op| op["command"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
-    // Apps scope (the default): the apps account's user manager.
     assert_eq!(
         commands,
         [
@@ -281,7 +278,6 @@ fn create_dry_run_previews_pipeline_without_writing() {
     );
     assert_eq!(response["app"]["scope"], "apps");
     assert_eq!(response["owner"], "ultramarine-apps");
-    // The account is prepared before its manager is used.
     let account = response["account"].as_array().unwrap();
     assert!(
         account.iter().any(|op| op["command"]
@@ -292,7 +288,6 @@ fn create_dry_run_previews_pipeline_without_writing() {
     );
     assert!(account.iter().all(|op| op["dry_run"] == true));
     assert_eq!(response["app"]["recipe_id"], "demo-web");
-    // Nothing touched the filesystem.
     assert!(!base.path().join("demo-web.container").exists());
     assert!(!files.path().join("demo").exists());
 }
@@ -323,7 +318,6 @@ fn system_scope_keeps_rootful_units_and_the_system_manager() {
     assert_eq!(response["owner"], "root");
     assert_eq!(response["app"]["scope"], "system");
 
-    // An app installed in system scope is found only there.
     let mut create = create_payload(base.path(), files.path());
     create["scope"] = json!("system");
     dispatch("create", create).unwrap();
@@ -345,7 +339,6 @@ fn system_scope_keeps_rootful_units_and_the_system_manager() {
     };
     get("system").unwrap();
     get("apps").unwrap_err();
-    // `user` scope is gone.
     get("user").unwrap_err();
 }
 
@@ -474,9 +467,6 @@ fn create_writes_bundle_then_get_and_list_read_it_back() {
     assert_eq!(list["invalid"], json!([]));
 }
 
-/// Recipe that declares `bundle_dir`, so the agent can point templates at
-/// the real (agent-managed) bundle directory even when the caller leaves
-/// the value blank.
 const SITE_RECIPE: &str = "
 recipe_id: static-site
 name: Static Site
@@ -540,9 +530,8 @@ fn create_injects_bundle_dir_for_recipes_that_declare_it() {
         json!(bundle_dir.display().to_string())
     );
 
-    // An update on a bundle whose manifest predates the injection (no
-    // `bundle_dir` in stored values) re-adds it, so old installs keep
-    // rendering the right path. No recipe is resent: the stored one is used.
+    // a manifest from before the injection has no
+    // `bundle_dir` in its values, update has to re-add it
     let manifest_path = bundle_dir.join(APP_MANIFEST);
     let mut manifest: Value =
         serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
@@ -595,7 +584,6 @@ fn caller_supplied_bundle_dir_wins_over_injection() {
     );
 }
 
-/// Swap the recipe of the stored manifest of `demo` for an on-disk one.
 fn plant_file_recipe(files: &Path, recipe_path: &Path, templates_dir: &Path) {
     let manifest_path = files.join("demo").join(APP_MANIFEST);
     let mut manifest: Value =
@@ -608,8 +596,7 @@ fn plant_file_recipe(files: &Path, recipe_path: &Path, templates_dir: &Path) {
     fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
 }
 
-/// Run `f` on another thread, failing the test if it does not return
-/// within a few seconds (a FIFO would block it forever).
+// a FIFO would block forever, so this bounds it
 fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || tx.send(f()));
@@ -625,8 +612,8 @@ fn apps_scope_refuses_a_planted_on_disk_recipe() {
     let unit = base.path().join("demo-web.container");
     let installed = fs::read_to_string(&unit).unwrap();
 
-    // A recipe whose template is a file root reads and the account must
-    // not: `update` would render it into the account's unit.
+    // a template that root can read and the account can't,
+    // which `update` would render into the account's unit
     let planted = tempfile::tempdir().unwrap();
     let secrets = planted.path().join("secrets");
     fs::create_dir_all(&secrets).unwrap();
@@ -664,7 +651,7 @@ fn apps_scope_refuses_a_planted_on_disk_recipe() {
     assert_eq!(listed["apps"], json!([]));
     assert_eq!(listed["invalid"], json!(["demo"]));
 
-    // A FIFO as the recipe would block the one dispatch worker.
+    // a FIFO as the recipe would block the one dispatch worker
     let fifo = planted.path().join("fifo");
     nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
     plant_file_recipe(files.path(), &fifo, Path::new("/etc"));
@@ -709,18 +696,16 @@ fn system_scope_still_handles_on_disk_recipes_of_older_releases() {
     .unwrap();
     assert_eq!(listed["apps"][0]["name"], "demo");
 
-    // `get` reads no recipe from disk, so every value counts as secret.
+    // `get` reads no recipe from disk, so every value counts as secret
     let got = dispatch("get", request.clone()).unwrap();
     assert_eq!(got["app"]["recipe"]["source"], "file");
     assert_eq!(got["app"]["values"]["app_id"], REDACTED);
 
-    // `update` snapshots the recipe (root's, in system scope)...
     let updated = dispatch("update", request.clone()).unwrap();
     assert_eq!(updated["app"]["recipe"]["source"], "inline");
     assert_eq!(updated["app"]["values"]["app_id"], "demo-web");
     assert!(base.path().join("demo-web.container").exists());
 
-    // ...and `remove` tears one down.
     plant_file_recipe(files.path(), &recipe, recipes.path());
     dispatch("remove", request).unwrap();
     assert!(!files.path().join("demo").exists());
@@ -752,7 +737,6 @@ fn apps_scope_refuses_privileged_host_ports() {
         filename: "site.container".into(),
         contents: format!("[Container]\nImage=x\nPublishPort = {port}\n"),
     };
-    // Rootful system scope binds anything.
     check_published_ports(&[unit("80:80")], AppScope::System).unwrap();
     check_published_ports(&[unit("80")], AppScope::Apps).unwrap();
     check_published_ports(&[unit("65535:80")], AppScope::Apps).unwrap();
@@ -760,7 +744,6 @@ fn apps_scope_refuses_privileged_host_ports() {
     if start > 80 {
         let error = check_published_ports(&[unit("[::]:80:80")], AppScope::Apps).unwrap_err();
         assert!(error.to_string().contains("rootless"), "{error}");
-        // `create` checks before writing anything.
         let base = tempfile::tempdir().unwrap();
         let files = tempfile::tempdir().unwrap();
         let error = dispatch(
@@ -807,9 +790,8 @@ fn kube_payload(base_dir: &Path, files_base_dir: &Path, yaml: &str) -> Value {
     })
 }
 
-/// Quadlet resolves a relative `Yaml=` against the scan directory, not
-/// the bundle: a pinned kube app must point at its bundle by absolute
-/// path, which `create` checks against the real bundle directory.
+// quadlet resolves a relative `Yaml=` against the scan dir, not the
+// bundle, so a pinned kube app has to point at its bundle by absolute path
 #[test]
 fn pinned_kube_apps_name_their_yaml_in_the_bundle() {
     let base = tempfile::tempdir().unwrap();
@@ -818,7 +800,6 @@ fn pinned_kube_apps_name_their_yaml_in_the_bundle() {
         let error = dispatch("create", kube_payload(base.path(), files.path(), yaml)).unwrap_err();
         assert!(error.to_string().contains("Yaml="), "{error}");
     }
-    // A caller-supplied `bundle_dir` is not where the bundle is.
     let mut moved = kube_payload(base.path(), files.path(), "{{ bundle_dir }}/kube/pod.yaml");
     moved["values"] = json!({ "bundle_dir": "/srv/elsewhere" });
     dispatch("create", moved).unwrap_err();
@@ -833,7 +814,6 @@ fn pinned_kube_apps_name_their_yaml_in_the_bundle() {
     let yaml = files.path().join("kube/kube/pod.yaml");
     assert_eq!(unit, format!("[Kube]\nYaml={}\n", yaml.display()));
     assert!(yaml.exists());
-    // `update` checks the same way.
     dispatch(
             "update",
             json!({ "name": "kube", "base_dir": base.path(), "files_base_dir": files.path(), "converge": false }),
@@ -841,9 +821,6 @@ fn pinned_kube_apps_name_their_yaml_in_the_bundle() {
         .unwrap();
 }
 
-/// The nginx-site recipe (a test fixture copy of the one in
-/// Ultramarine-Linux/recipes) serves only `site/` (not `app.json`) and
-/// relabels what it mounts.
 #[test]
 fn nginx_site_serves_only_its_site_directory() {
     let base = tempfile::tempdir().unwrap();
@@ -903,8 +880,8 @@ fn update_merges_values_and_removes_stale_files() {
     create["values"] = json!({ "app_id": "demo-web", "flavor": "vanilla" });
     dispatch("create", create).unwrap();
 
-    // New render drops the companion file and renames the app (and thus
-    // the unit filename); `flavor` is not resent and must survive.
+    // new render drops the companion and renames the app (and so
+    // the unit filename). `flavor` isn't resent and has to survive
     let updated_recipe = DEMO_RECIPE.replace(
         "  - type: file\n    filename: site/index.html\n    template: files/index.html.tera\n",
         "",
@@ -986,7 +963,6 @@ fn generated_secrets_survive_updates_and_stay_private() {
     assert_eq!(got["app"]["values"]["db_password"], "********");
     assert_eq!(got["app"]["values"]["app_id"], "demo-web");
 
-    // Sending `get`'s values back keeps the secret.
     let mut update = json!({
         "name": "demo",
         "base_dir": base.path(),
@@ -1029,7 +1005,6 @@ fn get_keeps_secrets_hidden_even_after_the_recipe_declassifies_them() {
         "the recipe's secret default"
     );
 
-    // A later recipe calls it a plain string; the stored value stays hidden.
     dispatch(
         "update",
         json!({
@@ -1070,8 +1045,7 @@ fn list_filters_by_scope() {
     let default = list(None);
     assert_eq!(names(&default), ["demo"]);
     assert_eq!(default["files_base_dir"], json!(files.path()));
-    // The demo app is apps scope; with shared overrides, system scope
-    // sees its manifest and refuses it as another scope's.
+    // with shared overrides system scope sees the apps scope manifest and refuses it
     assert_eq!(names(&list(Some("system"))), [] as [std::string::String; 0]);
     let all = list(Some("all"));
     assert_eq!(names(&all), ["demo"]);
@@ -1101,7 +1075,6 @@ fn remove_deletes_units_and_bundle() {
     assert!(!base.path().join("demo-web.container").exists());
     assert!(!files.path().join("demo").exists());
 
-    // Removing again reports the app as gone instead of succeeding.
     let missing = dispatch(
         "remove",
         json!({
@@ -1145,7 +1118,6 @@ fn remove_dry_run_shows_teardown_commands() {
         ]
     );
     assert_eq!(response["bundle_removed"], false);
-    // Dry run deleted nothing.
     assert!(base.path().join("demo-web.container").exists());
     assert!(files.path().join("demo/app.json").exists());
 }

@@ -1,12 +1,8 @@
-//! `nfs` and `samba` configuration payloads.
-
 use crate::prelude::*;
 
 use super::SelinuxOptions;
 
-/// Default `nfs` config path; non-admins may not override it.
 pub const EXPORTS_PATH: &str = "/etc/exports";
-/// Default `samba` config path; non-admins may not override it.
 pub const SAMBA_CONFIG_PATH: &str = "/etc/samba/smb.conf";
 
 fn default_exports_path() -> PathBuf {

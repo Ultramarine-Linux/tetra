@@ -1,13 +1,9 @@
-//! Checks on the host ports an app's units publish.
-
 use crate::catalog::{RenderedResource, ResourceKind};
 use crate::prelude::*;
 use crate::types::AppScope;
 
-/// First port the apps account may bind without privileges: the host's
-/// `net.ipv4.ip_unprivileged_port_start` (which covers IPv6 too), 1024 when
-/// it cannot be read. Rootless port forwarders (pasta, rootlessport) bind
-/// in the host's network namespace as the account.
+// rootless port forwarders (pasta, rootlessport) bind in the
+// host netns as the apps account. the sysctl covers IPv6 too
 pub(super) fn unprivileged_port_start() -> u16 {
     fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start")
         .ok()
@@ -15,12 +11,7 @@ pub(super) fn unprivileged_port_start() -> u16 {
         .unwrap_or(1024)
 }
 
-/// In apps scope, refuse a rendered `PublishPort=` whose host port the apps
-/// account cannot bind (see [`unprivileged_port_start`]), so the mistake is
-/// an error now rather than a service that fails to start. This checks the
-/// units Tetra installs, whatever recipe parameter (and its `min`) produced
-/// the port; system scope is rootful and binds anything. Best effort: ports
-/// published by kube YAML (`hostPort`) or raw `PodmanArgs` are not parsed.
+// best effort: ports published by kube yaml (`hostPort`) or raw `PodmanArgs` aren't parsed
 pub(super) fn check_published_ports(resources: &[RenderedResource], scope: AppScope) -> Result<()> {
     if scope != AppScope::Apps {
         return Ok(());
@@ -53,12 +44,9 @@ pub(super) fn check_published_ports(resources: &[RenderedResource], scope: AppSc
     Ok(())
 }
 
-/// The (lowest) host port of a `PublishPort=` value, `[[ip:][host]:]container[/proto]`
-/// with an IPv6 `ip` in brackets and ports possibly ranges (`8000-8010`), or
-/// `None` when it leaves the host port to Podman or cannot be parsed.
+// format is `[[ip:][host]:]container[/proto]`, IPv6 ips in brackets, ports can be ranges
 pub(super) fn published_host_port(value: &str) -> Option<u16> {
     let value = value.split_once('/').map_or(value, |(ports, _)| ports);
-    // Drop a bracketed IPv6 address; what is left is `:host:container`.
     let value = match value.strip_prefix('[') {
         Some(rest) => rest.split_once(']')?.1.strip_prefix(':')?,
         None => value,
@@ -68,7 +56,7 @@ pub(super) fn published_host_port(value: &str) -> Option<u16> {
         [_container] => return None,
         [host, _container] => *host,
         [_ip, host, _container] => *host,
-        // An unbracketed IPv6 address is not valid here; Podman rejects it.
+        // podman rejects an unbracketed IPv6 address anyway
         _ => return None,
     };
     let low = host.split_once('-').map_or(host, |(low, _)| low);

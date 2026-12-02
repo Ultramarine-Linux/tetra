@@ -1,10 +1,4 @@
-//! Test doubles for the host-facing parts of [`super`].
-//!
-//! Fakes for PAM, the account database, `systemd-creds` and the clock. They
-//! are public so integration tests can build an
-//! [`AuthService`](super::AuthService) without root, PAM or a TPM. Production
-//! code never selects them. Like test code, they panic on poisoned locks.
-#![allow(clippy::missing_panics_doc, clippy::unwrap_in_result)]
+#![allow(clippy::unwrap_in_result)]
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -15,26 +9,19 @@ use crate::prelude::*;
 
 use super::{clock::Clock, seal::Sealer};
 
-/// [`Sealer`] that only tags the blob with its name. Not encryption.
+// only tags the blob with its name, this is not encryption
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FakeSealer;
 
-/// [`HostControl`](super::host::HostControl) that records every command
-/// instead of running it. Commands listed with [`Self::fail`] or
-/// [`Self::fail_with`] fail.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     calls: std::sync::Mutex<Vec<String>>,
-    /// Failing command lines and their error messages.
     failing: std::sync::Mutex<BTreeMap<String, String>>,
 }
 
-/// A clock that only moves when told to.
 #[derive(Debug)]
 pub struct ManualClock(AtomicI64);
 
-/// [`PasswordBackend`](super::pam::PasswordBackend) with a fixed password per
-/// user. Records every call so tests can assert that the account stack ran.
 #[derive(Debug, Default)]
 pub struct MockPasswords {
     passwords: std::sync::Mutex<BTreeMap<String, String>>,
@@ -44,23 +31,18 @@ pub struct MockPasswords {
     calls: std::sync::Mutex<Vec<String>>,
 }
 
-/// [`AccountSource`](super::accounts::AccountSource) over an in-memory list.
 #[derive(Debug, Default)]
 pub struct StaticAccounts(std::sync::Mutex<Vec<super::accounts::Account>>);
 
-/// An [`AuthService`](super::AuthService) over fakes, rooted at a scratch
-/// directory. Must be created inside a Tokio runtime.
 pub struct TestHost {
     pub service: super::AuthService,
     pub config: super::AuthConfig,
     pub accounts: std::sync::Arc<StaticAccounts>,
     pub passwords: std::sync::Arc<MockPasswords>,
     pub clock: std::sync::Arc<ManualClock>,
-    /// Every systemctl and systemd-run call the service made.
     pub host: std::sync::Arc<RecordingHost>,
 }
 
-/// Start time of a [`TestHost`] clock.
 pub const TEST_EPOCH: i64 = 1_800_000_000;
 
 impl Sealer for FakeSealer {
@@ -77,18 +59,15 @@ impl Sealer for FakeSealer {
 }
 
 impl RecordingHost {
-    /// Commands so far, as space-joined command lines.
     #[must_use]
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
 
-    /// Make the command line `command` fail from now on.
     pub fn fail(&self, command: &str) {
         self.fail_with(command, &format!("`{command}` failed"));
     }
 
-    /// Make the command line `command` fail with `message` from now on.
     pub fn fail_with(&self, command: &str, message: &str) {
         self.failing
             .lock()
@@ -96,7 +75,6 @@ impl RecordingHost {
             .insert(command.into(), message.into());
     }
 
-    /// Make the command line `command` succeed again.
     pub fn succeed(&self, command: &str) {
         self.failing.lock().unwrap().remove(command);
     }
@@ -144,24 +122,18 @@ impl MockPasswords {
             .insert(username.into(), password.into());
     }
 
-    /// Make the password correct but expired.
     pub fn expire(&self, username: &str) {
         self.expired.lock().unwrap().insert(username.into());
     }
 
-    /// Make the account stack deny `username`.
     pub fn deny_account(&self, username: &str) {
         self.denied_accounts.lock().unwrap().insert(username.into());
     }
 
-    /// Lock `username` out like `pam_faillock` does: the auth stack denies
-    /// even the right password; the account stack (which has no
-    /// `pam_faillock`) is unaffected.
     pub fn lock_out(&self, username: &str) {
         self.locked_out.lock().unwrap().insert(username.into());
     }
 
-    /// Calls so far, as `auth:<user>` or `account:<user>`.
     #[must_use]
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
@@ -208,7 +180,6 @@ impl super::pam::PasswordBackend for MockPasswords {
 }
 
 impl StaticAccounts {
-    /// Add or replace a regular account with `/bin/bash` as its shell.
     pub fn add(&self, name: &str, uid: u32, groups: &[&str]) {
         self.put(super::accounts::Account {
             uid,
@@ -223,14 +194,12 @@ impl StaticAccounts {
         });
     }
 
-    /// Add or replace an account.
     pub fn put(&self, account: super::accounts::Account) {
         let mut accounts = self.0.lock().unwrap();
         accounts.retain(|existing| existing.uid != account.uid && existing.name != account.name);
         accounts.push(account);
     }
 
-    /// Change an account in place.
     pub fn update<F: FnOnce(&mut super::accounts::Account)>(&self, name: &str, change: F) {
         let mut accounts = self.0.lock().unwrap();
         if let Some(account) = accounts.iter_mut().find(|account| account.name == name) {
@@ -283,18 +252,10 @@ impl super::accounts::AccountSource for StaticAccounts {
 }
 
 impl TestHost {
-    /// # Errors
-    /// Fails when the scratch directories cannot be created.
     pub fn new(root: &Path) -> Result<Self> {
         Self::with_dispatcher(root, |dispatcher| dispatcher)
     }
 
-    /// Like [`Self::new`], with `customize` applied to the dispatcher behind
-    /// `module.dispatch`, for instance to replace a module with a stub.
-    /// [`Self::restart`] uses the default dispatcher.
-    ///
-    /// # Errors
-    /// Fails when the scratch directories cannot be created.
     pub fn with_dispatcher<F>(root: &Path, customize: F) -> Result<Self>
     where
         F: FnOnce(crate::agent::Dispatcher) -> crate::agent::Dispatcher,
@@ -354,20 +315,10 @@ impl TestHost {
         })
     }
 
-    /// Record that the setup session `session_id` created `name`, as a
-    /// successful `users.create` does (tests cannot run `useradd`).
-    ///
-    /// # Errors
-    /// Fails when the session is gone or cannot be written.
     pub fn record_setup_account(&self, session_id: &str, name: &str) -> Result<()> {
         self.service.record_setup_account(session_id, name)
     }
 
-    /// Re-create the service over the same directories and fakes, as after a
-    /// Tetra restart.
-    ///
-    /// # Errors
-    /// Fails when stored state cannot be loaded.
     pub fn restart(&self) -> Result<super::AuthService> {
         use std::sync::Arc;
         super::AuthService::new(

@@ -1,6 +1,3 @@
-//! Password, TOTP, recovery code and session behavior of the auth service,
-//! with PAM, accounts and `systemd-creds` replaced by fakes.
-
 mod common;
 
 use std::os::unix::fs::PermissionsExt;
@@ -10,8 +7,6 @@ use serde_json::{Value, json};
 use tetra::auth::{accounts::ShadowState, api::ErrorCode, service::reset_second_factor, totp};
 use totp_rs::Secret;
 
-/// Enroll TOTP for the holder of `token`, returning the secret and the
-/// recovery codes.
 async fn enroll_totp(
     service: &tetra::auth::AuthService,
     token: &str,
@@ -86,7 +81,7 @@ async fn password_login_issues_a_working_session() {
 async fn adding_a_second_factor_needs_a_recent_login() {
     let host = host();
     let stale = login(&host.service, "alice").await;
-    // Still inside the session's idle timeout, but past the re-auth window.
+    // still inside the session's idle timeout, but past the re-auth window
     host.clock
         .advance(tetra::auth::service::REAUTH_WINDOW.saturating_add(1));
     ok(
@@ -213,7 +208,6 @@ async fn totp_is_required_once_enrolled_and_codes_are_single_use() {
     let now = host.clock_now();
     let (secret, _) = enroll_totp(&host.service, &token, now).await;
 
-    // The password alone no longer issues a session.
     host.clock.advance(30);
     let step = password_step(&host.service, "alice").await;
     assert_eq!(step["status"], "second_factor_required");
@@ -229,7 +223,6 @@ async fn totp_is_required_once_enrolled_and_codes_are_single_use() {
     .await;
     assert_eq!(done["session"]["method"], "password_totp");
 
-    // Replaying the same code fails.
     let again = password_step(&host.service, "alice").await;
     fails(
         &host.service,
@@ -266,8 +259,8 @@ async fn wrong_second_factor_codes_are_limited_per_account_across_logins() {
     let (secret, recovery_codes) = enroll_totp(&host.service, &token, host.clock_now()).await;
     host.clock.advance(30);
 
-    // Ten wrong codes over two logins are free; after that each attempt
-    // waits, even with the right code.
+    // ten wrong codes over two logins are free. after that each attempt waits, even with
+    // the right code
     for _ in 0..2 {
         let step = password_step(&host.service, "alice").await;
         for _ in 0..5 {
@@ -293,7 +286,7 @@ async fn wrong_second_factor_codes_are_limited_per_account_across_logins() {
         ErrorCode::RateLimited,
     )
     .await;
-    // A restart does not reset the count.
+    // a restart does not reset the count
     let restarted = host.restart().unwrap();
     let step = password_step(&restarted, "alice").await;
     fails(
@@ -305,8 +298,8 @@ async fn wrong_second_factor_codes_are_limited_per_account_across_logins() {
         ErrorCode::RateLimited,
     )
     .await;
-    // Recovery codes are too strong to guess, so they keep working: someone
-    // with the password cannot lock the user out.
+    // recovery codes are too strong to guess, so they keep working: someone with the
+    // password cannot lock the user out
     let other = password_step(&restarted, "alice").await;
     let result = ok(
         &restarted,
@@ -317,8 +310,7 @@ async fn wrong_second_factor_codes_are_limited_per_account_across_logins() {
     )
     .await;
     assert_eq!(result["status"], "authenticated");
-    // The rate-limited attempt kept its pending login, and the right code
-    // works there now.
+    // the rate-limited attempt kept its pending login, and the right code works there now
     host.clock.advance(1);
     let result = ok(
         &restarted,
@@ -350,7 +342,7 @@ async fn second_factor_attempts_are_limited_and_pending_logins_expire() {
         )
         .await;
     }
-    // After five wrong codes the pending login is gone, even with a right code.
+    // after five wrong codes the pending login is gone, even with a right code
     let code = totp::code_at(&secret, host.clock_now()).unwrap();
     fails(
         &host.service,
@@ -501,7 +493,6 @@ async fn sessions_expire_and_can_be_revoked() {
     )
     .await;
 
-    // An admin can revoke everything a user has.
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
     let revoked = ok(
@@ -620,7 +611,7 @@ async fn locking_or_deleting_an_account_ends_its_sessions() {
     .await;
     host.accounts
         .update("alice", |account| account.shadow = ShadowState::Active);
-    // Revoked for good, not just while locked.
+    // revoked for good, not just while locked
     fails(
         &host.service,
         Dashboard,
@@ -685,7 +676,6 @@ async fn console_reset_removes_the_second_factor_and_logs_the_user_out() {
         ErrorCode::Unauthenticated,
     )
     .await;
-    // The password alone works again.
     assert_eq!(
         password_step(&host.service, "alice").await["status"],
         "authenticated"

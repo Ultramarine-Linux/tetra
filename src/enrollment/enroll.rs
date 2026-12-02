@@ -1,5 +1,3 @@
-//! Enrolling with the control plane and leaving it again.
-
 use super::store::{ControllerRecord, Credentials, Enrollment};
 use super::{
     Approval, CreateRequest, CreateResponse, ENROLLMENT_VERSION, Inputs, Options, PollStatus,
@@ -16,10 +14,6 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::
 use std::{io::Write, path::Path, process::Command, time::Duration};
 use tokio::time::sleep;
 
-/// Enroll this host for outbound remote control.
-///
-/// Refuses to run while `remote.enabled` is off or while an enrollment (even a
-/// partial one) is already stored.
 pub async fn run(mut options: Options) -> Result<()> {
     let inputs = resolve_inputs(&mut options)?;
 
@@ -33,8 +27,6 @@ pub async fn run(mut options: Options) -> Result<()> {
     persist_and_restart(&options, inputs.dashboard_url, &approval, &key_pair)
 }
 
-/// Check that enrolling is allowed, then fill in the controller URL and the
-/// host's names from `options`, prompting for what is missing.
 fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
     let runtime = RuntimeConfig::load(&options.runtime_config)?;
     ensure!(
@@ -54,7 +46,7 @@ fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
         .unwrap_or_else(|| prompt("Controller URL", ""));
     let dashboard_url = dashboard_url.trim().trim_end_matches('/').to_owned();
     ensure!(!dashboard_url.is_empty(), "controller URL cannot be empty");
-    // The server CA arrives over this channel, so it must be authenticated.
+    // the server CA comes in over this channel, so it has to be authenticated
     if !dashboard_url.starts_with("https://") && !options.insecure {
         bail!("controller URL must use https://; pass --insecure only for local development");
     }
@@ -83,8 +75,8 @@ fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
 }
 
 fn http_client(insecure: bool) -> Result<Client> {
-    // reqwest uses the process-wide provider; `main` installs it, library
-    // callers may not have.
+    // reqwest uses the process-wide provider. `main` installs it but library callers
+    // might not have.
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
@@ -96,8 +88,6 @@ fn http_client(insecure: bool) -> Result<Client> {
         .context("failed to create controller HTTP client")
 }
 
-/// Send the CSR to the controller and tell the administrator where to
-/// approve it, also in `approval_file` when one is given.
 async fn create_device_request(
     client: &Client,
     inputs: &Inputs,
@@ -122,7 +112,7 @@ async fn create_device_request(
         .context("invalid enrollment response")?;
     let verification_url = &inputs.verification_url;
     if let Some(path) = approval_file {
-        // Atomic, so whatever watches the file never reads half of it.
+        // atomic so whatever's watching the file never reads half of it
         let approval = serde_json::to_vec_pretty(&serde_json::json!({
             "verification_uri": format!("{verification_url}/tetra/device"),
             "user_code": device.user_code,
@@ -140,7 +130,6 @@ async fn create_device_request(
     Ok(device)
 }
 
-/// Poll the controller until the request is approved, denied or expired.
 async fn poll_until_approved(
     client: &Client,
     dashboard_url: &str,
@@ -151,8 +140,8 @@ async fn poll_until_approved(
         .context("enrollment expiry is outside the supported time range")?;
     let poll_every = Duration::from_secs(device.interval.clamp(1, 60));
     loop {
-        // A transient network error must not throw away the generated key
-        // (and with it an approval the admin may be about to give).
+        // a transient network error can't throw away the generated key (and with it an
+        // approval the admin might be about to give)
         let response = match client
             .put(format!("{dashboard_url}/api/tetra/device"))
             .json(&serde_json::json!({ "device_code": device.device_code }))
@@ -187,8 +176,6 @@ async fn poll_until_approved(
     }
 }
 
-/// Check the approval, save it with our key, and restart the agent so it
-/// connects out.
 fn persist_and_restart(
     options: &Options,
     dashboard_url: String,
@@ -223,10 +210,6 @@ fn persist_and_restart(
     Ok(())
 }
 
-/// Remove the stored client certificate, key and controller record.
-///
-/// Works whether or not remote control is enabled, and succeeds when the host
-/// is not enrolled.
 pub fn unenroll(options: &UnenrollOptions) -> Result<()> {
     if !Enrollment::remove(&options.enrollment_dir)? {
         println!("This host is not enrolled.");
@@ -237,13 +220,12 @@ pub fn unenroll(options: &UnenrollOptions) -> Result<()> {
         options.enrollment_dir.display()
     );
     if !options.skip_service {
-        // Reloading makes a running agent drop its remote session.
+        // reloading makes a running agent drop its remote session
         systemctl(&["try-reload-or-restart", "tetra.service"])?;
     }
     Ok(())
 }
 
-/// PEM CSR for `key_pair`, requesting a `clientAuth`-only certificate.
 pub(super) fn certificate_signing_request(key_pair: &KeyPair, hostname: &str) -> Result<String> {
     let mut params = CertificateParams::default();
     let mut subject = DistinguishedName::new();
@@ -258,8 +240,6 @@ pub(super) fn certificate_signing_request(key_pair: &KeyPair, hostname: &str) ->
         .context("failed to encode certificate signing request")
 }
 
-/// Check that the approval carries a usable outbound identity: a currently
-/// valid `clientAuth` certificate for our key and a server CA that loads.
 pub(super) fn check_approval(approval: &Approval, key_pair: &KeyPair) -> Result<()> {
     ensure!(
         !approval.host_id.trim().is_empty() && !approval.host_id.contains(char::is_control),
@@ -276,8 +256,6 @@ pub(super) fn check_approval(approval: &Approval, key_pair: &KeyPair) -> Result<
     Ok(())
 }
 
-/// Check that `pem` holds a currently valid `clientAuth` certificate for
-/// `key_pair` that can be used for mTLS.
 pub(super) fn check_client_certificate(pem: &str, key_pair: &KeyPair) -> Result<()> {
     let chain = pem_certificates(pem, "client certificate")?;
     let leaf = chain.first().context("client certificate is empty")?;
@@ -298,7 +276,7 @@ pub(super) fn check_client_certificate(pem: &str, key_pair: &KeyPair) -> Result<
     );
 
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der()));
-    // Explicit provider: library callers may not have installed a default.
+    // explicit provider bc library callers might not have installed a default
     rustls::ClientConfig::builder_with_provider(
         rustls::crypto::aws_lc_rs::default_provider().into(),
     )

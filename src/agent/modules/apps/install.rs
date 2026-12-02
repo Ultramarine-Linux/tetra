@@ -1,5 +1,3 @@
-//! The install pipeline shared by `create` and `update`.
-
 use serde_json::json;
 
 use crate::agent::apps_account::{AppsAccount, HostPaths, Owner};
@@ -15,10 +13,6 @@ use crate::types::{AppManifest, AppScope};
 use super::ports::check_published_ports;
 use super::{AppBundle, InstallMode, InstallOptions, Systemd};
 
-/// The tail of `create` and `update` once the recipe is rendered: check the
-/// images and published ports, install the render (on update, replacing the
-/// units and companions `manifest` still lists), write the manifest, label
-/// the bundle, and converge systemd.
 pub(super) fn finish_install(
     bundle: &AppBundle,
     mut manifest: AppManifest,
@@ -79,8 +73,6 @@ pub(super) fn finish_install(
     Ok(response)
 }
 
-/// Prepare the apps account to run apps (apps scope only), returning the
-/// commands run (or planned, on a dry run). See [`AppsAccount::provision`].
 fn prepare_account(scope: AppScope, dry_run: bool) -> Result<Vec<Value>> {
     if scope != AppScope::Apps {
         return Ok(Vec::new());

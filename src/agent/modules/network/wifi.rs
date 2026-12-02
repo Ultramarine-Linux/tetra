@@ -1,12 +1,5 @@
-//! Wi-Fi for `network.scan_wifi` and `network.connect_wifi`.
-//!
-//! Scanning reads `nmcli`'s terse output ([`parse_scan`]) and reports each
-//! network once, with the security the OOBE offers for it. Connecting
-//! renders a `type=wifi` keyfile ([`render`]) that is written and activated
-//! like a `network.configure` profile. The passphrase or 802.1X password is
-//! only ever written into that keyfile (`0600`): never into a command line,
-//! an error, or this module's responses ([`render_redacted`]).
-//! (`network.get_config` returns keyfiles as stored, passwords included.)
+// the passphrase or 802.1X password only ever goes into the 0600 keyfile, never a command line, an
+// error, or a response (`network.get_config` returns keyfiles as stored though, passwords included)
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -19,56 +12,39 @@ use super::keyfile::{
 use crate::prelude::*;
 use crate::types::{EapMethod, Ipv4Config, Ipv6Config, NetworkConnectWifiRequest, WifiSecurity};
 
-/// The longest SSID 802.11 allows, in bytes.
 const MAX_SSID_BYTES: usize = 32;
-/// The longest SAE password Tetra accepts; WPA-PSK passphrases are 8-63.
 const MAX_SAE_PASSWORD_LEN: usize = 128;
 
-/// The fields `nmcli device wifi list` prints for [`parse_scan`].
 pub(super) const SCAN_FIELDS: &str = "IN-USE,SSID-HEX,SIGNAL,FREQ,SECURITY,WPA-FLAGS,RSN-FLAGS";
 
-/// The security of a scanned network, as the OOBE names it, from least to
-/// most demanding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Security {
     Open,
     WpaPersonal,
     WpaEnterprise,
-    /// WEP, OWE, WPA3-Enterprise 192-bit and anything else Tetra cannot
-    /// connect to.
+    // WEP, OWE, WPA3-Enterprise 192-bit and anything else Tetra can't connect to
     Unknown,
 }
 
-/// How a `wpa-personal` network authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyManagement {
-    /// WPA2 (or WPA2/WPA3 transition) with a pre-shared key.
     WpaPsk,
-    /// WPA3-only networks.
     Sae,
 }
 
-/// One network from a scan, strongest access point first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Network {
     pub ssid: String,
     pub security: Security,
-    /// 0-100.
     pub signal: u8,
-    /// Frequency of the strongest access point, in MHz.
     pub frequency: Option<u32>,
-    /// Whether this interface is connected to it.
     pub in_use: bool,
-    /// Whether every access point seen is WPA3-only (needs SAE).
     #[serde(skip)]
     pub sae_only: bool,
 }
 
-/// Parse `nmcli --terse --escape yes --fields` [`SCAN_FIELDS`] `device wifi
-/// list` output. Hidden networks (no SSID) and SSIDs that are not UTF-8 are
-/// left out; each SSID appears once, with its strongest access point's
-/// signal, sorted by signal.
+// hidden networks (no SSID) and non UTF-8 SSIDs get left out
 #[must_use]
 pub(super) fn parse_scan(output: &str) -> Vec<Network> {
     let mut networks: BTreeMap<String, Network> = BTreeMap::new();
@@ -111,8 +87,7 @@ pub(super) fn parse_scan(output: &str) -> Vec<Network> {
                     existing.signal = network.signal;
                     existing.frequency = network.frequency;
                 }
-                // An SSID with a mix of security types is shown as its most
-                // demanding one.
+                // an SSID with mixed security types shows as its most demanding one
                 existing.security = existing.security.max(network.security);
             })
             .or_insert(network);
@@ -127,14 +102,12 @@ pub(super) fn parse_scan(output: &str) -> Vec<Network> {
     networks
 }
 
-/// Classify an access point from nmcli's `SECURITY` text and its WPA/RSN
-/// key management flags (`psk`, `sae`, `802.1X`, `owe`, ...).
 fn classify(security: &str, flags: &[&str]) -> Security {
     if flags.iter().any(|flag| flag.eq_ignore_ascii_case("802.1X")) {
         Security::WpaEnterprise
     } else if flags.contains(&"eap_suite_b_192") {
-        // WPA3-Enterprise 192-bit only: the profile Tetra writes uses
-        // `wpa-eap`, which such a network refuses.
+        // WPA3-Enterprise 192-bit only. the profile Tetra
+        // writes uses `wpa-eap`, which those networks refuse
         Security::Unknown
     } else if flags.iter().any(|flag| matches!(*flag, "psk" | "sae")) {
         Security::WpaPersonal
@@ -145,7 +118,6 @@ fn classify(security: &str, flags: &[&str]) -> Security {
     }
 }
 
-/// Split one terse nmcli line on unescaped `:`, undoing `\:` and `\\`.
 fn split_terse(line: &str) -> Vec<String> {
     let mut fields = vec![String::new()];
     let mut chars = line.chars();
@@ -184,22 +156,13 @@ fn decode_ssid(hex: &str) -> Option<String> {
         .filter(|ssid| !ssid.is_empty())
 }
 
-/// The profile name and keyfile stem for an interface's Wi-Fi profile. Each
-/// interface has one, so connecting to another network replaces it.
+// one per interface, so connecting to another network replaces it
 #[must_use]
 pub(super) fn connection_name(interface: &str) -> String {
     format!("wifi-{interface}")
 }
 
-/// Validate a `network.connect_wifi` request without changing the host,
-/// except for its interface, which the caller checks before scanning
-/// ([`super::keyfile::validate_interface`]). 802.1X certificate and key
-/// paths must be regular files `cert_roots` allows, and are replaced with
-/// their resolved paths ([`super::keyfile::validate`]). Errors name the
-/// field, never a password.
-///
-/// # Errors
-/// Errs with a message naming the offending field.
+// errors name the field, never a password
 pub(super) fn validate(
     request: &mut NetworkConnectWifiRequest,
     key_management: KeyManagement,
@@ -214,7 +177,7 @@ pub(super) fn validate(
         WifiSecurity::Open {} => {}
         WifiSecurity::WpaPersonal { password } => validate_password(password, key_management)?,
         WifiSecurity::WpaEnterprise(settings) => {
-            // EAP-MD5 derives no keys to encrypt the link with.
+            // EAP-MD5 derives no keys to encrypt the link with
             ensure!(
                 settings.eap != EapMethod::Md5,
                 "security.eap md5 cannot be used with Wi-Fi"
@@ -244,7 +207,6 @@ fn validate_password(password: &str, key_management: KeyManagement) -> Result<()
     Ok(())
 }
 
-/// Render a validated request into keyfile contents.
 #[must_use]
 pub(super) fn render(
     request: &NetworkConnectWifiRequest,
@@ -255,7 +217,6 @@ pub(super) fn render(
     render_keyfile(request, key_management, hidden, uuid, false)
 }
 
-/// [`render`] with every password replaced, for responses.
 #[must_use]
 pub(super) fn render_redacted(
     request: &NetworkConnectWifiRequest,
@@ -274,7 +235,7 @@ fn render_keyfile(
     redact: bool,
 ) -> String {
     let mut out = String::new();
-    // Writing to a `String` cannot fail.
+    // writing to a `String` can't fail
     let _ok: std::fmt::Result = (|| {
         let id = connection_name(&request.interface);
         render_connection(
@@ -287,8 +248,7 @@ fn render_keyfile(
         )?;
         writeln!(out, "[wifi]")?;
         writeln!(out, "mode=infrastructure")?;
-        // As a list of bytes, so no SSID needs escaping or is read back as
-        // something else.
+        // as a list of bytes so no SSID needs escaping or gets read back as something else
         writeln!(out, "ssid={};", request.ssid.bytes().join(";"))?;
         if hidden {
             writeln!(out, "hidden=true")?;
@@ -342,7 +302,6 @@ mod tests {
  :FF:10:2412 MHz::(none):(none)
 ";
 
-    /// Roots no path is under.
     fn no_roots() -> CertRoots<'static> {
         CertRoots {
             pki: Path::new("/nonexistent"),
@@ -467,7 +426,6 @@ mod tests {
         )));
         assert!(!render_redacted(&request, KeyManagement::WpaPsk, false, "u").contains("hunter22"));
         assert!(!format!("{request:?}").contains("hunter22"));
-        // EAP-MD5 cannot key a Wi-Fi link.
         let mut md5 = self::request(&json!({
             "type": "wpa-enterprise", "eap": "md5", "identity": "alice", "password": "hunter22",
         }));
@@ -524,10 +482,9 @@ mod tests {
                 "{error}"
             );
         }
-        // SAE passwords are not limited to WPA-PSK's 8-63 characters.
+        // SAE passwords aren't limited to WPA-PSK's 8-63 characters
         let mut request = request(&json!({"type": "wpa-personal", "password": "short"}));
         validate(&mut request, KeyManagement::Sae, &no_roots()).unwrap();
-        // Unknown fields and security types are refused.
         for security in [
             json!({"type": "wep", "password": "x"}),
             json!({"type": "open", "password": "x"}),

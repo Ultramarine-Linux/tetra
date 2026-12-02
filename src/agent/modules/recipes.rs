@@ -1,20 +1,3 @@
-//! Recipes agent module.
-//!
-//! Exposes Tetra's recipe catalog over the agent protocol so the
-//! Ultramarine Server dashboard can render recipes on a remote host without
-//! baking the recipe files into the agent. Recipes are YAML documents that
-//! declare metadata, parameters, requirements, and Tera-templated resources
-//! (Quadlet units plus companion files); see `crate::catalog` for the schema
-//! and rendering engine.
-//!
-//! Actions come in two flavors:
-//! - File-based (`render`, `context`): the recipe and templates already live
-//!   on the host filesystem, addressed by path.
-//! - Inline (`render_inline`, `context_inline`): the dashboard ships the
-//!   recipe body, templates, and values in the command itself. This lets a
-//!   remote catalog publish new recipes without bumping the installed Tetra
-//!   version, as long as the recipe schema is one the agent understands.
-
 use std::collections::BTreeMap;
 
 use serde_json::Value as JsonValue;
@@ -31,16 +14,9 @@ use crate::{
     prelude::*,
 };
 
-/// Agent module that wraps the recipe catalog for remote rendering.
-///
-/// Registered behind the `recipes` cargo feature. The module holds no state;
-/// all parsing and rendering is delegated to `crate::catalog`.
 #[derive(Clone, Copy, Debug)]
 pub struct RecipesModule;
 
-/// Static descriptor published via the shared `capabilities` and `plan`
-/// actions. Kept as a `const` so the dispatcher and callers share one source
-/// of truth for the module's name, feature gate, and supported actions.
 const INFO: ModuleInfo = ModuleInfo {
     name: "recipes",
     feature: "recipes",
@@ -54,8 +30,8 @@ const INFO: ModuleInfo = ModuleInfo {
         "context",
         "context_inline",
     ],
-    // `render` writes its output when given an `output_dir`, so it runs
-    // once, as root, never twice under `run_as: both`.
+    // `render` writes its output when given an `output_dir`, so it has to run once as root,
+    // not twice under `run_as: both`
     privileged_actions: &["render"],
 };
 
@@ -83,9 +59,6 @@ actions!(Action [payload user] => {
             recipe.render_with_templates(&payload.values, &payload.templates)?;
         verify_images(&resources, payload.allow_unpinned_images,
             recipe.bundle_dir(&payload.values).as_deref())?;
-        // Echo the parsed recipe alongside the rendered resources so
-        // the dashboard can display normalized metadata (id, version,
-        // parameters) without re-parsing the YAML it just sent.
         Ok(json!({ "recipe": recipe, "resources": resources, "source": source }))
     },
     Context {

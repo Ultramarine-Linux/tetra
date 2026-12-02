@@ -1,12 +1,3 @@
-//! File read/write module for managed host configuration.
-//!
-//! `files` is the lowest-level persistence module: it lets the control plane
-//! read an arbitrary path and write contents to it, optionally relabeling the
-//! result with SELinux via the shared `apply_selinux` helper. Other modules
-//! (network, quadlets, samba, nfs, storage) reuse the same write + SELinux
-//! pattern but scope writes to their own managed paths; this module is the
-//! general-purpose escape hatch.
-
 use serde_json::json;
 
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
@@ -16,8 +7,6 @@ use crate::{actions, module_impl};
 
 use crate::types::{FileReadRequest, FileWriteRequest};
 
-/// Marker type for the files module. Stateless; all behavior lives in the
-/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct FilesModule;
 
@@ -37,8 +26,6 @@ actions!(Action [payload user] => {
         Ok(json!({ "path": payload.path, "contents": read_text(&payload.path)? }))
     },
     Write: FileWriteRequest => {
-        // Skip the actual write in dry-run; the SELinux plan below is
-        // still computed and echoed back so callers can preview it.
         write_text(&payload.path, &payload.contents, payload.dry_run)?;
         relabel_written(&payload.path, payload.selinux.as_ref(), payload.dry_run)
     }
@@ -74,7 +61,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fifo = dir.path().join("fifo");
         nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
-        // Neither blocks on the FIFO.
         Read(FileReadRequest { path: fifo.clone() })
             .handle(None)
             .unwrap_err();

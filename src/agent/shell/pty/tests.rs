@@ -85,7 +85,7 @@ fn ptys_are_close_on_exec_and_sized() {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    // SAFETY: `terminal` is open and `winsize` outlives the call.
+    // SAFETY: terminal is open and winsize outlives the call
     let result = unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCGWINSZ, &raw mut winsize) };
     assert_eq!(result, 0);
     assert_eq!((winsize.ws_col, winsize.ws_row), (132, 43));
@@ -96,7 +96,7 @@ async fn the_master_reads_what_the_terminal_writes_and_ends_on_hangup() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (master, terminal) = open_pty(WindowSize { cols: 80, rows: 24 }).unwrap();
     let mut master = PtyMaster::new(Arc::new(master)).unwrap();
-    // Raw mode, so bytes pass unchanged.
+    // raw mode so bytes pass through unchanged
     let mut termios = nix::sys::termios::tcgetattr(&terminal).unwrap();
     nix::sys::termios::cfmakeraw(&mut termios);
     nix::sys::termios::tcsetattr(&terminal, nix::sys::termios::SetArg::TCSANOW, &termios).unwrap();
@@ -115,7 +115,7 @@ async fn the_master_reads_what_the_terminal_writes_and_ends_on_hangup() {
 #[tokio::test]
 async fn programs_start_on_their_own_controlling_terminal() {
     use tokio::io::AsyncReadExt;
-    // Field 6 of /proc/<pid>/stat is the session.
+    // field 6 of /proc/<pid>/stat is the session
     let script = "stty size; set -- $(cat /proc/$$/stat); \
                       test -t 0 && test \"$6\" = $$ && echo leader; \
                       echo env=$(env | grep -c .); exit 7";
@@ -137,7 +137,7 @@ async fn programs_start_on_their_own_controlling_terminal() {
         output.contains("33 90") || output.contains("34 91"),
         "{output}"
     );
-    // PATH, TERM, LANG, and what sh adds itself (PWD, SHLVL, _).
+    // PATH, TERM, LANG, plus what sh adds itself (PWD, SHLVL, _)
     let count: usize = output
         .split("env=")
         .nth(1)
@@ -158,7 +158,7 @@ fn process(child: tokio::process::Child, systemctl: &FakeSystemctl) -> SystemdRu
 
 #[tokio::test]
 async fn terminate_stops_the_unit_after_systemd_run_exited() {
-    // systemd-run exits 0 when the user detaches it, while the unit runs on.
+    // systemd-run exits 0 when the user detaches it while the unit runs on
     let systemctl = FakeSystemctl::new("");
     let child = tokio::process::Command::new("/bin/sh")
         .args(["-c", "exit 0"])
@@ -246,16 +246,14 @@ async fn leftover_units_are_listed_and_stopped_but_live_ones_kept() {
         ]
     );
 
-    // Nothing left: nothing stopped.
     let systemctl = FakeSystemctl::new("tetra.service loaded active running Tetra\n");
     stop_leftover_units(&systemctl.path(), |_| false).await;
     assert_eq!(systemctl.calls().len(), 1);
-    // A failing systemctl is only logged.
     stop_leftover_units(Path::new("/nonexistent/systemctl"), |_| false).await;
 }
 
-/// Starts a real shell through systemd. Needs root and a user to run it
-/// as: `sudo TETRA_TEST_SHELL_USER=alice cargo test -- --ignored real`.
+// needs root and a user to run as:
+// sudo TETRA_TEST_SHELL_USER=alice cargo test -- --ignored real
 #[tokio::test]
 #[ignore = "needs root, systemd and the tetra-shell PAM service"]
 async fn real_systemd_shell_runs_as_the_user() {

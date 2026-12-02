@@ -1,21 +1,21 @@
-# Tetra Agent Protocol
+# Tetra agent protocol
 
-This document describes the JSON command envelope used by the Tetra host
-agent. The local CLI command `tetra agent-dispatch` accepts the same envelope
-that module transports carry.
+this is the JSON command envelope the Tetra host agent speaks. `tetra
+agent-dispatch` takes the same envelope the module transports carry, so you can
+poke at it locally.
 
-## Connection Negotiation
+## Connection negotiation
 
-Local clients (the dashboard container and the server OOBE) connect to Tetra
-over the Unix socket `/run/tetra/tetra.sock` (`tetra agent-serve`) and speak the
-session protocol described in [auth-protocol.md](auth-protocol.md): users log
-in through Tetra and each request carries a session token. Module commands are
-sent with the `module.dispatch` operation using the envelope documented below.
-Production installs do not listen on the network.
+local clients (the dashboard container and the server OOBE) connect over the
+Unix socket `/run/tetra/tetra.sock` (`tetra agent-serve`) and speak the session
+protocol from [auth-protocol.md](auth-protocol.md): users log in through Tetra
+and every request carries a session token. module commands go through the
+`module.dispatch` operation using the envelope below. production installs don't
+listen on the network at all.
 
-For local development, `agent-ws-serve` (built with `--features dev-listener`)
-serves the same WebSocket session protocol on loopback TCP. Build it and run
-with the same privileges and PAM setup as the daemon (usually root):
+for local dev, `agent-ws-serve` (built with `--features dev-listener`) serves
+the same WebSocket session protocol on loopback TCP. build it and run it with
+the same privileges and PAM setup as the daemon (so usually root):
 
 ```sh
 cargo build --features dev-listener
@@ -24,20 +24,20 @@ sudo target/debug/tetra agent-ws-serve \
 ```
 
 `--listen` refuses non-loopback addresses. TCP has no peer credentials, so
-`--client dashboard|oobe` (default `dashboard`) is applied to every
-connection; any local process can claim that client. The listener uses the
-same Tetra-issued session tokens and `AuthService` as the Unix socket.
-It is development-only and has no TLS. See
+`--client dashboard|oobe` (default `dashboard`) gets applied to every
+connection, which means any local process can claim that client. it uses the
+same Tetra-issued session tokens and `AuthService` as the Unix socket. it's
+dev-only and has no TLS. see
 [auth-protocol.md](auth-protocol.md#development-tcp-listener).
 
-An outbound connection to a remote control plane is optional and ships
-disabled. It runs only while `remote.enabled` is `true` in
-`/etc/tetra/tetra.json`, and turning it off drops a live session. It is WSS
-with mTLS, run by `tetra agent-serve` when `remote.enabled` is set, or
-standalone via `tetra agent-connect`. The JSON command envelope documented
-below is the stable application payload that the transport carries.
+the outbound connection to a remote control plane is optional and ships
+disabled. it only runs while `remote.enabled` is `true` in
+`/etc/tetra/tetra.json`, and turning it off drops a live session. it's WSS with
+mTLS, run by `tetra agent-serve` when `remote.enabled` is set, or standalone
+with `tetra agent-connect`. the JSON command envelope below is the stable
+application payload the transport carries.
 
-Transport configuration:
+transport config:
 
 ```json
 {
@@ -48,53 +48,53 @@ Transport configuration:
 }
 ```
 
-Fields (all required):
+fields (all required):
 
-- `control_plane_url`: Endpoint the agent connects to. Must be `wss://`;
-  any other scheme is refused.
-- `client_cert_path`: Agent client certificate for mTLS.
-- `client_key_path`: Private key for the client certificate.
+- `control_plane_url`: endpoint the agent connects to. has to be `wss://`,
+  any other scheme gets refused
+- `client_cert_path`: agent client cert for mTLS
+- `client_key_path`: private key for the client cert
 - `server_ca_path`: CA bundle used to verify the dashboard/control-plane server
-  certificate.
+  cert
 
-The same fields can be set as `remote.transport` in `/etc/tetra/tetra.json`.
-Without them, Tetra uses the enrollment written by `tetra enroll`.
+you can set the same fields as `remote.transport` in `/etc/tetra/tetra.json`.
+without them, Tetra uses the enrollment `tetra enroll` wrote.
 
-Run the outbound agent. After `tetra enroll` no flags are needed; `--config`
-and `--host-id` override the enrollment:
+run the outbound agent. after `tetra enroll` you don't need any flags (`--config`
+and `--host-id` override the enrollment):
 
 ```sh
 tetra agent-connect
 tetra agent-connect --config /etc/tetra/agent-transport.json --host-id host-01
 ```
 
-### Recommended Lifecycle
+### Recommended lifecycle
 
 1. `enroll`: `tetra enroll` (only while `remote.enabled` is true) sends a CSR
-   with the `clientAuth` extended key usage. After approval the controller
-   returns the signed client certificate, its server CA, a stable host id and
-   the `wss://` URL. See [remote-enrollment.md](remote-enrollment.md).
-2. `connect`: The agent opens `control_plane_url` with mTLS, and the
-   dashboard verifies the client certificate.
-3. `hello`: Immediately after WSS open, the agent sends a small hello frame with
-   agent metadata. The dashboard uses this to mark the host online.
-4. `capabilities`: The dashboard sends `agent.capabilities` as its first
+   with the `clientAuth` extended key usage. once it's approved the controller
+   returns the signed client cert, its server CA, a stable host id and the
+   `wss://` URL. see [remote-enrollment.md](remote-enrollment.md)
+2. `connect`: the agent opens `control_plane_url` with mTLS and the dashboard
+   verifies the client cert
+3. `hello`: right after the WSS opens, the agent sends a small hello frame with
+   agent metadata. the dashboard uses it to mark the host online
+4. `capabilities`: the dashboard sends `agent.capabilities` as its first
    command (the hello frame carries no capabilities) and should cache the
-   enabled module/action set per connection.
-5. `dispatch`: The dashboard sends one `AgentCommand` per requested operation.
-   The agent replies with the matching `AgentResponse.id`.
-6. `heartbeat`: The agent and dashboard exchange pings or heartbeat frames so
-   stale connections can be closed.
-7. `reconnect`: On disconnect, the agent reconnects with backoff and repeats
-   hello/capability negotiation.
-8. `renew`: At two-thirds of its client certificate's lifetime, the agent
-   sends a `renew` frame with a new CSR. The controller answers `renewed` or
-   `renew_failed`, and the agent reconnects with the new certificate. See
-   [remote-enrollment.md](remote-enrollment.md#certificate-renewal).
+   enabled module/action set per connection
+5. `dispatch`: the dashboard sends one `AgentCommand` per operation. the agent
+   replies with the matching `AgentResponse.id`
+6. `heartbeat`: agent and dashboard swap pings or heartbeat frames so stale
+   connections can get closed
+7. `reconnect`: on disconnect, the agent reconnects with backoff and redoes
+   hello/capability negotiation
+8. `renew`: at two-thirds of its client cert's lifetime, the agent sends a
+   `renew` frame with a new CSR. the controller answers `renewed` or
+   `renew_failed`, and the agent reconnects with the new cert. see
+   [remote-enrollment.md](remote-enrollment.md#certificate-renewal)
 
-### Transport Frames
+### Transport frames
 
-A simple frame format is enough for the first WSS implementation:
+a simple frame format is enough for the first WSS implementation:
 
 ```json
 {
@@ -108,7 +108,7 @@ A simple frame format is enough for the first WSS implementation:
 }
 ```
 
-Command frame:
+command frame:
 
 ```json
 {
@@ -122,7 +122,7 @@ Command frame:
 }
 ```
 
-Response frame:
+response frame:
 
 ```json
 {
@@ -139,7 +139,7 @@ Response frame:
 }
 ```
 
-Heartbeat frame:
+heartbeat frame:
 
 ```json
 {
@@ -149,7 +149,7 @@ Heartbeat frame:
 }
 ```
 
-The matching heartbeat response can be:
+the matching heartbeat response can be:
 
 ```json
 {
@@ -159,10 +159,10 @@ The matching heartbeat response can be:
 }
 ```
 
-### Dashboard Addressing Model
+### Dashboard addressing model
 
-The dashboard should route commands by host id, not by network address. A
-typical internal model is:
+the dashboard should route commands by host id, not network address. a
+typical internal model looks like:
 
 ```json
 {
@@ -176,69 +176,67 @@ typical internal model is:
 }
 ```
 
-When a user clicks an action in the dashboard:
+when a user clicks an action in the dashboard:
 
-1. Find the active WSS connection for `host_id`.
-2. Generate a unique command `id`.
-3. Send a `command` frame containing the `AgentCommand`.
-4. Wait for a `response` frame with the same `id`.
-5. Update UI state from `ok`, `payload`, or `error`.
+1. find the active WSS connection for `host_id`
+2. generate a unique command `id`
+3. send a `command` frame containing the `AgentCommand`
+4. wait for a `response` frame with the same `id`
+5. update UI state from `ok`, `payload`, or `error`
 
-If the host is offline, the dashboard may either reject the request immediately
-or queue only explicitly safe operations. For host-mutating actions, prefer not
-to queue commands across reconnects unless the user explicitly confirms that
-behavior.
+if the host is offline, the dashboard can either reject the request right away
+or queue only explicitly safe operations. don't queue host-mutating commands
+across reconnects unless the user explicitly confirms that's what they want.
 
-### Authentication And Authorization
+### Authentication and authorization
 
-Use mTLS for transport identity:
+use mTLS for transport identity:
 
-- Dashboard/server certificate is validated by the agent using `server_ca_path`.
-- Agent/client certificate is validated by the dashboard.
-- The dashboard maps the client certificate identity to exactly one host id.
+- the agent validates the dashboard/server cert with `server_ca_path`
+- the dashboard validates the agent/client cert
+- the dashboard maps the client cert identity to exactly one host id
 
-On the host, an mTLS session is authorized as the remote controller, which may
-run every module action, including payload fields that are administrator-only
-on the local socket. Tetra records each remote action in its action log with
-`origin: "remote"` and the host id. The `user` field of a command from the
+on the host, an mTLS session is authorized as the remote controller, which can
+run every module action, including payload fields that are admin-only on the
+local socket. Tetra records each remote action in its action log with
+`origin: "remote"` and the host id. the `user` field of a command from the
 control plane is ignored, so remote commands run as root, except reads of a
-module whose default is the apps account (`podman`, see
-[Run As](#run-as)), which run as `ultramarine-apps` unless the payload says
-`"run_as": "root"`.
+module whose default is the apps account (`podman`, see [run as](#run-as)),
+which run as `ultramarine-apps` unless the payload says `"run_as": "root"`.
 
-Use command authorization separately from transport authentication:
+keep command authorization separate from transport authentication:
 
-- Only authorized dashboard users should be able to create commands.
-- Dangerous actions should require explicit UI confirmation.
-- Prefer a dry-run preview before sending a mutating command without
-  `"dry_run": true`.
-- Record the dashboard user, command id, host id, module, action, payload hash,
-  and response outcome in an audit log.
+- only authorized dashboard users should be able to create commands
+- dangerous actions should need explicit UI confirmation
+- preview with a dry run before sending a mutating command without
+  `"dry_run": true`
+- record the dashboard user, command id, host id, module, action, payload hash,
+  and response outcome in an audit log
 
-Commands are not signed: the mTLS session is what authenticates them.
+commands aren't signed. the mTLS session is what authenticates them.
 
-### Reconnect And Idempotency
+### Reconnect and idempotency
 
-Agents should reconnect with bounded exponential backoff and jitter. On each
+agents should reconnect with bounded exponential backoff and jitter. on each
 new connection, the dashboard should treat in-flight command ids from the old
-connection as unknown unless it has received a response.
+connection as unknown unless it already got a response.
 
-Controller guidance:
+controller guidance:
 
-- Generate globally unique command ids, such as ULIDs or UUIDs.
-- Treat command responses as at-most-once from the current connection.
-- Make mutating workflows explicit and visible to the user.
-- Use `dry_run: true` to preview host command plans.
-- Re-fetch capabilities after every reconnect.
+- generate globally unique command ids (ULIDs or UUIDs)
+- treat command responses as at-most-once from the current connection
+- keep mutating workflows explicit and visible to the user
+- use `dry_run: true` to preview host command plans
+- re-fetch capabilities after every reconnect
 
-Commands run one at a time on the host. When Tetra's queue is full it answers
+commands run one at a time on the host. when Tetra's queue is full it answers
 with an `error` frame (`Tetra command queue is full; retry after backoff`)
-instead of a `response`; retry with backoff. A host command that runs longer
-than 15 minutes is killed and its action fails.
+instead of a `response`, so retry with backoff. a host command that runs longer
+than 15 minutes gets killed and its action fails.
 
-## Protocol Contract
+## Protocol contract
 
-All requests are single-command JSON envelopes:
+every request is a single-command JSON envelope:
 
 ```json
 {
@@ -250,23 +248,23 @@ All requests are single-command JSON envelopes:
 }
 ```
 
-Fields:
+fields:
 
-- `id`: Controller-generated correlation id. The response echoes this value.
-- `module`: Module name, such as `settings`, `services`, or `quadlets`.
-- `action`: Module-specific action.
-- `payload`: Action-specific object. Defaults to `null` when omitted, which
-  every action reads as `{}`: actions that take no payload, or whose fields
-  all have defaults (such as `power.reboot` or `remote_access.tailscale_disable`
-  with `dry_run`), accept it. Like unknown fields elsewhere, the fields of an
-  object given to an action that takes no payload are ignored.
-- `signature`: Optional and ignored, except that an empty string is rejected.
-  Commands are not signed or verified on the local socket or the WSS session.
-- `user`: Set by Tetra, not the caller. On the local socket it is the
-  session's user, so unprivileged actions run as that user; in commands from
-  a remote controller it is cleared, so they run as root.
+- `id`: controller-generated correlation id. the response echoes it
+- `module`: module name, like `settings`, `services`, or `quadlets`
+- `action`: module-specific action
+- `payload`: action-specific object. defaults to `null` when omitted, which
+  every action reads as `{}`, so actions that take no payload or whose fields
+  all have defaults (like `power.reboot` or `remote_access.tailscale_disable`
+  with `dry_run`) accept it. same as unknown fields elsewhere, the fields of an
+  object given to an action that takes no payload are ignored
+- `signature`: optional and ignored, except an empty string gets rejected.
+  commands aren't signed or verified on the local socket or the WSS session
+- `user`: set by Tetra, not the caller. on the local socket it's the session's
+  user, so unprivileged actions run as that user. in commands from a remote
+  controller it's cleared, so they run as root
 
-Responses always have this shape:
+responses always look like this:
 
 ```json
 {
@@ -276,7 +274,7 @@ Responses always have this shape:
 }
 ```
 
-Errors return `ok: false` and an `error` string:
+errors return `ok: false` and an `error` string:
 
 ```json
 {
@@ -286,12 +284,12 @@ Errors return `ok: false` and an `error` string:
 }
 ```
 
-Controllers should treat a response as failed when `ok` is false, even if the
+controllers should treat a response as failed when `ok` is false, even if the
 transport succeeded.
 
 ## Discovery
 
-Use dispatcher capabilities to discover enabled modules and actions:
+use dispatcher capabilities to find the enabled modules and actions:
 
 ```json
 {
@@ -302,7 +300,7 @@ Use dispatcher capabilities to discover enabled modules and actions:
 }
 ```
 
-Response payload:
+response payload:
 
 ```json
 {
@@ -319,54 +317,53 @@ Response payload:
 }
 ```
 
-Every module also supports:
+every module also supports:
 
-- `capabilities`: Returns that module's `ModuleInfo`.
-- `plan`: Returns `{module, feature, status, requested}`, echoing the
-  payload. This is a lightweight planning endpoint, not a dry-run replacement.
+- `capabilities`: returns that module's `ModuleInfo`
+- `plan`: returns `{module, feature, status, requested}`, echoing the payload.
+  it's a lightweight planning endpoint, not a dry-run replacement
 
-Both are answered by the dispatcher for every module, whether or not the
-module's `actions` lists them.
+the dispatcher answers both for every module, whether or not the module's
+`actions` lists them.
 
-## Shared Conventions
+## Shared conventions
 
-### Run As
+### Run as
 
-Unprivileged actions (reads such as `podman.containers`,
-`virtual_machines.list` or `selinux.booleans`) run their host commands as the
-signed-in user, so a user sees their own session VMs, except in `podman`,
-whose reads run as `ultramarine-apps`, the account every user app runs under
-(see [apps](#apps)), so the Containers page shows the apps' containers.
-Privileged actions always run as root. An unprivileged action's payload may
-add `"run_as"`:
+unprivileged actions (reads like `podman.containers`, `virtual_machines.list`
+or `selinux.booleans`) run their host commands as the signed-in user, so a user
+sees their own session VMs. the exception is `podman`, whose reads run as
+`ultramarine-apps`, the account every user app runs under (see [apps](#apps)),
+so the Containers page shows the apps' containers. privileged actions always
+run as root. an unprivileged action's payload can add `"run_as"`:
 
 - `"user"`: as the signed-in user (the default, except in `podman` and
-  `services.list`/`status` in apps scope).
+  `services.list`/`status` in apps scope)
 - `"apps"`: as `ultramarine-apps` (the default in `podman`, and for
-  `services.list`/`status` with `"scope": "apps"`).
-- `"root"`: as root, showing the host's view (rootful containers, every VM).
+  `services.list`/`status` with `"scope": "apps"`)
+- `"root"`: as root, showing the host's view (rootful containers, every VM)
 - `"both"`: runs the action as the signed-in user and as root, and returns
   `{"user": {"ok": true, "result": ...}, "root": {"ok": false, "error": "..."}}`.
-  Refused for privileged actions and when there is no signed-in user.
+  refused for privileged actions and when there's no signed-in user
 
 Tetra switches users with `runuser -u <user> --`, setting `XDG_RUNTIME_DIR`
-to `/run/user/<uid>` when that user's manager runs (so rootless Podman and
-`systemctl --user` find it; the apps account's lingers). Which `run_as` a
-module uses without one is its `Mod::default_run_as`; the dispatcher applies
-it, so modules never pick users themselves.
+to `/run/user/<uid>` when that user's manager is running (so rootless Podman
+and `systemctl --user` can find it, and the apps account's lingers). the
+`run_as` a module uses when there isn't one is its `Mod::default_run_as`. the
+dispatcher applies it, so modules never pick users themselves.
 
-`run_as` is removed from the payload before the module sees it. `"root"` and
-`"both"` are administrator-only; `"user"` and `"apps"` are open to anyone
-who may run the action. Commands from the remote controller, the setup
-session and the `agent-dispatch` CLI have no user and run as root (as
-`ultramarine-apps` in `podman`).
+`run_as` gets stripped from the payload before the module sees it. `"root"`
+and `"both"` are admin-only. `"user"` and `"apps"` are open to anyone who can
+run the action. commands from the remote controller, the setup session and the
+`agent-dispatch` CLI have no user and run as root (as `ultramarine-apps` in
+`podman`).
 
-### Dry Run
+### Dry run
 
-Mutating actions execute by default. Include `"dry_run": true` in the action
-payload to return the command or write plan without changing the host.
+mutating actions execute by default. put `"dry_run": true` in the action
+payload to get the command or write plan back without touching the host.
 
-Dry-run command response shape:
+dry-run command response shape:
 
 ```json
 {
@@ -378,7 +375,7 @@ Dry-run command response shape:
 }
 ```
 
-Executed command response shape:
+executed command response shape:
 
 ```json
 {
@@ -390,9 +387,9 @@ Executed command response shape:
 }
 ```
 
-### SELinux Options
+### SELinux options
 
-Modules that create or manage files/paths can accept a shared `selinux` object:
+modules that create or manage files/paths can take a shared `selinux` object:
 
 ```json
 {
@@ -406,17 +403,17 @@ Modules that create or manage files/paths can accept a shared `selinux` object:
 }
 ```
 
-Fields:
+fields:
 
-- `enabled`: Optional boolean. Useful when a caller wants only `restorecon`.
-- `path`: Path to relabel. If omitted, the module may use its managed path.
-- `path_pattern`: Exact `semanage fcontext` pattern. If omitted and
-  `context_type` is set, the agent derives it from `path`; recursive paths use
-  `PATH(/.*)?`.
-- `context_type`: SELinux type passed to `semanage fcontext -a -t`.
-- `recursive`: Adds `-R` to `restorecon` and affects default `path_pattern`.
+- `enabled`: optional boolean. handy when a caller only wants `restorecon`
+- `path`: path to relabel. if omitted, the module can use its managed path
+- `path_pattern`: exact `semanage fcontext` pattern. if omitted and
+  `context_type` is set, the agent derives it from `path` (recursive paths use
+  `PATH(/.*)?`)
+- `context_type`: SELinux type passed to `semanage fcontext -a -t`
+- `recursive`: adds `-R` to `restorecon` and affects the default `path_pattern`
 
-Actions that support this shared object include:
+actions that support it:
 
 - `apps.create`
 - `apps.update`
@@ -431,12 +428,12 @@ Actions that support this shared object include:
 `network.set_config` always relabels the keyfile with its default context and
 rejects `path`, `path_pattern` and `context_type`.
 
-SELinux operation responses are returned as a `selinux` array of command result
+SELinux operation results come back as a `selinux` array of command result
 objects.
 
-## Common Command Result
+## Common command result
 
-Many command-backed actions return:
+a lot of command-backed actions return:
 
 ```json
 {
@@ -448,39 +445,38 @@ Many command-backed actions return:
 }
 ```
 
-Some read actions also parse `stdout` into a stable JSON field, such as `data`,
+some reads also parse `stdout` into a stable JSON field, like `data`,
 `services`, `domains`, `domain`, `booleans`, or `file_contexts`.
 
 ## Modules
 
-The enabled module set depends on build features. Default features are
+the enabled module set depends on build features. default features are
 `apps`, `files`, `recipes`, `selinux`, `services`, `quadlets`,
 `reverse-proxy`, `podman`, `samba`, `nfs`, `users`, `storage`, `network`,
-`power`, `updates` and `remote-access`; `virtual-machines` is optional.
+`power`, `updates` and `remote-access`. `virtual-machines` is optional.
 `settings` is always compiled.
 
-Actions listed as privileged (`privileged_actions` in `capabilities`) always
-run as root. The others run as the session's user (through `runuser`) on the
-local socket, and as root for remote controllers and the setup session,
-unless `run_as` or the module's default says otherwise (see
-[Run As](#run-as)).
+actions listed as privileged (`privileged_actions` in `capabilities`) always
+run as root. the rest run as the session's user (through `runuser`) on the
+local socket, and as root for remote controllers and the setup session, unless
+`run_as` or the module's default says otherwise (see [run as](#run-as)).
 
-Payload values that become positional arguments of a host command (service,
+payload values that become positional args of a host command (service,
 container, VM and account names, paths given to `df`, `umount`, `mount`,
-`restorecon` or `semanage`, and the like) may not be empty or start with `-`,
-so they can never be read as an option. Unknown payload fields are ignored
-unless a section says otherwise.
+`restorecon` or `semanage`, etc) can't be empty or start with `-`, so they can
+never get read as an option. unknown payload fields are ignored unless a
+section says otherwise.
 
-Request payloads are plain JSON objects. Payload types shared across modules —
-such as `ServiceScope`, `AppScope`, and the `apps` module's `App*` requests —
-are defined in `src/types/`; the shared `SelinuxOptions` lives in
-`src/agent/module_support.rs`. All are deserialized with `serde`.
+request payloads are plain JSON objects. payload types shared across modules
+(like `ServiceScope`, `AppScope`, and the `apps` module's `App*` requests) are
+defined in `src/types/`, and the shared `SelinuxOptions` lives in
+`src/agent/module_support.rs`. all of them are deserialized with `serde`.
 
 ### settings
 
-Always available.
+always available.
 
-Actions:
+actions:
 
 - `get_system`
 - `set_hostname` (privileged)
@@ -488,13 +484,13 @@ Actions:
 - `set_locale` (privileged)
 - `set_timezone` (privileged)
 
-Request:
+request:
 
 ```json
 { "module": "settings", "action": "get_system", "payload": {} }
 ```
 
-Payload response:
+payload response:
 
 ```json
 {
@@ -504,25 +500,25 @@ Payload response:
 }
 ```
 
-The setters return the command result and accept `dry_run`:
+the setters return the command result and accept `dry_run`:
 
-- `set_hostname` `{ "hostname": "server" }` runs `hostnamectl set-hostname`.
+- `set_hostname` `{ "hostname": "server" }` runs `hostnamectl set-hostname`
 - `set_keymap` `{ "layout": "de", "variant": "nodeadkeys" }` runs
-  `localectl set-x11-keymap`, which also sets the console keymap. `layout`
-  (comma-separated for several) and the optional `variant` are 1–64 letters,
-  digits, `_`, `-` or `,`.
+  `localectl set-x11-keymap`, which sets the console keymap too. `layout`
+  (comma-separated for several) and the optional `variant` are 1-64 letters,
+  digits, `_`, `-` or `,`
 - `set_locale` `{ "locale": "de_DE.UTF-8" }` sets `LANG` with
-  `localectl set-locale`. Locales start with a letter and contain letters,
-  digits, `_`, `.`, `-` or `@`.
+  `localectl set-locale`. locales start with a letter and contain letters,
+  digits, `_`, `.`, `-` or `@`
 - `set_timezone` `{ "timezone": "Europe/Berlin" }` runs
   `timedatectl set-timezone` with an IANA name: a letter first, then letters,
-  digits, `_`, `-`, `+` or `/`, no `..` and no trailing `/`.
+  digits, `_`, `-`, `+` or `/`, no `..` and no trailing `/`
 
 ### files
 
-Feature: `files`
+feature: `files`
 
-Actions:
+actions:
 
 - `read`
 - `write` (privileged)
@@ -533,11 +529,11 @@ Actions:
 { "path": "/etc/example.conf" }
 ```
 
-`read` returns `{path, contents}`. Both actions only accept a regular file:
-a FIFO, device, socket or directory is refused (without blocking on it).
-`read` refuses files larger than 16 MiB and files that are not UTF-8.
-`write` creates the file if needed and otherwise replaces its contents in
-place, keeping its owner, mode and SELinux label.
+`read` returns `{path, contents}`. both actions only take a regular file, so a
+FIFO, device, socket or directory gets refused (without blocking on it).
+`read` refuses files bigger than 16 MiB and files that aren't UTF-8. `write`
+creates the file if it has to and otherwise replaces its contents in place,
+keeping its owner, mode and SELinux label.
 
 `write` payload:
 
@@ -565,9 +561,9 @@ place, keeping its owner, mode and SELinux label.
 
 ### recipes
 
-Feature: `recipes`
+feature: `recipes`
 
-Actions:
+actions:
 
 - `render` (privileged: it writes `output_dir`, so `run_as: both` is refused)
 - `render_inline`
@@ -575,16 +571,17 @@ Actions:
 - `context_inline`
 
 `render` and `render_inline` accept `source: {catalog: "official"|"community"|"custom",
-url?, sha256}` and `allow_unpinned_images: false`. The digest covers exact recipe
-and template bytes using the [canonical v1 algorithm](recipes.md#canonical-bundle-digest-v1).
-Omitted source means custom with pinning enforced. Only custom may explicitly
-opt out; official/community opt-out and any digest mismatch are errors before
-writes, including dry runs. Responses include verified `source` metadata and
-the computed digest. Context actions are unchanged. No catalog fetching occurs.
-See [image policy and limitations](recipes.md#rendered-image-policy).
+url?, sha256}` and `allow_unpinned_images: false`. the digest covers the exact
+recipe and template bytes using the
+[canonical v1 algorithm](recipes.md#canonical-bundle-digest-v1). no source means
+custom with pinning enforced. only custom can explicitly opt out. an
+official/community opt-out or any digest mismatch is an error before anything
+gets written, dry runs included. responses include verified `source` metadata
+and the computed digest. context actions are unchanged. nothing fetches
+catalogs. see [image policy and limitations](recipes.md#rendered-image-policy).
 
 `render` payload (`templates_dir` is a directory holding the templates the
-recipe names; Tetra doesn't ship templates, and the catalog's recipes in
+recipe names. Tetra doesn't ship templates, and the catalog's recipes in
 [Ultramarine-Linux/recipes](https://github.com/Ultramarine-Linux/recipes)
 reach hosts inline through `render_inline`):
 
@@ -598,7 +595,7 @@ reach hosts inline through `render_inline`):
 }
 ```
 
-Response payload:
+response payload:
 
 ```json
 {
@@ -617,10 +614,10 @@ Response payload:
 }
 ```
 
-Recipe resource kinds include Quadlet resources (`container`, `network`,
-`volume`, `image`, `pod`, `kube`) and `file` companion resources. Companion file
-resources are intended to be installed through `quadlets.install.files`, under
-the mutable companion-file bundle directory.
+recipe resource kinds include Quadlet resources (`container`, `network`,
+`volume`, `image`, `pod`, `kube`) and `file` companion resources. companion
+file resources are meant to be installed through `quadlets.install.files`,
+under the mutable companion-file bundle directory.
 
 `render_inline` payload:
 
@@ -636,15 +633,14 @@ the mutable companion-file bundle directory.
 }
 ```
 
-The response holds the parsed `recipe`, rendered `resources`, and verified `source`.
-`render_inline` writes nothing.
+the response holds the parsed `recipe`, rendered `resources`, and verified
+`source`. `render_inline` writes nothing.
 
-This action is intended for recipe bundles fetched from a remote catalog by a
-dashboard or control plane. Tetra does not need to be updated when new recipes
-are published, as long as the bundle uses a recipe schema the installed Tetra
-version understands.
+it's meant for recipe bundles a dashboard or control plane fetched from a
+remote catalog. Tetra doesn't need an update when new recipes get published,
+as long as the bundle uses a recipe schema the installed Tetra understands.
 
-Recommended remote catalog shape:
+recommended remote catalog shape:
 
 ```json
 {
@@ -664,15 +660,15 @@ Recommended remote catalog shape:
 }
 ```
 
-`context_inline` accepts the same `recipe` and `values` fields as
-`render_inline` (no `templates`), and returns the parsed `recipe` and the
+`context_inline` takes the same `recipe` and `values` fields as
+`render_inline` (no `templates`) and returns the parsed `recipe` and the
 resolved parameter `context` without rendering templates.
 
 `render` and `context` read the recipe, templates and values from host paths,
 and `render` writes to `output_dir` unless `dry_run` is set, so both are
-administrator-only on the local socket, as is `render_inline` (a template can
-loop for a very long time on the one-at-a-time queue). Only `context_inline`
-can be granted.
+admin-only on the local socket. so is `render_inline` (a template can loop for
+a really long time on the one-at-a-time queue). only `context_inline` can be
+granted.
 
 `context` payload:
 
@@ -685,14 +681,14 @@ can be granted.
 }
 ```
 
-Response payload contains a `context` object with recipe metadata and resolved
+the response payload has a `context` object with recipe metadata and resolved
 parameter values.
 
 ### quadlets
 
-Feature: `quadlets`
+feature: `quadlets`
 
-Actions:
+actions:
 
 - `list`
 - `read`
@@ -702,51 +698,55 @@ Actions:
 - `install` (privileged)
 - `list_files`
 
-Shared payload fields:
+shared payload fields:
 
-- `scope`: `"apps"` (the default) or `"system"`, as in `apps`. Apps scope is
-  the rootless Quadlets of the `ultramarine-apps` account, whoever is signed
-  in; system scope is rootful, for real system services. The `"user"` scope
-  of earlier releases (the signed-in user's home) is gone and refused: user
-  apps belong to the shared apps account, not to whoever installed them.
-- `base_dir`: Optional override. Useful for tests and custom deployments.
-- `files_base_dir`: Optional override for companion files.
+- `scope`: `"apps"` (the default) or `"system"`, same as `apps`. apps scope is
+  the rootless Quadlets of the `ultramarine-apps` account, no matter who's
+  signed in. system scope is rootful, for real system services. the `"user"`
+  scope from earlier releases (the signed-in user's home) is gone and refused,
+  bc user apps belong to the shared apps account, not whoever installed them
+- `base_dir`: optional override. useful for tests and custom deployments
+- `files_base_dir`: optional override for companion files
 
-Default Quadlet unit directories:
+default Quadlet unit directories:
 
-- Apps scope: `~ultramarine-apps/.config/containers/systemd`
-  (`/var/lib/ultramarine-apps/...`; the home comes from the account database)
-- System scope: `/etc/containers/systemd`
+- apps scope: `~ultramarine-apps/.config/containers/systemd`
+  (`/var/lib/ultramarine-apps/...`, the home comes from the account database)
+- system scope: `/etc/containers/systemd`
 
-Default companion file directories:
+default companion file directories:
 
-- Apps scope: `~ultramarine-apps/.local/share/tetra/quadlets`
-- System scope: `/var/lib/tetra/quadlets`
+- apps scope: `~ultramarine-apps/.local/share/tetra/quadlets`
+- system scope: `/var/lib/tetra/quadlets`
 
-During `install`, companion files are written under a per-Quadlet bundle directory
-derived from the first Quadlet resource name. For example, `app.container` companion
-files default to `~ultramarine-apps/.local/share/tetra/quadlets/app` in apps
-scope and `/var/lib/tetra/quadlets/app` in system scope.
+during `install`, companion files get written under a per-Quadlet bundle
+directory derived from the first Quadlet resource name. so `app.container`
+companion files default to `~ultramarine-apps/.local/share/tetra/quadlets/app`
+in apps scope and `/var/lib/tetra/quadlets/app` in system scope.
 
-In apps scope, every file and directory Tetra writes below the account's home
+in apps scope, every file and directory Tetra writes below the account's home
 is handed to `ultramarine-apps` (`fchown` on the open file before it gets its
-final name; modes stay `0600` for units and `0644` for companions, directories are
-`0755` and the home `0700`), and the `write` and `install` responses say so
-with `"owner": "ultramarine-apps"` (`"root"` in system scope). Since the
-account (and so an app container's root) owns that tree, no path in it is
-followed through a symlink: a symlink at a directory on the way fails the
-action (`... contains a symlink; refusing to follow it`), one at the file
-being written is replaced, `delete` removes a symlink itself, `read` refuses
-anything but a regular file with a single link, and listings skip symlinks
-(`apps.list` reports a symlinked bundle as invalid).
-A write is refused if the home belongs to anyone but the account or Tetra.
-Without root (tests, development) files keep their owner. See
-[architecture.md](architecture.md#files-in-the-apps-home). `quadlets` only writes files: run
-`services.daemon_reload` with `"scope": "apps"` afterwards, and use
-`apps.create` (which also prepares the account, see [apps](#apps)) to install
-apps.
+final name. modes stay `0600` for units and `0644` for companions, directories
+are `0755` and the home `0700`), and the `write` and `install` responses say so
+with `"owner": "ultramarine-apps"` (`"root"` in system scope). since the
+account (and so an app container's root) owns that tree, no path in it is ever
+followed through a symlink:
 
-Supported Quadlet filename extensions:
+- a symlink at a directory on the way fails the action
+  (`... contains a symlink; refusing to follow it`)
+- one at the file being written gets replaced
+- `delete` removes the symlink itself
+- `read` refuses anything but a regular file with a single link
+- listings skip symlinks (`apps.list` reports a symlinked bundle as invalid)
+
+a write is refused if the home belongs to anyone but the account or Tetra.
+without root (tests, dev) files keep their owner. see
+[architecture.md](architecture.md#files-in-the-apps-home). `quadlets` only
+writes files: run `services.daemon_reload` with `"scope": "apps"` afterwards,
+and use `apps.create` (which also prepares the account, see [apps](#apps)) to
+install apps.
+
+supported Quadlet filename extensions:
 
 - `.container`
 - `.kube`
@@ -803,17 +803,18 @@ Supported Quadlet filename extensions:
 }
 ```
 
-`resources` are validated as Quadlet files and written to the Quadlet unit directory.
-`files` are companion files written under the mutable companion-file bundle directory,
-support nested relative paths, and are rejected if the path escapes the bundle directory.
+`resources` get validated as Quadlet files and written to the Quadlet unit
+directory. `files` are companion files written under the mutable
+companion-file bundle directory. they support nested relative paths and get
+rejected if the path escapes the bundle directory.
 
-Validation (`validate`, `write`, `install`) checks the extension, that the
-contents are not empty, and that they contain a Quadlet section header
-(`[Container]`, `[Kube]`, `[Network]`, `[Pod]` or `[Volume]`); it is not a
-full `quadlet -dryrun`. Files are written atomically, unit files with mode
-`0600` (they can hold secrets) and companion files `0644`. A path that is
-absolute, contains `..` or passes through a symlink below the base directory
-is refused by `read`, `write`, `delete` and `install`.
+validation (`validate`, `write`, `install`) checks the extension, that the
+contents aren't empty, and that they contain a Quadlet section header
+(`[Container]`, `[Kube]`, `[Network]`, `[Pod]` or `[Volume]`). it's not a full
+`quadlet -dryrun`. files are written atomically, unit files with mode `0600`
+(they can hold secrets) and companion files `0644`. `read`, `write`, `delete`
+and `install` refuse a path that's absolute, contains `..` or passes through a
+symlink below the base directory.
 
 `list_files` payload:
 
@@ -821,8 +822,8 @@ is refused by `read`, `write`, `delete` and `install`.
 { "scope": "apps" }
 ```
 
-`list_files` returns all regular files under the selected base directory, including
-companion files:
+`list_files` returns every regular file under the selected base directory,
+companion files included:
 
 ```json
 {
@@ -843,7 +844,7 @@ companion files:
 }
 ```
 
-To read a companion file from the companion-file directory, include
+to read a companion file from the companion-file directory, put
 `"companion": true` in the `read` payload.
 
 `delete` payload:
@@ -858,57 +859,58 @@ To read a companion file from the companion-file directory, include
 
 ### apps
 
-Feature: `apps`
+feature: `apps`
 
-Cooks recipes into installed Quadlet-backed apps and manages their lifecycle.
-An app is a named bundle: rendered Quadlet units land in the Quadlet scan
-directory, while companion files and a manifest (`app.json`) live under a
-per-app directory inside the companion-file data root (the same roots used by
-the `quadlets` module).
+cooks recipes into installed Quadlet-backed apps and manages their lifecycle.
+an app is a named bundle: rendered Quadlet units land in the Quadlet scan
+directory, and companion files plus a manifest (`app.json`) live under a
+per-app directory inside the companion-file data root (same roots the
+`quadlets` module uses).
 
-Every action takes `scope`, an `AppScope`:
+every action takes `scope`, an `AppScope`:
 
 - `"apps"` (the default): a rootless app of the `ultramarine-apps` system
-  account (UID/GID 242, home `/var/lib/ultramarine-apps`). Units go to its
+  account (UID/GID 242, home `/var/lib/ultramarine-apps`). units go to its
   `~/.config/containers/systemd`, the bundle to its
   `~/.local/share/tetra/quadlets/<name>`, all owned by the account (see
   [quadlets](#quadlets)), and the services run in its lingering user manager
-  (`systemctl --user -M ultramarine-apps@`).
+  (`systemctl --user -M ultramarine-apps@`)
 - `"system"`: a rootful app, for real system services:
   `/etc/containers/systemd`, `/var/lib/tetra/quadlets/<name>` (root's) and
-  the system manager.
+  the system manager
 
-The manifest records the scope, and `get`, `update` and `remove` refuse an
-app whose manifest names another scope, so an app stays where it was
-installed: apps that earlier releases installed in system scope keep working
-with `"scope": "system"` (they are not listed in apps scope).
+the manifest records the scope, and `get`, `update` and `remove` refuse an app
+whose manifest names another scope, so an app stays where it was installed.
+apps that older releases installed in system scope keep working with
+`"scope": "system"` (they just don't show up in apps scope).
 
 `list` takes `scope`: `"apps"` (the default), `"system"` or `"all"`, and
 returns `{apps: [...], invalid: [...], roots: [{scope, files_base_dir}]}`,
-plus `files_base_dir` when one scope is listed. Each app carries its `scope`.
-Any `scope` other than `"apps"`, on any `apps` or `quadlets` action, needs the
-`system_services` grant: system scope belongs to the system services page. Tetra does not
-move them; reinstalling one in apps scope (and moving its data) is up to the
-administrator. A `"user"` scope (earlier releases' per-user home) is refused,
-and a manifest that says `user` is listed as `invalid`. The manifest records the recipe source, parameter
-values, installed unit filenames, and companion files so `update` can
-re-render and `remove` can clean up without the caller resending the recipe.
+plus `files_base_dir` when only one scope is listed. each app carries its
+`scope`. any `scope` other than `"apps"`, on any `apps` or `quadlets` action,
+needs the `system_services` grant, since system scope belongs to the system
+services page. Tetra doesn't migrate those apps. reinstalling one in apps scope
+(and moving its data) is on the admin. a `"user"` scope (the per-user home from
+older releases) is refused, and a manifest that says `user` gets listed as
+`invalid`. the manifest records the recipe source, parameter values, installed
+unit filenames, and companion files so `update` can re-render and `remove` can
+clean up without the caller resending the recipe.
 
-Request payloads deserialize into the `App*` types in `src/types/apps.rs`
+request payloads deserialize into the `App*` types in `src/types/apps.rs`
 (`AppCreateRequest`, `AppUpdateRequest`, `AppGetRequest`, `AppListRequest`,
 `AppRequest` for `remove`), and the manifest is the serialized `AppManifest`
-type. The recipe source is `AppRecipeSource`: exactly one of an inline recipe
+type. the recipe source is `AppRecipeSource`: exactly one of an inline recipe
 (`recipe` plus optional `templates`) or an on-disk recipe (`recipe_path` plus
-optional `templates_dir`). An on-disk recipe is read once, when `create` or
-`update` receives it, and stored as an inline snapshot. A stored manifest with
-an on-disk recipe (from an older release) is accepted only in system scope:
+optional `templates_dir`). an on-disk recipe is read once, when `create` or
+`update` gets it, and stored as an inline snapshot. a stored manifest with an
+on-disk recipe (from an older release) is only accepted in system scope.
 apps-scope manifests live in the apps account's home, which that account (and
-so its containers) can write, so one naming an on-disk recipe is refused by
-`get`, `update` and `remove` and listed as `invalid`. `get` never reads a
-recipe from disk; for a system-scope on-disk recipe it shows every value as
-`"********"`, since it cannot tell which are secrets.
+so its containers) can write, so `get`, `update` and `remove` refuse one that
+names an on-disk recipe and it gets listed as `invalid`. `get` never reads a
+recipe from disk. for a system-scope on-disk recipe it shows every value as
+`"********"`, since it can't tell which ones are secrets.
 
-Actions:
+actions:
 
 - `list`
 - `get`
@@ -917,17 +919,18 @@ Actions:
 - `remove` (privileged)
 
 `create`/`update` also accept `source: {catalog: "official"|"community"|"custom",
-url?, sha256}` and `allow_unpinned_images`. Pinning is enabled by default; only
-custom may explicitly opt out. Supplied source digests are always checked before
-install writes. Missing source on create/replacement means custom. On update
-without a replacement recipe, omitted source and opt-out retain the manifest
-policy; replacement resets policy unless explicitly supplied. The manifest
-records verified `source` (including computed digest) and `allow_unpinned_images`,
-and disk recipes are stored as inline snapshots. Old manifests deserialize with
-no source and pinning enabled. See [verification algorithm and image policy](recipes.md#install-time-source-verification-and-image-pinning).
+url?, sha256}` and `allow_unpinned_images`. pinning is on by default and only
+custom can explicitly opt out. supplied source digests always get checked
+before install writes. missing source on create/replacement means custom. on
+an update without a replacement recipe, an omitted source and opt-out keep the
+manifest's policy. a replacement resets the policy unless it's explicitly
+supplied. the manifest records the verified `source` (computed digest
+included) and `allow_unpinned_images`, and disk recipes are stored as inline
+snapshots. old manifests deserialize with no source and pinning on. see
+[verification algorithm and image policy](recipes.md#install-time-source-verification-and-image-pinning).
 
-App names may contain letters, digits, `.`, `_`, and `-`, and must not start
-with `.` or `-`.
+app names can contain letters, digits, `.`, `_`, and `-`, and can't start with
+`.` or `-`.
 
 `create` payload (inline recipe):
 
@@ -951,7 +954,7 @@ with `.` or `-`.
 }
 ```
 
-A recipe can also be loaded from disk instead:
+or load the recipe from disk:
 
 ```json
 {
@@ -962,72 +965,73 @@ A recipe can also be loaded from disk instead:
 }
 ```
 
-Inline `values` are merged over the optional `values_path` file, so recipe
+inline `values` get merged over the optional `values_path` file, so recipe
 defaults and per-instance overrides can ship in one call.
 
-If the recipe declares a `bundle_dir` parameter and the caller does not
-supply a value for it, `create` and `update` inject the app's bundle
-directory path (e.g. `/var/lib/ultramarine-apps/.local/share/tetra/quadlets/my-site`)
-so templates can
-bind-mount companion files with `Volume={{ bundle_dir }}/...` without the
-caller knowing the agent's layout. An explicitly supplied `bundle_dir`
-always wins, and recipes that do not declare the parameter are unaffected
-(undeclared values never reach the render context). Mount subdirectories
+if the recipe declares a `bundle_dir` parameter and the caller doesn't give it
+a value, `create` and `update` inject the app's bundle directory path (e.g.
+`/var/lib/ultramarine-apps/.local/share/tetra/quadlets/my-site`) so templates
+can bind-mount companion files with `Volume={{ bundle_dir }}/...` without the
+caller knowing the agent's layout. an explicitly supplied `bundle_dir` always
+wins, and recipes that don't declare the parameter aren't affected (undeclared
+values never reach the render context). mount subdirectories
 (`Volume={{ bundle_dir }}/site:/usr/share/nginx/html:ro,z`), not the bundle
-root, which holds `app.json`; a pinned kube unit's `Yaml=` must be
+root, which holds `app.json`. a pinned kube unit's `Yaml=` has to be
 `{{ bundle_dir }}/<bundled file>` in the real bundle directory (see the
 [image policy](recipes.md#rendered-image-policy)).
 
 `create` renders the recipe, writes the Quadlet units and companion files,
 writes `<bundle>/app.json`, optionally applies SELinux contexts to the bundle,
-and — unless `converge` is `false` — prepares the apps account (apps scope),
-runs `systemctl daemon-reload`, then starts the derived services. Quadlet services are generated units, which
-`systemctl enable` refuses; a unit's `[Install]` section (for example
-`WantedBy=default.target`) is what starts it at boot. Service names are derived from unit
-filenames: `.container` and `.kube` units map to `<stem>.service`, `.pod`
-units to `<stem>-pod.service`; network and volume units have no service.
-`converge` defaults to `true`; `create` and `update` never run `systemctl
-enable` or `disable`.
+and (unless `converge` is `false`) prepares the apps account (apps scope), runs
+`systemctl daemon-reload`, then starts the derived services. Quadlet services
+are generated units, which `systemctl enable` refuses. a unit's `[Install]`
+section (e.g. `WantedBy=default.target`) is what starts it at boot. service
+names come from unit filenames: `.container` and `.kube` units map to
+`<stem>.service`, `.pod` units to `<stem>-pod.service`, and network and volume
+units have no service. `converge` defaults to `true`. `create` and `update`
+never run `systemctl enable` or `disable`.
 
-Preparing the apps account (`account` in the response; empty in system
-scope or with `converge: false`) makes sure the host can run rootless apps,
-skipping what is already there:
+preparing the apps account (`account` in the response, empty in system scope
+or with `converge: false`) makes sure the host can run rootless apps, skipping
+whatever's already there:
 
-1. Subordinate UIDs and GIDs, which `systemd-sysusers` does not allocate:
+1. subordinate UIDs and GIDs, which `systemd-sysusers` doesn't allocate:
    when `/etc/subuid` or `/etc/subgid` has no range for `ultramarine-apps`
    (by name or UID), `usermod --add-subuids FIRST-LAST --add-subgids
    FIRST-LAST ultramarine-apps` with the first free range of 65536 IDs from
-   524288 up, as `useradd` picks them (Fedora's `SUB_UID_MIN`/`COUNT`).
-2. Lingering: `loginctl enable-linger ultramarine-apps` unless
+   524288 up, the same way `useradd` picks them (Fedora's
+   `SUB_UID_MIN`/`COUNT`)
+2. lingering: `loginctl enable-linger ultramarine-apps` unless
    `/var/lib/systemd/linger/ultramarine-apps` exists (the packaged
    `tetra.tmpfiles.conf` creates it), then `systemctl start user@242.service`,
-   so the account's manager is running before Tetra talks to it.
-3. On SELinux hosts, unless `/var/lib/tetra/apps-storage-labels` records
-   that it was done: `semanage fcontext -a -e /var/lib/containers/storage
+   so the account's manager is up before Tetra talks to it
+3. on SELinux hosts, unless `/var/lib/tetra/apps-storage-labels` records that
+   it's done: `semanage fcontext -a -e /var/lib/containers/storage
    /var/lib/ultramarine-apps/.local/share/containers/storage` (skipped when
-   the policy's `file_contexts.subs` already has it), creating that
-   directory (owned by the account) and `restorecon -R` on it, so rootless
-   storage gets the labels of rootful storage (a home under `/var/lib` gets
-   none of the `HOME_DIR` rules that label rootless storage in `/home`). The
-   record is written only once `restorecon` succeeds, so a failed relabel
-   is retried on the next converge.
+   the policy's `file_contexts.subs` already has it), creating that directory
+   (owned by the account) and `restorecon -R` on it, so rootless storage gets
+   the labels of rootful storage (a home under `/var/lib` gets none of the
+   `HOME_DIR` rules that label rootless storage in `/home`). the record only
+   gets written once `restorecon` succeeds, so a failed relabel is retried on
+   the next converge
 
-The account must exist (`systemd-sysusers`); converging in apps scope fails
-otherwise. Rootless containers cannot publish ports below 1024 unless the
+the account has to exist (`systemd-sysusers`), otherwise converging in apps
+scope fails. rootless containers can't publish ports below 1024 unless the
 host lowers `net.ipv4.ip_unprivileged_port_start`, so in apps scope `create`
-and `update` refuse a `PublishPort=` host port below it (best effort: kube
-`hostPort` and raw `PodmanArgs` are not parsed); put a reverse proxy in
-front instead. Units must use `WantedBy=default.target` (as the shipped
-recipes do): the user manager has no `multi-user.target`.
+and `update` refuse a `PublishPort=` host port below it (best effort, kube
+`hostPort` and raw `PodmanArgs` aren't parsed). put a reverse proxy in front
+instead. units have to use `WantedBy=default.target` (like the shipped recipes
+do) bc the user manager has no `multi-user.target`.
 
-A parameter with a `generate` strategy (such as `random_32`) and neither a
-value nor a default is generated once and stored in the manifest with the
-other values, so later `update`s keep it instead of generating a new secret.
-`app.json` is written atomically and private (`0600`, the apps account's in
-apps scope, root's in system scope), because it holds those values. The `create` and `update` responses return the manifest as stored,
-secrets included; only `get` redacts them.
+a parameter with a `generate` strategy (like `random_32`) and neither a value
+nor a default gets generated once and stored in the manifest with the other
+values, so later `update`s keep it instead of generating a new secret.
+`app.json` is written atomically and private (`0600`, owned by the apps
+account in apps scope, root in system scope) since it holds those values. the
+`create` and `update` responses return the manifest as stored, secrets
+included. only `get` redacts them.
 
-Response:
+response:
 
 ```json
 {
@@ -1065,8 +1069,8 @@ Response:
 { "scope": "apps" }
 ```
 
-Returns one summary per app plus an `invalid` array naming bundle directories
-whose manifest could not be read (corrupted bundles or stray unmanaged
+returns one summary per app plus an `invalid` array naming bundle directories
+whose manifest couldn't be read (corrupted bundles or stray unmanaged
 directories):
 
 ```json
@@ -1095,14 +1099,14 @@ directories):
 { "name": "my-site", "scope": "apps" }
 ```
 
-Returns the manifest plus the unit listing (each unit with its absolute path
+returns the manifest plus the unit listing (each unit with its absolute path
 and an `exists` flag), the companion files and the derived services. `get` is
 open to users granted `apps: view`, so the values of the recipe's `secret`
-parameters are replaced by `"********"` (every value is, if the stored recipe
-cannot be read). Template bodies in `recipe.templates` are `"********"` too,
-since they are the app's units and files (`quadlets.read` is admin-only); the
-template names are kept. `update` renders from the stored templates, so
-nothing needs to be sent back.
+parameters get replaced with `"********"` (every value does, if the stored
+recipe can't be read). template bodies in `recipe.templates` are `"********"`
+too, since they're the app's units and files (`quadlets.read` is admin-only).
+template names are kept. `update` renders from the stored templates, so you
+don't need to send anything back.
 
 `update` payload:
 
@@ -1114,17 +1118,17 @@ nothing needs to be sent back.
 }
 ```
 
-Loads the stored manifest, optionally replaces the recipe source (same fields
+loads the stored manifest, optionally replaces the recipe source (same fields
 as `create`, for recipe upgrades), merges `values` per key over the stored
-values so previously collected secrets do not need to be resent, re-renders,
-installs the new bundle, deletes units and companion files that are no longer
-rendered, rewrites the manifest, and (unless `converge` is `false`) runs
-`daemon-reload` and restarts the derived services. The response adds
+values so previously collected secrets don't have to be resent, re-renders,
+installs the new bundle, deletes units and companion files that aren't
+rendered anymore, rewrites the manifest, and (unless `converge` is `false`)
+runs `daemon-reload` and restarts the derived services. the response adds
 `removed_units` and `removed_files`.
 
-A value of `"********"` for a secret parameter (for any parameter, if the
-recipe cannot be read) is ignored and the stored value kept, so the values
-from `get` can be sent back unchanged.
+a value of `"********"` for a secret parameter (for any parameter, if the
+recipe can't be read) is ignored and the stored value kept, so you can send
+the values from `get` back unchanged.
 
 `remove` payload:
 
@@ -1137,26 +1141,26 @@ from `get` can be sent back unchanged.
 }
 ```
 
-Stops the derived services (failures are reported inline in the
-`systemd` array and tolerated), deletes the Quadlet units, runs
-`daemon-reload`, and removes the bundle directory. Volumes created by Podman
-for the app's `.volume` units are intentionally preserved.
+stops the derived services (failures get reported inline in the `systemd`
+array and tolerated), deletes the Quadlet units, runs `daemon-reload`, and
+removes the bundle directory. volumes Podman created for the app's `.volume`
+units are kept on purpose.
 
 `create`, `update`, and `remove` all honor `dry_run`, which previews the file
 writes and the exact `usermod`, `loginctl`, `semanage` and `systemctl`
-commands without changing the host. In apps scope these are
+commands without touching the host. in apps scope those are
 `systemctl --user -M ultramarine-apps@ daemon-reload` and
-`systemctl --user -M ultramarine-apps@ start|restart|stop <service>`. Setting
-`converge: false` skips systemd interaction entirely, which is useful for
-staging files on hosts without systemd.
+`systemctl --user -M ultramarine-apps@ start|restart|stop <service>`.
+`converge: false` skips systemd entirely, which is useful for staging files on
+hosts without systemd.
 
 ### services
 
-Feature: `services`
+feature: `services`
 
-Backed by `systemctl` and `journalctl`.
+backed by `systemctl` and `journalctl`.
 
-Actions:
+actions:
 
 - `list`
 - `status`
@@ -1168,21 +1172,21 @@ Actions:
 - `enable` (privileged)
 - `disable` (privileged)
 
-Every action takes an optional `scope`:
+every action takes an optional `scope`:
 
-- `system` (the default): the system manager.
+- `system` (the default): the system manager
 - `user`: the user manager of whoever the command runs as (`systemctl
-  --user`, `journalctl --user`).
+  --user`, `journalctl --user`)
 - `apps`: the user manager of `ultramarine-apps`, where apps-scope apps run.
-  As root (privileged actions, `run_as: root`) that is `systemctl --user -M
+  as root (privileged actions, `run_as: root`) that's `systemctl --user -M
   ultramarine-apps@`, and `logs` reads `journalctl _UID=<uid>
-  _SYSTEMD_USER_UNIT=<service>`; reads with `"run_as": "apps"` use plain
-  `--user` as the account itself. A signed-in user's own `runuser` cannot
-  reach the account's manager, so `list` and `status` in this scope default
-  to `run_as: apps`. `logs` does not: journald keeps a system UID's entries in
-  the system journal, which the account cannot read, so it runs as the
-  signed-in user (who reads them through the journal's ACLs, as an
-  administrator does) or as root.
+  _SYSTEMD_USER_UNIT=<service>`. reads with `"run_as": "apps"` use plain
+  `--user` as the account itself. a signed-in user's own `runuser` can't reach
+  the account's manager, so `list` and `status` in this scope default to
+  `run_as: apps`. `logs` doesn't: journald keeps a system UID's entries in the
+  system journal, which the account can't read, so it runs as the signed-in
+  user (who reads them through the journal's ACLs, same as an admin) or as
+  root
 
 `list` payload:
 
@@ -1190,7 +1194,7 @@ Every action takes an optional `scope`:
 { "scope": "apps", "run_as": "apps" }
 ```
 
-Response payload includes raw command output and parsed `services`:
+the response payload has the raw command output and parsed `services`:
 
 ```json
 {
@@ -1220,15 +1224,15 @@ Response payload includes raw command output and parsed `services`:
 
 `lines` defaults to 100.
 
-Mutation payload (`start`, `stop`, `restart`, `enable`, `disable` run
+mutation payload (`start`, `stop`, `restart`, `enable`, `disable` run
 `systemctl <action> <service>`):
 
 ```json
 { "service": "sshd.service", "dry_run": true }
 ```
 
-`daemon_reload` runs `systemctl daemon-reload`, for example after writing
-Quadlet files with the `quadlets` module:
+`daemon_reload` runs `systemctl daemon-reload`, e.g. after writing Quadlet
+files with the `quadlets` module:
 
 ```json
 { "scope": "system", "dry_run": true }
@@ -1236,12 +1240,12 @@ Quadlet files with the `quadlets` module:
 
 ### selinux
 
-Feature: `selinux`
+feature: `selinux`
 
-Backed by `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, and
+backed by `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, and
 `restorecon`.
 
-Actions:
+actions:
 
 - `status`
 - `enforce` (privileged)
@@ -1258,7 +1262,7 @@ Actions:
 {}
 ```
 
-Response payload includes parsed `selinux` status fields.
+the response payload has parsed `selinux` status fields.
 
 `booleans` payload:
 
@@ -1266,7 +1270,7 @@ Response payload includes parsed `selinux` status fields.
 {}
 ```
 
-Response payload:
+response payload:
 
 ```json
 {
@@ -1322,9 +1326,9 @@ Response payload:
 
 ### storage
 
-Feature: `storage`
+feature: `storage`
 
-Actions:
+actions:
 
 - `list`
 - `status`
@@ -1335,12 +1339,12 @@ Actions:
 
 `list` returns parsed `/proc/mounts` and `/proc/partitions` data.
 
-`zfs` is a read-only discovery action. It reports whether the ZFS kernel
-module or command-line tools are present and, when available, returns `pools`
-and `datasets` from `zpool list` and `zfs list`. Missing ZFS support returns
-`available: false` with empty arrays rather than an error.
+`zfs` is read-only discovery. it reports whether the ZFS kernel module or CLI
+tools are there and, when they are, returns `pools` and `datasets` from
+`zpool list` and `zfs list`. no ZFS support returns `available: false` with
+empty arrays, not an error.
 
-`status` includes the same `zfs` discovery object only when its payload sets
+`status` only includes the same `zfs` discovery object when its payload sets
 `"zfs": true`, since discovery spawns `zpool` and `zfs`.
 
 `status` payload:
@@ -1365,7 +1369,7 @@ and `datasets` from `zpool list` and `zfs list`. Missing ZFS support returns
 }
 ```
 
-`mount` response payload contains:
+`mount` response payload has:
 
 ```json
 {
@@ -1390,18 +1394,18 @@ and `datasets` from `zpool list` and `zfs list`. Missing ZFS support returns
 }
 ```
 
-`configure` appends `entry` to `fstab_path` (default `/etc/fstab`). The entry
-must be one line of 2 to 6 fields and not a comment. The response has
+`configure` appends `entry` to `fstab_path` (default `/etc/fstab`). the entry
+has to be one line of 2 to 6 fields and not a comment. the response has
 `fstab_path`, `configured`, `dry_run` and `selinux`.
 
-`status` runs `df -h PATH` and returns `{result}`, plus `zfs` when asked. `mount` runs
-`mount [-t fstype] [-o options] source target`.
+`status` runs `df -h PATH` and returns `{result}`, plus `zfs` when asked.
+`mount` runs `mount [-t fstype] [-o options] source target`.
 
 ### samba
 
-Feature: `samba`
+feature: `samba`
 
-Actions:
+actions:
 
 - `list_shares`
 - `get_config`
@@ -1410,7 +1414,7 @@ Actions:
 - `enable` (privileged)
 - `disable` (privileged)
 
-Default config path: `/etc/samba/smb.conf`
+default config path: `/etc/samba/smb.conf`
 
 `list_shares` and `get_config` payload:
 
@@ -1433,29 +1437,29 @@ Default config path: `/etc/samba/smb.conf`
 }
 ```
 
-Service actions accept:
+service actions accept:
 
 ```json
 { "dry_run": true }
 ```
 
-`list_shares` returns `{path, shares}`, `get_config` `{path, contents}`.
-`set_config` replaces the whole file (send the complete `smb.conf`, including
-`[global]`) in place, keeping its owner, mode and label; the shared `selinux`
-object defaults its `path` to the config file, so pass the share directory to
-label it. As with `files`, the config must be a regular file, and reads are
-limited to 16 MiB. `reload` runs `systemctl reload-or-restart smb.service`;
-`enable` and `disable` run `systemctl enable --now`/`disable --now` on it.
+`list_shares` returns `{path, shares}`, `get_config` returns `{path, contents}`.
+`set_config` replaces the whole file in place (send the complete `smb.conf`,
+`[global]` included), keeping its owner, mode and label. the shared `selinux`
+object defaults its `path` to the config file, so pass the share directory if
+you want that labeled. same as `files`, the config has to be a regular file
+and reads are capped at 16 MiB. `reload` runs
+`systemctl reload-or-restart smb.service`. `enable` and `disable` run
+`systemctl enable --now`/`disable --now` on it.
 
-`set_config` is administrator-only on the local socket (an `smb.conf` can run
-commands as root), and users granted `sharing` may only use the default
-`path`.
+`set_config` is admin-only on the local socket (an `smb.conf` can run commands
+as root), and users granted `sharing` can only use the default `path`.
 
 ### nfs
 
-Feature: `nfs`
+feature: `nfs`
 
-Actions:
+actions:
 
 - `list_exports`
 - `get_config`
@@ -1464,7 +1468,7 @@ Actions:
 - `enable` (privileged)
 - `disable` (privileged)
 
-Default config path: `/etc/exports`
+default config path: `/etc/exports`
 
 `list_exports` and `get_config` payload:
 
@@ -1487,26 +1491,26 @@ Default config path: `/etc/exports`
 }
 ```
 
-Service actions accept:
+service actions accept:
 
 ```json
 { "dry_run": true }
 ```
 
-`list_exports` returns `{path, exports}`, `get_config` `{path, contents}`.
-`set_config` replaces the whole file in place, like `samba.set_config`.
-`reload` runs `exportfs -ra`; `enable` and `disable` run `systemctl enable
---now`/`disable --now` on `nfs-server.service`.
+`list_exports` returns `{path, exports}`, `get_config` returns
+`{path, contents}`. `set_config` replaces the whole file in place, like
+`samba.set_config`. `reload` runs `exportfs -ra`. `enable` and `disable` run
+`systemctl enable --now`/`disable --now` on `nfs-server.service`.
 
-`set_config` is administrator-only on the local socket (an export with
-`no_root_squash` is root-equivalent), and users granted `sharing` may only
-use the default `path`.
+`set_config` is admin-only on the local socket (an export with
+`no_root_squash` is root-equivalent), and users granted `sharing` can only use
+the default `path`.
 
 ### network
 
-Feature: `network`
+feature: `network`
 
-Actions:
+actions:
 
 - `interfaces`
 - `status`
@@ -1521,8 +1525,8 @@ Actions:
 - `scan_wifi` (privileged)
 - `connect_wifi` (privileged)
 
-`interfaces` returns interface names, types, MAC addresses, and operstate
-from `/sys/class/net`, plus each interface's IPv4 and IPv6 `addresses`:
+`interfaces` returns interface names, types, MAC addresses, and operstate from
+`/sys/class/net`, plus each interface's IPv4 and IPv6 `addresses`:
 
 ```json
 {
@@ -1537,18 +1541,17 @@ from `/sys/class/net`, plus each interface's IPv4 and IPv6 `addresses`:
 }
 ```
 
-`type` is read from the interface's sysfs directory:
+`type` comes from the interface's sysfs directory:
 
 - `wifi`: a wireless device (`DEVTYPE=wlan` in `uevent`, or a `wireless` or
-  `phy80211` entry). Only these can be used with `scan_wifi` and
-  `connect_wifi`.
-- `ethernet`: a physical Ethernet device: link `type` is `1` (`ARPHRD_ETHER`),
-  it has a `device` link, and its `uevent` has no `DEVTYPE` (so it is not
-  wireless, a WWAN modem, a VLAN, a bridge, a bond, ...). Only these can be
-  used with `configure`.
-- `other`: everything else, such as loopback, bridges, bonds, VLANs, veth
-  pairs, WWAN modems, Podman networks, Tailscale and other tun devices, and
-  other virtual interfaces.
+  `phy80211` entry). only these work with `scan_wifi` and `connect_wifi`
+- `ethernet`: a physical Ethernet device: link `type` is `1`
+  (`ARPHRD_ETHER`), it has a `device` link, and its `uevent` has no `DEVTYPE`
+  (so it's not wireless, a WWAN modem, a VLAN, a bridge, a bond, ...). only
+  these work with `configure`
+- `other`: everything else, like loopback, bridges, bonds, VLANs, veth pairs,
+  WWAN modems, Podman networks, Tailscale and other tun devices, and other
+  virtual interfaces
 
 `scope` is derived from the address prefix, not the kernel's scope field:
 `global`, `private` (RFC 1918 and RFC 6598 IPv4), `ula` (`fc00::/7`),
@@ -1556,8 +1559,8 @@ from `/sys/class/net`, plus each interface's IPv4 and IPv6 `addresses`:
 and `ula` count as routable.
 
 `dns` returns the current `/etc/resolv.conf` contents in `resolv_conf` (or
-`null` when unavailable). `routes` returns parsed JSON output from
-`ip -json route show`. Both actions are read-only.
+`null` when it's unavailable). `routes` returns the parsed JSON output of
+`ip -json route show`. both are read-only.
 
 `status` payload:
 
@@ -1565,8 +1568,8 @@ and `ula` count as routable.
 { "interface": "enp1s0" }
 ```
 
-Response includes raw `ip -json addr show` output parsed into `data`, and the
-same classified `addresses` list as `interfaces`.
+the response has the raw `ip -json addr show` output parsed into `data`, and
+the same classified `addresses` list as `interfaces`.
 
 `configure` writes a NetworkManager keyfile for one Ethernet interface from
 structured settings. Tetra validates the payload, writes
@@ -1588,113 +1591,112 @@ and its default SELinux label, then loads and activates it.
 }
 ```
 
-- `name` is the profile name and keyfile stem; it defaults to `interface`.
-  Rewriting an existing profile keeps its UUID.
-- `ipv4.method`: `auto` (DHCP, the default), `manual` or `disabled`.
-- `ipv6.method`: `auto` (SLAAC, plus DHCPv6 as NetworkManager decides; the
-  default), `dhcp`, `manual`, `link-local` or `disabled`.
+- `name` is the profile name and keyfile stem. it defaults to `interface`.
+  rewriting an existing profile keeps its UUID
+- `ipv4.method`: `auto` (DHCP, the default), `manual` or `disabled`
+- `ipv6.method`: `auto` (SLAAC, plus DHCPv6 as NetworkManager decides, the
+  default), `dhcp`, `manual`, `link-local` or `disabled`
 - `addresses` (required with `manual`, rejected otherwise) take a
-  `prefix_length` of 1–32 for IPv4 and 1–128 for IPv6. `gateway` is optional
-  and only allowed with `manual`; an IPv6 gateway may be link-local. `dns` is
-  allowed unless the family is `disabled` or `link-local`. Every address must
-  match its section's family.
-- At least one family must give the host a routable address, so both families
-  `disabled` (or IPv4 `disabled` with IPv6 `link-local`) is rejected.
+  `prefix_length` of 1-32 for IPv4 and 1-128 for IPv6. `gateway` is optional
+  and only allowed with `manual`, and an IPv6 gateway can be link-local. `dns`
+  is allowed unless the family is `disabled` or `link-local`. every address
+  has to match its section's family
+- at least one family has to give the host a routable address, so both
+  families `disabled` (or IPv4 `disabled` with IPv6 `link-local`) gets
+  rejected
 - `wired_8021x` (optional) adds wired 802.1X as the keyfile's `[802-1x]`
   section: `{eap, identity, anonymous_identity?, password?, ca_cert?,
   client_cert?, private_key?, private_key_password?, domain_suffix_match?,
-  phase2?}`. `eap` is `tls`, `peap`, `ttls`, `pwd` or `md5`; `tls` needs
+  phase2?}`. `eap` is `tls`, `peap`, `ttls`, `pwd` or `md5`. `tls` needs
   `client_cert` and `private_key` and takes no `password`, the others need
   `password`. `phase2` and `anonymous_identity` are for `peap` and `ttls`:
   `phase2` is `mschapv2` (the default), `gtc` or `md5` for `peap`, and any of
-  those or `mschap`, `pap` or `chap` for `ttls`. A `tls` key without
-  `private_key_password` is taken to be unencrypted
-  (`private-key-password-flags=4`, so NetworkManager does not ask for one).
-- `ca_cert`, `client_cert` and `private_key` are each an absolute path or
-  PEM contents (up to 64 KiB, starting with `-----BEGIN `). NetworkManager
-  reads these files as root, so a path must name a regular file under
-  `/etc/pki/` once symlinks are resolved (not, say, a private key of
-  another service elsewhere, or a FIFO or device); the keyfile names the
-  resolved path, so it always refers to the file that was checked. Tetra stores PEM
-  contents under `/etc/pki/tetra/802-1x/<profile>/` (directories `0700`,
-  files `0600`, root only, default SELinux label), named by a hash of the
-  contents, and writes those paths into the keyfile. Once a change settles
-  (applied, confirmed or rolled back), files the profile on disk no longer
-  names are deleted, and the directory with the last one (if the profile
-  cannot be read, nothing is deleted). So a path under
-  `/etc/pki/tetra/802-1x/` is only accepted inside the profile's own
-  directory (`<name>` for `configure`, `wifi-<interface>` for
-  `connect_wifi`): another profile's files may be deleted when that
-  profile changes. A change that is rolled back, and a `connect_wifi`
-  profile that never came up, take their new files with them. A
-  `configure` profile that fails to activate is not undone right away: it
-  goes through safe apply (below) like any other change, so it is rolled
-  back, with its new files, unless it is confirmed, the interface had no
-  routable address before, or one of those addresses is still there (the
-  previous profile stayed up, say).
+  those or `mschap`, `pap` or `chap` for `ttls`. a `tls` key without
+  `private_key_password` is assumed unencrypted
+  (`private-key-password-flags=4`, so NetworkManager doesn't ask for one)
+- `ca_cert`, `client_cert` and `private_key` are each an absolute path or PEM
+  contents (up to 64 KiB, starting with `-----BEGIN `). NetworkManager reads
+  these files as root, so a path has to name a regular file under `/etc/pki/`
+  once symlinks are resolved (not, say, some other service's private key
+  somewhere else, or a FIFO or device). the keyfile names the resolved path,
+  so it always points at the file that got checked. Tetra stores PEM contents
+  under `/etc/pki/tetra/802-1x/<profile>/` (directories `0700`, files `0600`,
+  root only, default SELinux label), named by a hash of the contents, and
+  writes those paths into the keyfile. once a change settles (applied,
+  confirmed or rolled back), files the on-disk profile doesn't name anymore
+  get deleted, and the directory with the last one (if the profile can't be
+  read, nothing gets deleted). so a path under `/etc/pki/tetra/802-1x/` is
+  only accepted inside the profile's own directory (`<name>` for `configure`,
+  `wifi-<interface>` for `connect_wifi`), since another profile's files can
+  get deleted when that profile changes. a change that's rolled back, and a
+  `connect_wifi` profile that never came up, take their new files with them.
+  a `configure` profile that fails to activate isn't undone right away. it
+  goes through safe apply (below) like any other change, so it's rolled back,
+  new files and all, unless it's confirmed, the interface had no routable
+  address before, or one of those addresses is still there (e.g. the previous
+  profile stayed up)
 - `ca_cert` is what authenticates the network's authentication server.
-  Without it (and without `domain_suffix_match`), `tls`, `peap` and `ttls`
-  accept any server certificate, so a rogue access point or switch port can
-  pose as the network and, for `peap` and `ttls`, collect the inner
-  credentials.
-- `domain_suffix_match` (`tls`, `peap` and `ttls` only) is a domain name;
-  the authentication server's certificate must name it or a subdomain
-  (`802-1x.domain-suffix-match`). Without `ca_cert`, that certificate is
-  checked against the system CAs (`system-ca-certs=true`).
-- The keyfile in `configure` and `connect_wifi` responses has passwords
-  replaced by `<redacted>`. Passwords, `private_key_password` and key
-  contents never appear on a command line, in those responses, in an error
-  or in the action log. `get_config` (admin only) returns keyfiles as
-  stored, passwords included.
-- Unknown fields are rejected.
+  without it (and without `domain_suffix_match`), `tls`, `peap` and `ttls`
+  accept any server cert, so a rogue access point or switch port can pretend
+  to be the network and, for `peap` and `ttls`, grab the inner credentials
+- `domain_suffix_match` (`tls`, `peap` and `ttls` only) is a domain name. the
+  authentication server's cert has to name it or a subdomain
+  (`802-1x.domain-suffix-match`). without `ca_cert`, that cert is checked
+  against the system CAs (`system-ca-certs=true`)
+- the keyfile in `configure` and `connect_wifi` responses has passwords
+  replaced with `<redacted>`. passwords, `private_key_password` and key
+  contents never show up on a command line, in those responses, in an error
+  or in the action log. `get_config` (admin only) returns keyfiles as stored,
+  passwords included
+- unknown fields are rejected
 
-With `dry_run`, the response holds the `path`, `uuid` and rendered `keyfile`
-and nothing is written. Otherwise the response also reports `applied`,
+with `dry_run`, the response holds the `path`, `uuid` and rendered `keyfile`
+and nothing gets written. otherwise the response also reports `applied`,
 `activation_error` (or `null`), `addresses_before`, `addresses_after`,
 `gateways_before` and `gateways_after`.
 
-Safe apply: before writing anything, Tetra records the interface's routable
+safe apply: before writing anything, Tetra records the interface's routable
 addresses and the gateways of its default routes, and creates a
 NetworkManager checkpoint of the interface's device (`CheckpointCreate` over
-D-Bus, with `DELETE_NEW_CONNECTIONS`). If none of those addresses is present
-again shortly after activation, or the interface had default routes and none
-of their gateways is, the change needs confirmation. If the profile also
-failed to activate, it is undone at once (through the checkpoint) and the
-action fails. Otherwise the response has `"confirmation_required": true`, a
+D-Bus, with `DELETE_NEW_CONNECTIONS`). if none of those addresses comes back
+shortly after activation, or the interface had default routes and none of
+their gateways did, the change needs confirmation. if the profile also failed
+to activate, it's undone immediately (through the checkpoint) and the action
+fails. otherwise the response has `"confirmation_required": true`, a
 `confirmation_token`, `rollback_in_seconds` (60), `rollback_by`
 (`networkmanager`, or `tetra` without a checkpoint) and `checkpoint` (its
-D-Bus path, or `null`). A change that keeps the host reachable destroys its
-checkpoint right away and needs no confirmation.
+D-Bus path, or `null`). a change that keeps the host reachable destroys its
+checkpoint right away and doesn't need confirmation.
 
-Unless the caller sends `confirm` within that time, NetworkManager itself
-rolls the device back to the checkpoint: it restores the previously active
-profile (on disk too) and reactivates it, and deletes a profile the change
-added. This happens inside NetworkManager, so it does not depend on Tetra:
-a Tetra crash or restart inside the window, or one in the middle of
-applying, still gets the old network back. A few seconds later Tetra
-finishes the rollback: it puts the previous keyfile back byte for byte
-(also for a changed profile that was not the active one, which the
-checkpoint does not cover), removes a new keyfile NetworkManager did not, and
-reactivates the previous profile if NetworkManager did not.
+unless the caller sends `confirm` in that window, NetworkManager itself rolls
+the device back to the checkpoint: it restores the previously active profile
+(on disk too), reactivates it, and deletes any profile the change added. this
+happens inside NetworkManager, so it doesn't depend on Tetra. a Tetra crash or
+restart inside the window, or in the middle of applying, still gets the old
+network back. a few seconds later Tetra finishes the rollback: it puts the
+previous keyfile back byte for byte (also for a changed profile that wasn't
+the active one, which the checkpoint doesn't cover), removes a new keyfile
+NetworkManager didn't, and reactivates the previous profile if NetworkManager
+didn't.
 
-The pending change, previous keyfile included, is recorded in
+the pending change, previous keyfile included, is recorded in
 `/var/lib/tetra/network/pending.json` (directory `0700`, file `0600`, root
 only) until it settles, so `pending` and `confirm` keep working after a Tetra
-restart. Tetra picks the record up on its first network action after
-starting. If the rollback is overdue by then (Tetra was down past the
-deadline), or NetworkManager restarted and dropped the checkpoint without
-rolling back (it keeps checkpoints in memory only), Tetra rolls the change
-back itself at the deadline, including after a reboot. If NetworkManager
-cannot create a checkpoint (no D-Bus, a NetworkManager older than 1.6, or
-another tool's checkpoint already covering the device), Tetra logs a
-warning and rolls back by itself from the same record (`rollback_by:
-"tetra"`); then a Tetra restart inside the window delays the rollback until
-Tetra is back. Only one change can await confirmation at a time.
+restart. Tetra picks the record up on its first network action after starting.
+if the rollback is overdue by then (Tetra was down past the deadline), or
+NetworkManager restarted and dropped the checkpoint without rolling back (it
+only keeps checkpoints in memory), Tetra rolls the change back itself at the
+deadline, after a reboot too. if NetworkManager can't create a checkpoint (no
+D-Bus, NetworkManager older than 1.6, or another tool's checkpoint already
+covering the device), Tetra logs a warning and rolls back by itself from the
+same record (`rollback_by: "tetra"`). in that case a Tetra restart inside the
+window delays the rollback until Tetra is back. only one change can be
+waiting for confirmation at a time.
 
-The checkpoint covers only the configured interface's device, but
+the checkpoint only covers the configured interface's device, but
 `DELETE_NEW_CONNECTIONS` makes its rollback delete every profile added
 anywhere while the change was pending (including in-memory profiles
-NetworkManager generates for devices that appeared meanwhile, such as a new
+NetworkManager generates for devices that showed up meanwhile, like a new
 container's veth).
 
 `confirm` payload:
@@ -1703,17 +1705,16 @@ container's veth).
 { "token": "..." }
 ```
 
-The change usually cuts the connection its response was sent on, so
-`pending` (no payload) returns the change awaiting confirmation, if any:
+the change usually cuts the connection its response went out on, so `pending`
+(no payload) returns the change waiting for confirmation, if there is one:
 `{"pending": {"confirmation_token", "interface", "path",
-"rollback_in_seconds", "rollback_by", "checkpoint"}}` or
-`{"pending": null}`. `confirm` destroys the checkpoint; it fails if the
-change was already rolled back, or if NetworkManager is unreachable (the
-change then stays pending and still rolls back). `set_config` refuses the
-keyfile of a pending change. When a change needs confirmation, the outbound
-control-plane session drops and redials at once instead of waiting out its
-idle timeout, so a controller should call `pending` and `confirm` after it
-reconnects.
+"rollback_in_seconds", "rollback_by", "checkpoint"}}` or `{"pending": null}`.
+`confirm` destroys the checkpoint. it fails if the change was already rolled
+back, or if NetworkManager is unreachable (then the change stays pending and
+still rolls back). `set_config` refuses the keyfile of a pending change. when a
+change needs confirmation, the outbound control-plane session drops and
+redials immediately instead of waiting out its idle timeout, so a controller
+should call `pending` and `confirm` after it reconnects.
 
 `scan_wifi` lists the networks a wireless interface can see, from
 `nmcli device wifi list`:
@@ -1722,8 +1723,8 @@ reconnects.
 { "interface": "wlan0", "rescan": true }
 ```
 
-`rescan: true` always scans first and `false` never does; by default
-NetworkManager scans when its last scan is more than 30 seconds old. The
+`rescan: true` always scans first and `false` never does. by default
+NetworkManager scans when its last scan is more than 30 seconds old. the
 response is `{"networks": [...]}`, strongest first, one entry per SSID:
 
 ```json
@@ -1731,14 +1732,13 @@ response is `{"networks": [...]}`, strongest first, one entry per SSID:
 ```
 
 `security` is `open`, `wpa-personal` (WPA2 or WPA3), `wpa-enterprise`
-(802.1X) or `unknown` (WEP, OWE, WPA3-Enterprise 192-bit and others
-`connect_wifi` cannot join).
-Hidden networks are not listed.
+(802.1X) or `unknown` (WEP, OWE, WPA3-Enterprise 192-bit and anything else
+`connect_wifi` can't join). hidden networks aren't listed.
 
-`connect_wifi` writes `/etc/NetworkManager/system-connections/wifi-<interface>.nmconnection`
-(mode `0600`, default SELinux label) and activates it. Each interface has
-one Wi-Fi profile, so connecting to another network replaces it and keeps
-its UUID.
+`connect_wifi` writes
+`/etc/NetworkManager/system-connections/wifi-<interface>.nmconnection` (mode
+`0600`, default SELinux label) and activates it. each interface gets one Wi-Fi
+profile, so connecting to another network replaces it and keeps its UUID.
 
 ```json
 {
@@ -1751,35 +1751,33 @@ its UUID.
 ```
 
 - `security.type` is `open`, `wpa-personal` with `password`, or
-  `wpa-enterprise` with the same fields as `wired_8021x` above, except that
-  `eap` cannot be `md5` (it derives no keys to encrypt Wi-Fi with).
-- Key management is decided when connecting, from the scan: for networks
+  `wpa-enterprise` with the same fields as `wired_8021x` above, except `eap`
+  can't be `md5` (it derives no keys to encrypt Wi-Fi with)
+- key management gets decided when connecting, from the scan: for networks
   the scan shows as WPA3-only, Tetra uses SAE (`key-mgmt=sae`), whose
-  passwords are 1–128 characters; otherwise WPA-PSK (`key-mgmt=wpa-psk`),
-  whose passwords are 8–63 printable ASCII characters or 64 hex digits.
-- A network the last scan did not see is written with `hidden=true`, as is
-  any network sent with `hidden: true`. If the scan itself fails (the
-  interface is not a Wi-Fi device, or its radio is off, say),
-  `connect_wifi` fails with that error and writes nothing.
-- IPv4 and IPv6 use `auto`.
-- Unknown fields are rejected.
+  passwords are 1-128 characters. otherwise WPA-PSK (`key-mgmt=wpa-psk`),
+  whose passwords are 8-63 printable ASCII characters or 64 hex digits
+- a network the last scan didn't see gets written with `hidden=true`, same as
+  any network sent with `hidden: true`. if the scan itself fails (e.g. the
+  interface isn't a Wi-Fi device, or its radio is off), `connect_wifi` fails
+  with that error and writes nothing
+- IPv4 and IPv6 use `auto`
+- unknown fields are rejected
 
-The password goes only into the keyfile: it is never on a command line, and
+the password only goes into the keyfile. it's never on a command line, and
 the `keyfile` in responses shows `<redacted>`. `connect_wifi` uses the same
 safe apply as `configure` (including `confirmation_required` when the
-interface lost every address it had). If the profile does not come up (a
-wrong password, say), Tetra restores the previous profile, or removes the
-new one, and returns an error. With `dry_run`, nothing is scanned or
-written, so the preview shows `key-mgmt=wpa-psk` and `hidden` only as sent,
-the password is only checked against SAE's rules, and the response's `note`
-says so.
+interface lost every address it had). if the profile doesn't come up (e.g. a
+wrong password), Tetra restores the previous profile, or removes the new one,
+and returns an error. with `dry_run`, nothing is scanned or written, so the
+preview shows `key-mgmt=wpa-psk` and `hidden` only as sent, the password is
+only checked against SAE's rules, and the response's `note` says so.
 
-`get_config` and `set_config` give raw access to keyfiles, restricted to
-regular `.nmconnection` files directly inside
-`/etc/NetworkManager/system-connections/`. Paths that are relative, contain
-`..`, point elsewhere, or name a symlink or other non-regular file are
-rejected. `set_config` replaces the file atomically with mode `0600` and
-relabels it with `restorecon`.
+`get_config` and `set_config` give raw access to keyfiles, limited to regular
+`.nmconnection` files directly inside `/etc/NetworkManager/system-connections/`.
+paths that are relative, contain `..`, point elsewhere, or name a symlink or
+other non-regular file get rejected. `set_config` replaces the file atomically
+with mode `0600` and relabels it with `restorecon`.
 
 `get_config` payload:
 
@@ -1805,14 +1803,14 @@ relabels it with `restorecon`.
 
 ### reverse_proxy
 
-Feature: `reverse-proxy`
+feature: `reverse-proxy`
 
-Manages Caddy sites for hosted services, one `*.caddyfile` per domain in
-`/etc/caddy/Caddyfile.d`, which terra-caddy's default Caddyfile imports. The
-file name is the domain with `.` replaced by `_` (`app.example.com` →
+manages Caddy sites for hosted services, one `*.caddyfile` per domain in
+`/etc/caddy/Caddyfile.d`, which terra-caddy's default Caddyfile imports. the
+filename is the domain with `.` swapped for `_` (`app.example.com` becomes
 `app_example_com.caddyfile`).
 
-Actions:
+actions:
 
 - `list`
 - `render`
@@ -1820,15 +1818,14 @@ Actions:
 - `delete` (privileged)
 - `reload` (privileged)
 
-Every action except `reload` accepts `config_dir` to use another directory.
-Only administrators and remote controllers may set it; everyone else gets the
-default.
+every action except `reload` takes `config_dir` to use another directory.
+only admins and remote controllers can set it, everyone else gets the default.
 
-`list` takes `{}` and returns `{config_dir, sites}`, sorted by domain. A site
-is `{filename, path, domain, upstream, tls}`. Only files Tetra wrote are
-listed: ones whose first line is `# Managed by Tetra reverse_proxy` and that
-carry a readable `# tetra:` metadata line. The dashboard's and the OOBE's own
-sites are not listed.
+`list` takes `{}` and returns `{config_dir, sites}`, sorted by domain. a site is
+`{filename, path, domain, upstream, tls}`. only files Tetra wrote get listed:
+ones whose first line is `# Managed by Tetra reverse_proxy` and that have a
+readable `# tetra:` metadata line. the dashboard's and the OOBE's own sites
+aren't listed.
 
 `render` and `write` payload:
 
@@ -1852,32 +1849,30 @@ app.example.com {
 }
 ```
 
-- `domain` is trimmed, lowercased and stripped of a trailing dot, then must
-  be a DNS name: dot-separated labels of 1–63 letters, digits and inner
-  hyphens, at most 253 characters. Wildcards are not accepted.
-- `upstream` is trimmed and must be one address made only of letters,
+- `domain` gets trimmed, lowercased and stripped of a trailing dot, then has
+  to be a DNS name: dot-separated labels of 1-63 letters, digits and inner
+  hyphens, 253 characters max. no wildcards
+- `upstream` gets trimmed and has to be one address made only of letters,
   digits, `.`, `-`, `_`, `:`, `[`, `]` and `/`, containing a `:` (host and
-  port), such as `127.0.0.1:8080` or `[::1]:8080`. Whitespace, braces and
-  newlines are refused, so a payload cannot add upstreams or directives to
-  the site.
+  port), like `127.0.0.1:8080` or `[::1]:8080`. whitespace, braces and
+  newlines are refused, so a payload can't sneak extra upstreams or
+  directives into the site
 - `tls` defaults to `true` (Caddy's automatic HTTPS). `false` writes an
-  `http://domain` site address, served over plain HTTP without a
-  certificate.
-- The file is written atomically with mode `0644` (Caddy reads it as
-  `caddy`), creating `config_dir` if needed.
-- `write` and `delete` refuse an existing file that does not start with the
-  managed header (an operator's own site), and domains whose file name would
-  be one of Tetra's own sites (`00-ultramarine-dashboard.caddyfile`,
-  `00-ultramarine-setup.caddyfile`).
-- With `reload: true` (default `false`), Caddy is reloaded after the change
-  (`systemctl reload caddy.service`). A failed reload does not fail the
-  action, since the file already changed: its error is returned in
-  `reload_error`.
+  `http://domain` site address, served over plain HTTP with no cert
+- the file is written atomically with mode `0644` (Caddy reads it as
+  `caddy`), creating `config_dir` if it has to
+- `write` and `delete` refuse an existing file that doesn't start with the
+  managed header (an operator's own site), and domains whose filename would
+  collide with one of Tetra's own sites (`00-ultramarine-dashboard.caddyfile`,
+  `00-ultramarine-setup.caddyfile`)
+- with `reload: true` (default `false`), Caddy gets reloaded after the change
+  (`systemctl reload caddy.service`). a failed reload doesn't fail the action,
+  since the file already changed. its error comes back in `reload_error`
 
 `render` previews the site without writing: `{config_dir, filename, contents,
 site, dry_run, reload}`. `write` returns `{config_dir, filename, path,
-contents, site, written, dry_run, reload, reload_error}`, where `reload` is
-the reload's command result or `null`.
+contents, site, written, dry_run, reload, reload_error}`, where `reload` is the
+reload's command result or `null`.
 
 `delete` payload:
 
@@ -1885,24 +1880,24 @@ the reload's command result or `null`.
 { "domain": "app.example.com", "reload": true, "dry_run": false }
 ```
 
-It removes the site (a missing file is not an error) and returns
+it removes the site (a missing file isn't an error) and returns
 `{config_dir, filename, path, deleted, dry_run, reload, reload_error}`.
 
 `reload` takes `{ "dry_run": false }` and runs `systemctl reload
 caddy.service`.
 
-`list` and `render` need `network: view`; `write`, `delete` and `reload` need
+`list` and `render` need `network: view`. `write`, `delete` and `reload` need
 `network: manage`.
 
-Sites written by released versions up to 0.2.3 to
-`/etc/caddy/tetra-sites/<domain>.caddy` are moved here when `tetra
+sites that released versions up to 0.2.3 wrote to
+`/etc/caddy/tetra-sites/<domain>.caddy` get moved here when `tetra
 agent-serve` starts (see "Caddy" in [auth-protocol.md](auth-protocol.md#caddy)).
 
 ### podman
 
-Feature: `podman`
+feature: `podman`
 
-Actions:
+actions:
 
 - `containers`
 - `inspect`
@@ -1915,21 +1910,20 @@ Actions:
 - `restart` (privileged)
 - `remove` (privileged)
 
-Reads run as `ultramarine-apps` by default, so they show the containers,
-images, volumes and networks of user apps; send `"run_as": "root"`
-(administrators) for rootful ones, or `"run_as": "user"` for the signed-in
-user's own (see [Run As](#run-as)). Mutations always run as root, so they
-act on rootful containers; manage apps through `apps` and `services` with
-`"scope": "apps"` instead.
+reads run as `ultramarine-apps` by default, so they show the containers,
+images, volumes and networks of user apps. send `"run_as": "root"` (admins)
+for rootful ones, or `"run_as": "user"` for the signed-in user's own (see
+[run as](#run-as)). mutations always run as root, so they act on rootful
+containers. manage apps through `apps` and `services` with `"scope": "apps"`
+instead.
 
-List actions return raw command output plus parsed JSON in `data`.
+list actions return raw command output plus parsed JSON in `data`.
 
-`inspect` returns `podman inspect NAME` output in `data`. Environment values
-are replaced by `********` (`Config.Env` and the `--env`/`-e` arguments in
-`Config.CreateCommand`, in `data` and `stdout`), since apps keep secrets
-there (`Environment=DB_PASSWORD=...`) and the Containers page may be granted
-to non-administrators. `"show_env": true` returns them unredacted and is
-administrator-only.
+`inspect` returns `podman inspect NAME` output in `data`. environment values
+get replaced with `********` (`Config.Env` and the `--env`/`-e` args in
+`Config.CreateCommand`, in both `data` and `stdout`), since apps keep secrets
+there (`Environment=DB_PASSWORD=...`) and the Containers page can be granted
+to non-admins. `"show_env": true` returns them unredacted and is admin-only.
 
 `inspect` payload:
 
@@ -1945,7 +1939,7 @@ administrator-only.
 
 `lines` defaults to 100. `logs` returns the command result without parsing.
 
-Mutation payload (`start`, `stop`, `restart`, and `remove`, which runs
+mutation payload (`start`, `stop`, `restart`, and `remove`, which runs
 `podman rm` without `--force`):
 
 ```json
@@ -1954,9 +1948,9 @@ Mutation payload (`start`, `stop`, `restart`, and `remove`, which runs
 
 ### users
 
-Feature: `users`
+feature: `users`
 
-Actions:
+actions:
 
 - `list`
 - `groups`
@@ -1968,14 +1962,14 @@ Actions:
 - `set_authorized_keys` (privileged)
 - `add_admin` (privileged)
 
-Every action except `list`, `groups` and `status` is privileged.
+every action except `list`, `groups` and `status` is privileged.
 
-Account names (`name`) and the `groups` of `update` must be 1–32
-characters from `A-Z a-z 0-9 _ . -`, not start with `-` or `.`, not be all
-digits, and may end in `$`. Anything else is refused before a command runs,
+account names (`name`) and the `groups` of `update` have to be 1-32
+characters from `A-Z a-z 0-9 _ . -`, can't start with `-` or `.`, can't be all
+digits, and can end in `$`. anything else gets refused before a command runs,
 so a name can never be read as an option.
 
-`list` parses `/etc/passwd`; `groups` parses `/etc/group`.
+`list` parses `/etc/passwd`. `groups` parses `/etc/group`.
 
 `status` and `delete` payload:
 
@@ -2017,11 +2011,11 @@ so a name can never be read as an option.
 }
 ```
 
-`password_hash` is a `crypt(3)` hash as `/etc/shadow` stores it: printable
-ASCII without spaces or `:`. Tetra feeds `name:password_hash` to
+`password_hash` is a `crypt(3)` hash the way `/etc/shadow` stores it:
+printable ASCII without spaces or `:`. Tetra feeds `name:password_hash` to
 `chpasswd --encrypted` on stdin, so the hash is never on a command line, and
 the response's `command` (also in errors and the action log) shows
-`chpasswd --encrypted <<< 'alice:<password hash>'` instead of it.
+`chpasswd --encrypted <<< 'alice:<password hash>'` instead.
 
 `set_authorized_keys` replaces `~/.ssh/authorized_keys` for an existing
 account:
@@ -2034,36 +2028,35 @@ account:
 }
 ```
 
-- Up to 100 keys, each one line of at most 16 KiB without control
+- up to 100 keys, each one line of at most 16 KiB with no control
   characters, with an OpenSSH key type (`ssh-…`, `ecdsa-sha2-…`, `sk-ssh-…`,
-  `sk-ecdsa-sha2-…`). An empty list empties the file.
+  `sk-ecdsa-sha2-…`). an empty list empties the file
 - `.ssh` is `0700` and the file `0600`, both owned by the user. Tetra writes
-  through directory handles without following symlinks, so a symlinked
-  `.ssh` or `authorized_keys` cannot redirect the write. On SELinux hosts it
-  then runs `restorecon -R` on `.ssh`.
-- The response has `name`, `path`, the number of `keys`, `written` and the
-  `selinux` command results.
+  through directory handles without following symlinks, so a symlinked `.ssh`
+  or `authorized_keys` can't redirect the write. on SELinux hosts it then runs
+  `restorecon -R` on `.ssh`
+- the response has `name`, `path`, the number of `keys`, `written` and the
+  `selinux` command results
 
 `add_admin` adds an existing account to the `ultramarine-admin` group
-(`usermod --append --groups`), which makes it a dashboard administrator:
+(`usermod --append --groups`), which makes it a dashboard admin:
 
 ```json
 { "name": "alice", "dry_run": true }
 ```
 
-The group must exist on the host. A setup session may only call `add_admin`
-while no eligible administrator exists (see `docs/auth-protocol.md`).
-A setup session may only call `set_password`, `set_authorized_keys` and
-`add_admin` on accounts it created with `create`, never on `root`, and may
-not set `home`.
+the group has to exist on the host. a setup session can only call `add_admin`
+while there's no eligible admin yet (see `docs/auth-protocol.md`). a setup
+session can only call `set_password`, `set_authorized_keys` and `add_admin` on
+accounts it created with `create`, never on `root`, and can't set `home`.
 
 ### virtual_machines
 
-Feature: `virtual-machines`
+feature: `virtual-machines`
 
-Backed by `virsh` and `journalctl`.
+backed by `virsh` and `journalctl`.
 
-Actions:
+actions:
 
 - `list`
 - `status`
@@ -2082,7 +2075,7 @@ Actions:
 { "name": "vm1" }
 ```
 
-Response includes parsed `domain` info.
+the response has parsed `domain` info.
 
 `logs` payload:
 
@@ -2090,7 +2083,7 @@ Response includes parsed `domain` info.
 { "lines": 100 }
 ```
 
-Mutation payloads:
+mutation payloads:
 
 ```json
 { "name": "vm1", "dry_run": true }
@@ -2109,39 +2102,39 @@ and `delete` runs `virsh undefine`, which keeps the disk images.
 
 ### power
 
-Feature: `power`
+feature: `power`
 
-Actions:
+actions:
 
 - `reboot` (privileged)
 - `poweroff` (privileged)
 
-Both take `{ "dry_run": false }` and answer before the host goes down: Tetra
+both take `{ "dry_run": false }` and answer before the host goes down: Tetra
 starts a transient timer (`systemd-run --on-active=3 --unit=tetra-power-<action>
 systemctl <action>`) and returns `{ "action", "in_seconds": 3, "dry_run",
 "command" }`.
 
 ### updates
 
-Feature: `updates`
+feature: `updates`
 
-Actions:
+actions:
 
 - `get_policy`
 - `set_policy` (privileged)
 
-The policy is `automatic` (a timer installs updates) or `notify`
-(the timer is off; nothing is downloaded or installed until an administrator
-does it, and nothing sends a notification either; the name is historical).
-Tetra picks the timer for the install variant: on bootc hosts
-(`/run/ostree-booted` exists) `bootc-fetch-apply-updates.timer`, which
-stages the new image and reboots into it; otherwise `dnf5-automatic.timer`
-from `dnf5-plugin-automatic`. `dnf5 automatic` only downloads by default
-(`apply_updates = no`), so on those hosts `automatic` also installs
+the policy is `automatic` (a timer installs updates) or `notify` (the timer is
+off, nothing gets downloaded or installed until an admin does it, and nothing
+sends a notification either, the name is historical lol). Tetra picks the
+timer for the install variant: on bootc hosts (`/run/ostree-booted` exists)
+`bootc-fetch-apply-updates.timer`, which stages the new image and reboots into
+it, otherwise `dnf5-automatic.timer` from `dnf5-plugin-automatic`.
+`dnf5 automatic` only downloads by default (`apply_updates = no`), so on those
+hosts `automatic` also installs
 `/etc/systemd/system/dnf5-automatic.service.d/50-tetra.conf`, which runs it
-with `--installupdates` (overriding `apply_updates`; the rest of
-`/etc/dnf/automatic.conf`, such as `reboot`, still applies), and `notify`
-removes it.
+with `--installupdates` (overriding `apply_updates`, the rest of
+`/etc/dnf/automatic.conf` like `reboot` still applies), and `notify` removes
+it.
 
 `set_policy` payload:
 
@@ -2149,19 +2142,18 @@ removes it.
 { "policy": "automatic", "dry_run": true }
 ```
 
-It runs `systemctl enable --now` (`automatic`) or `disable --now`
-(`notify`) on the timer, installing or removing the drop-in (with a
-`systemctl daemon-reload` when it changes) on package-based hosts, and only
-then stores the policy in `updates.json` in Tetra's state directory
-(`/var/lib/tetra/updates.json`, versioned like the auth files). A failing
-`disable` (for instance when `dnf5-plugin-automatic` is not installed, so
-the timer does not exist) is listed in `commands` with its `error` and is
-not fatal as long as `systemctl is-enabled` does not report the timer
-`enabled` afterwards; a failing `enable` is. Rewriting the file keeps fields
-a newer release added, and a file only a newer release may read is an error
-before anything changes (dry runs included). The response has `policy`,
-`variant` (`bootc` or `mutable`), `timer`, `stored`, `dry_run` and the
-`commands` run (or planned).
+it runs `systemctl enable --now` (`automatic`) or `disable --now` (`notify`)
+on the timer, installs or removes the drop-in (with a `systemctl
+daemon-reload` when it changes) on package-based hosts, and only then stores
+the policy in `updates.json` in Tetra's state directory
+(`/var/lib/tetra/updates.json`, versioned like the auth files). a failing
+`disable` (e.g. when `dnf5-plugin-automatic` isn't installed, so the timer
+doesn't exist) gets listed in `commands` with its `error` and isn't fatal as
+long as `systemctl is-enabled` doesn't report the timer `enabled` afterwards.
+a failing `enable` is fatal. rewriting the file keeps fields a newer release
+added, and a file only a newer release can read is an error before anything
+changes (dry runs included). the response has `policy`, `variant` (`bootc` or
+`mutable`), `timer`, `stored`, `dry_run` and the `commands` run (or planned).
 
 `get_policy` takes `{}` (or `null`) and returns:
 
@@ -2176,22 +2168,22 @@ before anything changes (dry runs included). The response has `policy`,
 }
 ```
 
-- `policy` is the stored policy, `null` until one is set.
+- `policy` is the stored policy, `null` until one gets set
 - `timer_enabled` is whether `systemctl is-enabled` reports the timer
-  `enabled`.
-- `effective` is what the host does: `automatic` when the timer is enabled
-  (on package-based hosts, with Tetra's drop-in), `notify` when it is not,
-  and `null` when `dnf5-automatic.timer` is enabled without the drop-in
-  (it then installs only if `/etc/dnf/automatic.conf` says so).
-- `mismatch` is `true` when a stored `policy` differs from `effective`, for
-  instance after the timer was changed outside Tetra; `set_policy` again
-  brings the host back in line.
+  `enabled`
+- `effective` is what the host actually does: `automatic` when the timer is
+  enabled (on package-based hosts, with Tetra's drop-in), `notify` when it's
+  not, and `null` when `dnf5-automatic.timer` is enabled without the drop-in
+  (then it only installs if `/etc/dnf/automatic.conf` says so)
+- `mismatch` is `true` when a stored `policy` differs from `effective`, e.g.
+  after someone changed the timer outside Tetra. running `set_policy` again
+  brings the host back in line
 
 ### remote_access
 
-Feature: `remote-access`
+feature: `remote-access`
 
-Actions (all privileged):
+actions (all privileged):
 
 - `status`
 - `tailscale_up`
@@ -2199,13 +2191,13 @@ Actions (all privileged):
 - `cloudflared_set_token`
 - `cloudflared_disable`
 
-`tailscaled.service` and `cloudflared.service` ship disabled; these actions
-turn them on and off. Credentials never appear on a command line, in a unit
-file, in a response or in the action log; the tunnel token is sealed with
-`systemd-creds` under `/var/lib/tetra/secrets/`, the Tailscale auth key is
-not kept at all. Payload credentials are refused unless they are 1–4096
-printable ASCII characters without spaces. Responses list
-the `commands` run (or, with `dry_run`, planned).
+`tailscaled.service` and `cloudflared.service` ship disabled, and these
+actions turn them on and off. credentials never show up on a command line, in
+a unit file, in a response or in the action log. the tunnel token is sealed
+with `systemd-creds` under `/var/lib/tetra/secrets/`, and the Tailscale auth
+key isn't kept at all. payload credentials are refused unless they're 1-4096
+printable ASCII characters without spaces. responses list the `commands` run
+(or, with `dry_run`, planned).
 
 `tailscale_up` payload:
 
@@ -2213,45 +2205,44 @@ the `commands` run (or, with `dry_run`, planned).
 { "auth_key": "tskey-auth-...", "serve": true, "funnel": false, "dry_run": false }
 ```
 
-- The key is written to a new file of this call's own in `/run/tetra`
-  (`tailscale-auth-key-<pid>-<random>`, created exclusively, mode `0600`)
-  for `tailscale up --auth-key=file:<path>` and deleted right after. Tetra
-  keeps no copy; tailscaled keeps its own node key.
+- the key gets written to a new file just for this call in `/run/tetra`
+  (`tailscale-auth-key-<pid>-<random>`, created exclusively, mode `0600`) for
+  `tailscale up --auth-key=file:<path>` and deleted right after. Tetra keeps
+  no copy, tailscaled keeps its own node key
 - Tetra installs `tailscaled.service.d/50-tetra.conf`
-  (`TS_PERMIT_CERT_UID=caddy`) so Caddy can get the node's `*.ts.net`
-  certificate, and restarts tailscaled the first time it does so.
-- After `tailscale serve reset`, `serve` (the default) forwards Caddy's HTTPS
+  (`TS_PERMIT_CERT_UID=caddy`) so Caddy can get the node's `*.ts.net` cert,
+  and restarts tailscaled the first time it does that
+- after `tailscale serve reset`, `serve` (the default) forwards Caddy's HTTPS
   port as raw TCP on the tailnet (`tailscale serve --bg --tcp=<port>
-  tcp://127.0.0.1:<port>`); `funnel: true` does the same on the internet with
-  `tailscale funnel`, only on ports 443, 8443 and 10000. The port is the
-  access port (443 by default). With neither, nothing is forwarded.
+  tcp://127.0.0.1:<port>`). `funnel: true` does the same on the internet with
+  `tailscale funnel`, only on ports 443, 8443 and 10000. the port is the
+  access port (443 by default). with neither, nothing gets forwarded
 - `tailscale up` (`--timeout=60s`) and the forwarding command (run under
-  `timeout 60s`) fail after 60 seconds instead of waiting forever, for
-  instance without internet access or while Serve or Funnel is not enabled
-  in the tailnet's policy; the failure is then undone like any other.
-- The response has `enabled`, `serve`, `funnel`, `target`, `dry_run` and the
+  `timeout 60s`) fail after 60 seconds instead of hanging forever, e.g.
+  without internet access or while Serve or Funnel isn't enabled in the
+  tailnet's policy. the failure then gets undone like any other
+- the response has `enabled`, `serve`, `funnel`, `target`, `dry_run` and the
   node's `hostname` (its `*.ts.net` name), which `access.set` should use so
-  the dashboard works over Tailscale.
-- If a step fails, the error is returned after undoing what the call set
-  up: the drop-in if it installed it, and tailscaled (`systemctl disable
-  --now`) unless it was enabled or running before. When only the forwarding
-  step failed the node stays logged in to the tailnet.
-- The port is read from `access.json` in Tetra's state directory when
-  `tailscale_up` runs, dry runs included; an unreadable file is an error, not
-  port 443. While the drop-in is installed, `access.set` refuses to change
-  the port (`conflict`): run `tailscale_disable`, change the port, then
-  `tailscale_up` again.
+  the dashboard works over Tailscale
+- if a step fails, the error comes back after undoing what the call set up:
+  the drop-in if it installed it, and tailscaled (`systemctl disable --now`)
+  unless it was enabled or running before. when only the forwarding step
+  failed, the node stays logged in to the tailnet
+- the port is read from `access.json` in Tetra's state directory when
+  `tailscale_up` runs, dry runs included. an unreadable file is an error, not
+  port 443. while the drop-in is installed, `access.set` refuses to change the
+  port (`conflict`), so run `tailscale_disable`, change the port, then
+  `tailscale_up` again
 - Tailscale forwards raw TCP without the PROXY protocol, so Caddy, the
   dashboard, `PAM_RHOST`, the logs and every per-address limit see all
   tailnet and Funnel clients as `127.0.0.1` (see "Clients forwarded by
-  Tailscale" in `docs/auth-protocol.md`).
+  Tailscale" in `docs/auth-protocol.md`)
 
 `tailscale_disable` takes `{ "dry_run": false }`: it resets serve, runs
-`systemctl disable --now tailscaled.service` and removes the drop-in. A
-failing `disable` (for instance
-without tailscaled installed) is listed in `commands` with its `error` and
-does not stop the cleanup; `enabled` then reports whether the unit is still
-enabled.
+`systemctl disable --now tailscaled.service` and removes the drop-in. a
+failing `disable` (e.g. without tailscaled installed) gets listed in
+`commands` with its `error` and doesn't stop the cleanup. `enabled` then
+reports whether the unit is still enabled.
 
 `cloudflared_set_token` payload:
 
@@ -2259,11 +2250,11 @@ enabled.
 { "token": "eyJ...", "dry_run": false }
 ```
 
-It seals the token and installs `cloudflared.service.d/50-tetra.conf`, which
+it seals the token and installs `cloudflared.service.d/50-tetra.conf`, which
 loads it with `LoadCredentialEncrypted=`, points `TUNNEL_TOKEN_FILE` at it and
 runs `cloudflared --no-autoupdate tunnel run`, then reloads systemd and
 enables and restarts `cloudflared.service`. `cloudflared_disable` stops and
-disables it and removes the drop-in and the sealed token; as with
+disables it and removes the drop-in and the sealed token. same as
 `tailscale_disable`, a failing `disable` is reported, not fatal.
 
 `status` takes `{}` (or `null`) and returns:
@@ -2275,23 +2266,23 @@ disables it and removes the drop-in and the sealed token; as with
 }
 ```
 
-`hostname` is only present while tailscaled is running.
+`hostname` is only there while tailscaled is running.
 
-## Controller Guidance
+## Controller guidance
 
-1. Start with `agent.capabilities` and hide unsupported modules/actions.
-2. Default destructive UI controls to `dry_run: true` for preview, then issue
-   the same command with `dry_run: false` or omitted after confirmation.
-3. Treat `payload.command` as diagnostic output, not as a stable API identity.
-4. Prefer parsed fields such as `services`, `data`, `booleans`, and `domains`
-   when present.
-5. For Fedora hosts, surface SELinux configuration near path-based workflows:
-   Samba shares, NFS exports, Podman/Quadlet storage, network config files, and
-   generic file writes.
-6. Preserve and display `error` strings from failed responses; module errors
-   include command failures and payload validation failures.
+1. start with `agent.capabilities` and hide unsupported modules/actions
+2. default destructive UI controls to `dry_run: true` for a preview, then send
+   the same command with `dry_run: false` (or omitted) after confirmation
+3. treat `payload.command` as diagnostic output, not a stable API identity
+4. prefer parsed fields like `services`, `data`, `booleans`, and `domains`
+   when they're there
+5. on Fedora hosts, put SELinux config near path-based workflows: Samba
+   shares, NFS exports, Podman/Quadlet storage, network config files, and
+   generic file writes
+6. keep and show `error` strings from failed responses. module errors include
+   command failures and payload validation failures
 
-## Minimal Controller Flow
+## Minimal controller flow
 
 ```json
 {

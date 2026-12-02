@@ -1,5 +1,3 @@
-//! The `access.*` handlers: reading, validating, and applying access settings.
-
 use super::caddy::CaddyPlan;
 use super::{AppliedAccess, DashboardEnv};
 #[cfg(feature = "remote-access")]
@@ -19,8 +17,6 @@ use serde_json::json;
 use std::sync::{Arc, PoisonError};
 
 impl AuthService {
-    // --- Access ----------------------------------------------------------
-
     pub(in crate::auth::service) fn access_get(&self) -> ApiResult {
         let access = self.access_config()?;
         Ok(json!({ "access": access.as_deref(), "passkeys_available": self.webauthn().is_ok() }))
@@ -45,15 +41,13 @@ impl AuthService {
         }))
     }
 
-    /// Apply a validated `access.set`, one at a time.
-    ///
-    /// Everything is read and rendered before anything changes, so a
-    /// rejected request changes nothing. Then the dashboard's site is
-    /// written, and only after it the DNS-01 credentials are replaced or
-    /// forgotten; then `access.json` and the relying party are updated.
-    /// Reloading Caddy and updating the dashboard's `ORIGIN` come last, and
-    /// their failures are reported in the result: the new configuration is
-    /// already stored by then.
+    /* everything gets read and rendered before anything changes, so a rejected
+     * request changes nothing. the site goes first, then the DNS-01 creds, then
+     * `access.json` and the relying party
+     *
+     * reloading Caddy and updating the dashboard's `ORIGIN` come last and only
+     * report failures in the result, since the new config is already stored
+     */
     fn set_access(
         &self,
         mut config: AccessConfig,
@@ -81,13 +75,13 @@ impl AuthService {
             .webauthn
             .write()
             .unwrap_or_else(PoisonError::into_inner) = webauthn.map(Arc::new);
-        // Ceremonies in flight were made for the previous relying party.
+        // ceremonies in flight were made for the previous relying party
         self.inner.registrations.remove_where(|_| true);
         self.inner.authentications.remove_where(|_| true);
 
         let (dashboard_site, caddy) = caddy.reload(self);
         let dashboard_env = self.write_dashboard_env(&dashboard_env);
-        // Catalog entries' URLs depend on the access configuration.
+        // catalog entries' URLs depend on the access config
         if let Err(error) = self.inner.launcher.refresh_public_page(Some(&config)) {
             eprintln!("failed to write the launcher's public page: {error:#}");
         }
@@ -100,9 +94,8 @@ impl AuthService {
         })
     }
 
-    /// Refuse to change the dashboard's port while Tailscale is set up:
-    /// `remote_access.tailscale_up` forwards the port it read, and would keep
-    /// forwarding it to nothing.
+    // `remote_access.tailscale_up` forwards the port it read, so changing it
+    // would leave Tailscale forwarding to nothing
     #[cfg(feature = "remote-access")]
     fn ensure_tailscale_port_unchanged(&self, config: &AccessConfig) -> Result<(), ApiError> {
         use crate::auth::access::HTTPS_PORT;
@@ -128,8 +121,6 @@ impl AuthService {
         ))
     }
 
-    /// The DNS-01 credentials for `config`: the ones given, or the ones
-    /// stored for the same provider.
     fn dns_credentials(
         &self,
         config: &AccessConfig,
@@ -159,8 +150,6 @@ impl AuthService {
         })
     }
 
-    /// The dashboard's environment file with `ORIGIN` set to `origin` and
-    /// its other lines kept.
     fn render_dashboard_env(&self, origin: &str) -> Result<DashboardEnv, ApiError> {
         let path = &self.inner.config.dashboard_env_file;
         let read = || -> io::Result<Option<(String, fs::Metadata)>> {
@@ -195,9 +184,6 @@ impl AuthService {
         })
     }
 
-    /// Write the dashboard's environment file and restart the dashboard if it
-    /// is running and the file changed. `--no-block`: the dashboard may be
-    /// the caller. Failures are reported in the result.
     fn write_dashboard_env(&self, env: &DashboardEnv) -> Value {
         let path = &self.inner.config.dashboard_env_file;
         let (changed, error) =
@@ -213,6 +199,7 @@ impl AuthService {
             error_text(
                 self.inner
                     .host
+                    // `--no-block` bc the dashboard may be the caller
                     .systemctl(&["--no-block", "try-restart", DASHBOARD_UNIT]),
             )
         } else {
@@ -222,10 +209,8 @@ impl AuthService {
     }
 }
 
-/// Atomically replace `path` with `contents` unless it already holds them,
-/// keeping the mode and (as root) the owner of `existing`, the current file:
-/// it may hold secrets for its service. A new file is `0600`. Returns whether
-/// the file changed.
+// keeps the current file's mode and owner bc it may hold secrets for its
+// service
 fn replace_keeping_owner(
     path: &Path,
     contents: &str,

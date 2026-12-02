@@ -1,6 +1,3 @@
-//! What the server OOBE does through Tetra with a setup session: the setup
-//! allowlist, `access.set` (DNS-01, the dashboard's `ORIGIN`), the setup-code
-//! throttle and the handoff to the dashboard.
 #![cfg(all(
     feature = "network",
     feature = "reverse-proxy",
@@ -30,9 +27,7 @@ use tetra::{
 };
 
 const DNS_TOKEN: &str = "cf-api-token-S3CRET-value";
-/// Caddy's drop-in under `systemd_dir`, loading the DNS-01 environment.
 const CADDY_DROP_IN: &str = "caddy.service.d/50-tetra.conf";
-/// The sealed DNS-01 credentials under `secrets_dir()`.
 const SEALED_DNS: &str = "tetra-dns-credentials.cred";
 
 async fn dispatch_on(
@@ -55,7 +50,6 @@ async fn dispatch(
     dispatch_on(&host.service, token, module, action, payload).await
 }
 
-/// A dry-run `users.set_password` for `name`.
 async fn set_password(service: &AuthService, token: &str, name: &str) -> Response {
     dispatch_on(
         service,
@@ -67,7 +61,6 @@ async fn set_password(service: &AuthService, token: &str, name: &str) -> Respons
     .await
 }
 
-/// A dry-run `users.add_admin` for `name`.
 async fn add_admin(host: &TestHost, token: &str, name: &str) -> Response {
     dispatch(
         host,
@@ -222,7 +215,7 @@ async fn the_setup_session_may_run_the_new_oobe_actions() {
             "{module}.{action}: {result}"
         );
     }
-    // The action log records the actions, never their payloads.
+    // the action log records the actions, never their payloads
     let log = read_tree(&host.config.state_dir.join("audit"));
     assert!(log.contains("tailscale_up"));
     assert!(!log.contains("SECRET") && !log.contains("eyJTOKEN"));
@@ -235,12 +228,12 @@ async fn add_admin_is_only_for_the_first_administrator() {
     host.record_setup_account(&session, "admin").unwrap();
     let response = add_admin(&host, &token, "admin").await;
     assert!(response.ok, "{:?}", response.error);
-    // Once an eligible administrator exists (made by the OOBE or Readymade),
-    // the setup code cannot make more.
+    // once an eligible administrator exists (made by the OOBE or Readymade), the setup
+    // code cannot make more
     host.accounts.add("admin", 1001, &["ultramarine-admin"]);
     let response = add_admin(&host, &token, "admin").await;
     assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden);
-    // users.update could change group memberships, so it is not on the list.
+    // users.update could change group memberships, so it is not on the list
     let response = dispatch(
         &host,
         &token,
@@ -256,8 +249,8 @@ async fn add_admin_is_only_for_the_first_administrator() {
 async fn add_admin_only_promotes_accounts_the_setup_session_created() {
     let host = fresh();
     let (token, session) = setup_session(&host).await;
-    // Accounts that existed before setup: the installer's user, a service
-    // account, root. None is an administrator yet.
+    // accounts that existed before setup: the installer's user, a service account, root.
+    // none is an administrator yet.
     host.accounts.add("installer", 1000, &[]);
     host.accounts.add("postgres", 26, &[]);
     host.accounts.add("root", 0, &["root"]);
@@ -268,7 +261,7 @@ async fn add_admin_only_promotes_accounts_the_setup_session_created() {
     host.record_setup_account(&session, "newadmin").unwrap();
     let response = add_admin(&host, &token, "newadmin").await;
     assert!(response.ok, "{:?}", response.error);
-    // Root stays off limits even if the session somehow recorded it.
+    // root stays off limits even if the session somehow recorded it
     host.record_setup_account(&session, "root").unwrap();
     let response = add_admin(&host, &token, "root").await;
     assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden);
@@ -278,7 +271,6 @@ async fn add_admin_only_promotes_accounts_the_setup_session_created() {
 async fn the_setup_session_only_sets_up_accounts_it_created() {
     let host = fresh();
     let (token, session) = setup_session(&host).await;
-    // An administrator Readymade created, and root.
     host.accounts.add("admin", 1001, &["ultramarine-admin"]);
     host.accounts.add("root", 0, &["root"]);
     let set_password = |name: &'static str| set_password(&host.service, &token, name);
@@ -292,7 +284,7 @@ async fn the_setup_session_only_sets_up_accounts_it_created() {
         )
     };
 
-    // A dry-run users.create does not make the account the session's.
+    // a dry-run users.create does not make the account the session's
     let response = dispatch(
         &host,
         &token,
@@ -310,7 +302,7 @@ async fn the_setup_session_only_sets_up_accounts_it_created() {
     host.record_setup_account(&session, "alice").unwrap();
     let response = set_password("alice").await;
     assert!(response.ok, "{:?}", response.error);
-    // Not forbidden; it only fails because the test host has no `alice`.
+    // not forbidden. it only fails because the test host has no `alice`
     let response = set_keys("alice").await;
     assert_ne!(response.error.unwrap().code, ErrorCode::Forbidden);
 
@@ -319,18 +311,16 @@ async fn the_setup_session_only_sets_up_accounts_it_created() {
             assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden, "{name}");
         }
     }
-    // Root stays off limits even if the session somehow recorded it.
     host.record_setup_account(&session, "root").unwrap();
     for response in [set_password("root").await, set_keys("root").await] {
         assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden);
     }
 
-    // The record is kept with the session, across a Tetra restart.
+    // the record is kept with the session, across a Tetra restart
     let service = host.restart().unwrap();
     let response = self::set_password(&service, &token, "alice").await;
     assert!(response.ok, "{:?}", response.error);
 
-    // A new setup session starts with no accounts of its own.
     let (token, _) = setup_session(&host).await;
     let response = self::set_password(&host.service, &token, "alice").await;
     assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden);
@@ -396,19 +386,19 @@ async fn one_noisy_address_is_throttled_before_the_global_counter() {
         assert_eq!(response.error.unwrap().code, ErrorCode::InvalidCredentials);
     }
     host.clock.advance(1);
-    // The noisy address now waits on its own, whatever its source port, and
-    // its attempts no longer count against the code.
+    // the noisy address now waits on its own, whatever its source port, and its attempts
+    // no longer count against the code
     for port in 0..20 {
         let addr = format!("198.51.100.7:{}", 40000 + port);
         let error = redeem("WRONG", &addr).await.error.unwrap();
         assert_eq!(error.code, ErrorCode::RateLimited);
         assert!(error.retry_after.unwrap() >= 29, "{error:?}");
     }
-    // So the code was not rotated and another browser can still use it.
+    // so the code was not rotated and another browser can still use it
     let response = redeem(&code, "2001:db8:7::5").await;
     assert!(response.ok, "{:?}", response.error);
     assert_eq!(host.service.publish_setup_code().unwrap().unwrap(), code);
-    // Without an address only the global counter applies.
+    // without an address only the global counter applies
     let response = call(
         &host.service,
         Oobe,
@@ -422,8 +412,8 @@ async fn one_noisy_address_is_throttled_before_the_global_counter() {
 
 #[tokio::test]
 async fn ports_and_unparseable_addresses_do_not_dodge_the_address_throttle() {
-    // One IPv6 /64 behind brackets and ports, and strings that are not
-    // addresses: each group is one bucket, refused after three failures.
+    // one IPv6 /64 behind brackets and ports, and strings that are not addresses: each
+    // group is one bucket, refused after three failures
     for addrs in [
         [
             "[2001:db8:1:2::7]:1",
@@ -448,7 +438,7 @@ async fn ports_and_unparseable_addresses_do_not_dodge_the_address_throttle() {
             let response = redeem(addr).await;
             assert_eq!(response.error.unwrap().code, ErrorCode::InvalidCredentials);
         }
-        // Past the global counter's first (one second) wait.
+        // past the global counter's first (one second) wait
         host.clock.advance(1);
         let error = redeem(addrs[3]).await.error.unwrap();
         assert_eq!(error.code, ErrorCode::RateLimited, "{addrs:?}");
@@ -469,7 +459,7 @@ async fn the_oobe_is_served_through_caddy_until_setup_completes() {
         host.host.calls(),
         ["systemctl --no-block try-reload-or-restart caddy.service"]
     );
-    // Publishing again changes nothing, so Caddy is not reloaded again.
+    // publishing again changes nothing, so Caddy is not reloaded again
     host.service.publish_setup_code().unwrap();
     assert_eq!(host.host.calls().len(), 1);
 }
@@ -512,7 +502,6 @@ async fn setup_complete_hands_over_to_the_dashboard() {
     .await;
     assert!(response.ok, "{:?}", response.error);
     host.accounts.add("admin", 1001, &["ultramarine-admin"]);
-    // The handoff only runs once setup is complete.
     host.service.finish_handoff().unwrap_err();
     host.host.clear();
 
@@ -529,9 +518,8 @@ async fn setup_complete_hands_over_to_the_dashboard() {
     assert_eq!(result["handoff_in_seconds"], 5);
     assert_eq!(result["handoff"]["dashboard_started"], true);
     assert_eq!(result["handoff"]["oobe_stop_scheduled"], true);
-    // The dashboard is started now, without waiting for its image; the
-    // OOBE is stopped by a timer, after this response has reached it, with
-    // this service's directories.
+    // the dashboard is started now, without waiting for its image. the OOBE is stopped by
+    // a timer, after this response has reached it, with this service's directories
     assert_eq!(
         host.host.calls(),
         [
@@ -547,7 +535,6 @@ async fn setup_complete_hands_over_to_the_dashboard() {
     );
     assert!(host.config.caddy_sites_dir.join(SETUP_SITE_FILE).exists());
 
-    // What the timer runs (`tetra setup finish-handoff`).
     host.host.clear();
     let finished = host.restart().unwrap().finish_handoff().unwrap();
     assert_eq!(finished["oobe_stopped"], true);
@@ -560,7 +547,6 @@ async fn setup_complete_hands_over_to_the_dashboard() {
         ]
     );
     assert!(!host.config.caddy_sites_dir.join(SETUP_SITE_FILE).exists());
-    // The setup session is over.
     fails(
         &host.service,
         Oobe,
@@ -580,12 +566,11 @@ async fn a_restart_finishes_a_handoff_its_timer_did_not() {
     let token = setup_token(&host).await;
     host.service.publish_setup_code().unwrap();
     assert!(site.exists());
-    // During setup, the OOBE stays.
     host.host.clear();
     host.restart().unwrap().resume_handoff();
     assert_eq!(host.host.calls(), Vec::<String>::new());
 
-    // Setup completes, but the timer never runs (say, the host reboots).
+    // setup completes, but the timer never runs (say, the host reboots)
     host.accounts.add("admin", 1001, &["wheel"]);
     ok(
         &host.service,
@@ -607,7 +592,6 @@ async fn a_restart_finishes_a_handoff_its_timer_did_not() {
         ]
     );
     assert!(!site.exists());
-    // Once it is done, a restart does nothing.
     host.host.clear();
     host.restart().unwrap().resume_handoff();
     assert_eq!(host.host.calls(), Vec::<String>::new());
@@ -645,7 +629,7 @@ async fn a_failed_session_revocation_does_not_stop_the_handoff() {
     let host = fresh();
     let token = setup_token(&host).await;
     host.accounts.add("admin", 1001, &["wheel"]);
-    // The session file can no longer be replaced.
+    // the session file can no longer be replaced
     let sessions = host.config.auth_dir().join("sessions.json");
     std::fs::remove_file(&sessions).unwrap();
     std::fs::create_dir_all(&sessions).unwrap();
@@ -665,7 +649,6 @@ async fn a_failed_session_revocation_does_not_stop_the_handoff() {
         host.host.calls()[0],
         "systemctl --no-block start ultramarine-dashboard.service"
     );
-    // The setup session is still over.
     fails(
         &host.service,
         Oobe,
@@ -704,7 +687,7 @@ async fn finishing_the_handoff_tolerates_a_missing_oobe_unit() {
     host.accounts.add("admin", 1001, &["wheel"]);
     let oobe = "systemctl disable --now ultramarine-server-oobe.service";
     let setup_code = "systemctl disable --now tetra-setup-code.service";
-    // As systemctl reports it on a host without the OOBE installed.
+    // as systemctl reports it on a host without the OOBE installed
     host.host.fail_with(
         oobe,
         "Failed to disable unit: Unit file ultramarine-server-oobe.service does not exist.",
@@ -712,10 +695,8 @@ async fn finishing_the_handoff_tolerates_a_missing_oobe_unit() {
     host.host.clear();
     let handoff = host.service.complete_setup_from_console().unwrap();
     assert_eq!(handoff.oobe_error, None);
-    // The setup-code unit is still stopped.
     assert!(host.host.calls().iter().any(|call| call == setup_code));
 
-    // Any other failure is reported, and the other unit still stopped.
     host.host.fail(oobe);
     host.host.clear();
     let error = host.service.finish_handoff().unwrap_err().to_string();
@@ -740,17 +721,15 @@ async fn a_failed_oobe_stop_keeps_the_site_so_a_restart_retries() {
             .unwrap()
             .contains("ultramarine-server-oobe.service")
     );
-    // The site marks the handoff as unfinished, so Caddy is left alone.
+    // the site marks the handoff as unfinished, so Caddy is left alone
     assert!(site.exists());
     assert!(!host.host.calls().iter().any(|call| call.contains("caddy")));
 
-    // Showing the code again (none, now) leaves the site alone.
     host.host.clear();
     assert_eq!(host.service.publish_setup_code().unwrap(), None);
     assert!(site.exists());
     assert_eq!(host.host.calls(), Vec::<String>::new());
 
-    // A restart retries it.
     host.host.succeed(oobe);
     host.host.clear();
     host.restart().unwrap().resume_handoff();
@@ -765,7 +744,6 @@ async fn a_failed_oobe_stop_keeps_the_site_so_a_restart_retries() {
     assert!(!site.exists());
 }
 
-/// The Caddy-related commands the service ran.
 fn caddy_calls(host: &TestHost) -> Vec<String> {
     host.host
         .calls()
@@ -813,17 +791,17 @@ async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
     assert_eq!(result["access"]["dns_provider"], "cloudflare");
     assert_eq!(result["dashboard_url"], "https://server.example.com");
 
-    // The site names the variable, never the token.
+    // the site names the variable, never the token
     let sites = read_tree(&host.config.caddy_sites_dir);
     assert!(sites.contains(
         "\ttls {\n\t\tdns cloudflare {\n\t\t\tapi_token {env.TETRA_DNS_API_TOKEN}\n\t\t}\n\t}\n"
     ));
     assert!(!sites.contains(DNS_TOKEN));
-    // Caddy gets it from a group-readable environment file.
+    // Caddy gets it from a group-readable environment file
     let env = std::fs::read_to_string(&host.config.caddy_env_file).unwrap();
     assert!(env.contains(&format!("TETRA_DNS_API_TOKEN=\"{DNS_TOKEN}\"\n")));
-    // As root (as in CI) it belongs to `root:caddy`, or is root-only when
-    // there is no `caddy` group.
+    // as root (as in CI) it belongs to `root:caddy`, or is root-only when there is no
+    // `caddy` group
     let metadata = std::fs::metadata(&host.config.caddy_env_file).unwrap();
     let caddy = nix::unistd::Group::from_name("caddy").unwrap();
     let mode = if nix::unistd::geteuid().is_root() && caddy.is_none() {
@@ -843,7 +821,7 @@ async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
         "EnvironmentFile=-{}\n",
         host.config.caddy_env_file.display()
     )));
-    // Sealed in Tetra's store; not in access.json or the action log.
+    // sealed in Tetra's store. not in access.json or the action log
     assert!(host.config.secrets_dir().join(SEALED_DNS).exists());
     assert!(
         !std::fs::read_to_string(host.config.access_path())
@@ -851,7 +829,7 @@ async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
             .contains(DNS_TOKEN)
     );
     assert!(!read_tree(&host.config.state_dir.join("audit")).contains(DNS_TOKEN));
-    // A new environment needs a restart, without waiting on this request.
+    // a new environment needs a restart, without waiting on this request
     assert_eq!(
         caddy_calls(&host),
         [
@@ -868,8 +846,8 @@ async fn stored_dns_credentials_are_reused_and_forgotten_with_dns_01() {
     let request = dns_request();
     assert!(access_set(&host, &token, request.clone()).await.ok);
 
-    // The same settings again only reload, and the stored credentials are
-    // reused when left out.
+    // the same settings again only reload, and the stored credentials are reused when
+    // left out
     host.host.clear();
     let mut again = request.clone();
     again.as_object_mut().unwrap().remove("dns_credentials");
@@ -881,14 +859,14 @@ async fn stored_dns_credentials_are_reused_and_forgotten_with_dns_01() {
     );
     assert!(read_tree(&host.config.caddy_sites_dir).contains("server.example.com:8443 {"));
 
-    // Another provider needs its own credentials.
+    // another provider needs its own credentials
     let mut other = request;
     other["dns_provider"] = json!("desec");
     other.as_object_mut().unwrap().remove("dns_credentials");
     let response = access_set(&host, &token, other).await;
     assert_eq!(response.error.unwrap().code, ErrorCode::BadRequest);
 
-    // Switching to HTTP-01 forgets them.
+    // switching to HTTP-01 forgets them
     host.host.clear();
     let response = access_set(
         &host,
@@ -925,14 +903,13 @@ async fn invalid_dns_credentials_are_refused_before_anything_changes() {
         request
     };
     for request in [
-        // Another provider's keys, none at all, an unknown key, a secret
-        // that is too long or spans lines.
+        // another provider's keys, none at all, an unknown key, a secret that is too long
+        // or spans lines
         with_credentials(json!({"token": "desec-token"})),
         with_credentials(json!({})),
         with_credentials(json!({"api_token": "t", "zone": "example.com"})),
         with_credentials(json!({"api_token": "x".repeat(5000)})),
         with_credentials(json!({"api_token": "a\nTETRA_DNS_X=1"})),
-        // Credentials without DNS-01.
         json!({"mode": "domain", "hostname": "other.example.com",
                "dns_credentials": {"api_token": DNS_TOKEN}}),
         json!({"mode": "domain", "hostname": "other.example.com", "challenge": "http-01",
@@ -944,7 +921,6 @@ async fn invalid_dns_credentials_are_refused_before_anything_changes() {
         assert_eq!(error.code, ErrorCode::BadRequest, "{request}");
         assert!(!error.message.contains(DNS_TOKEN), "{}", error.message);
     }
-    // Nothing was written, sealed, forgotten or reloaded.
     assert_eq!(read_tree(host.path()), before);
     assert_eq!(host.host.calls(), Vec::<String>::new());
 }
@@ -952,8 +928,8 @@ async fn invalid_dns_credentials_are_refused_before_anything_changes() {
 #[tokio::test]
 async fn a_dashboard_env_failure_is_reported_after_the_access_change() {
     let mut host = fresh();
-    // A name the file can be read under, but whose temporary file for the
-    // atomic replace is too long, so only the write fails (even as root).
+    // a name the file can be read under, but whose temporary file for the atomic replace
+    // is too long, so only the write fails (even as root)
     host.config.dashboard_env_file = host.path().join("e".repeat(240));
     std::fs::write(
         &host.config.dashboard_env_file,
@@ -978,8 +954,7 @@ async fn a_dashboard_env_failure_is_reported_after_the_access_change() {
     .await;
     assert_eq!(result["dashboard_env"]["changed"], false);
     assert!(result["dashboard_env"]["error"].is_string(), "{result}");
-    // Caddy, access.json and the relying party still moved to the new name
-    // together.
+    // Caddy, access.json and the relying party still moved to the new name together
     assert_eq!(result["caddy"]["reloaded"], true);
     assert_eq!(result["passkeys_available"], true);
     assert!(read_tree(&host.config.caddy_sites_dir).contains("server.example.com {"));
@@ -1004,7 +979,7 @@ async fn access_set_writes_the_dashboard_origin() {
     let env = &host.config.dashboard_env_file;
     std::fs::create_dir_all(env.parent().unwrap()).unwrap();
     std::fs::write(env, "BODY_SIZE_LIMIT=10M\nORIGIN=https://old.example.com\n").unwrap();
-    // It may hold the dashboard's secrets: its mode is kept.
+    // it may hold the dashboard's secrets: its mode is kept
     std::fs::set_permissions(env, std::fs::Permissions::from_mode(0o640)).unwrap();
     host.host.clear();
 
@@ -1025,15 +1000,14 @@ async fn access_set_writes_the_dashboard_origin() {
     assert_eq!(result["dashboard_env"]["changed"], true);
     assert_eq!(result["dashboard_env"]["error"], Value::Null);
     assert_eq!(result["dashboard_url"], "https://[2001:db8::10]:8443");
-    // The dashboard is restarted only if it is running, without waiting (it
-    // may be the caller).
+    // the dashboard is restarted only if it is running, without waiting (it may be the
+    // caller)
     assert!(
         host.host
             .calls()
             .contains(&"systemctl --no-block try-restart ultramarine-dashboard.service".to_owned())
     );
 
-    // Unchanged: no restart.
     host.host.clear();
     let response = access_set(
         &host,
@@ -1050,7 +1024,7 @@ async fn access_set_writes_the_dashboard_origin() {
             .any(|call| call.contains("ultramarine-dashboard"))
     );
 
-    // A new file is root-only.
+    // a new file is root-only
     std::fs::remove_file(env).unwrap();
     let response = access_set(
         &host,
@@ -1068,7 +1042,7 @@ async fn the_port_tailscale_forwards_cannot_change_under_it() {
     let token = setup_token(&host).await;
     let request = |port: u16| json!({"mode": "ip", "hostname": "192.0.2.10", "port": port});
     assert!(access_set(&host, &token, request(8443)).await.ok);
-    // `tailscale_up` forwards the port in this host's `access.json`.
+    // `tailscale_up` forwards the port in this host's `access.json`
     let response = dispatch(
         &host,
         &token,
@@ -1079,7 +1053,6 @@ async fn the_port_tailscale_forwards_cannot_change_under_it() {
     .await;
     assert_eq!(response.result.unwrap()["target"], "tcp://127.0.0.1:8443");
 
-    // What `tailscale_up` leaves while Tailscale is set up.
     let drop_in = host
         .config
         .systemd_dir
@@ -1096,11 +1069,11 @@ async fn the_port_tailscale_forwards_cannot_change_under_it() {
         error.message
     );
     assert_eq!(std::fs::read(host.config.access_path()).unwrap(), access);
-    // The same port, under the node's tailnet name, is fine.
+    // the same port, under the node's tailnet name, is fine
     let tailnet = json!({"mode": "domain", "hostname": "server.tail1234.ts.net", "port": 8443});
     assert!(access_set(&host, &token, tailnet).await.ok);
 
-    // After `tailscale_disable`, the port may change.
+    // after `tailscale_disable`, the port may change
     std::fs::remove_file(&drop_in).unwrap();
     assert!(access_set(&host, &token, request(443)).await.ok);
 }

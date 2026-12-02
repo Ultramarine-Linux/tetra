@@ -1,55 +1,19 @@
-//! File operations below a directory, resolved from a directory file
-//! descriptor so a symlink planted on the way is never followed.
-//!
-//! The apps account's home (see [`crate::agent::apps_account`]) belongs to
-//! an account that runs third-party containers, and the root of a rootless
-//! container is that account on the host. Anything there can change between
-//! a check by path and a use by path, so Tetra, which works there as root,
-//! never uses a path below the home:
-//!
-//! - the home must be a plausible one (absolute, not `/` or a system
-//!   directory, see [`check_home`]). It is opened once per operation
-//!   (`O_DIRECTORY | O_NOFOLLOW`) from its parent's descriptor. For a write,
-//!   the parent must be Tetra's (root's) and writable by no one else, and
-//!   the home must belong to the account, or be one Tetra made in this very
-//!   operation (`mkdirat` on the parent), and is then handed to the account.
-//!   An existing directory of anyone else, root included, is refused;
-//! - every directory below it is opened with `openat2` relative to its
-//!   parent's descriptor, with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
-//!   RESOLVE_NO_MAGICLINKS`, so a symlink anywhere on the way (the last
-//!   component included) fails with `ELOOP` instead of being followed. A
-//!   missing directory is made with `mkdirat` on its parent's descriptor and
-//!   then opened the same way; its mode and owner are set with `fchmod` and
-//!   `fchown` on that descriptor;
-//! - a file is written to an unnamed `O_TMPFILE` in its directory (a named
-//!   `O_CREAT | O_EXCL | O_NOFOLLOW` file where the filesystem has no
-//!   `O_TMPFILE`), given its owner and mode with `fchown`/`fchmod`, synced,
-//!   linked under a random name (`linkat` of `/proc/self/fd/N` with
-//!   `AT_SYMLINK_FOLLOW`, or `AT_EMPTY_PATH`, which needs
-//!   `CAP_DAC_READ_SEARCH`, without `/proc`) and `renameat`-ed over the
-//!   target in the same directory, which replaces a symlink there instead
-//!   of following it. The directory is synced last;
-//! - files are read through `openat2` too (`O_NOFOLLOW | O_NONBLOCK`, so a
-//!   FIFO cannot hang the agent), and must be regular files with a single
-//!   link, so a hard link to a file elsewhere is not read;
-//! - removal is `unlinkat` on the parent's descriptor, which removes a
-//!   symlink rather than its target; directories are emptied the same way,
-//!   entry by entry.
-//!
-//! `RESOLVE_NO_XDEV` is not used: the account cannot mount anything in the
-//! host's mount namespace (a container's mounts live in its own), so a
-//! mount point below the home is the administrator's, such as a separate
-//! disk for app data, and should keep working.
-//!
-//! A directory that is not below the account's home (system scope, a
-//! payload's `base_dir`, a recipe's output directory) is root's and trusted:
-//! it is the anchor itself, opened by path and created with
-//! `create_dir_all` when missing. Everything below it is still resolved
-//! from its descriptor, so there is one code path.
-//!
-//! `openat2` is Linux 5.6 and later. All of this is blocking I/O: modules run
-//! on Tokio's blocking pool ([`crate::agent::queue`], and `spawn_blocking`
-//! in the one-shot `agent-dispatch`), never on an async worker.
+/* the apps home belongs to an account that runs third-party containers, so
+ * anything under it can change between a check by path and a use by path.
+ * tetra works there as root, so it never uses a path below the home. every
+ * directory gets opened with openat2 relative to its parent's fd
+ * (RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS), files get
+ * written to an O_TMPFILE that's linked and renameat'd over the target, and
+ * removal is unlinkat on the parent's fd. a symlink anywhere on the way fails
+ * with ELOOP instead of getting followed.
+ *
+ * no RESOLVE_NO_XDEV on purpose. the account can't mount anything in the
+ * host's namespace, so a mount point below the home is the admin's (like a
+ * separate disk for app data) and should keep working.
+ *
+ * openat2 needs Linux 5.6+. all of this is blocking io, so it only ever runs
+ * on the blocking pool
+ */
 
 use std::{
     ffi::{OsStr, OsString},
@@ -71,43 +35,29 @@ use rustix::{
 use crate::agent::apps_account::{APPS_USER, Owner, check_home};
 use crate::prelude::*;
 
-/// How every path below an anchor is resolved.
 const RESOLVE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_MAGICLINKS);
 
-/// Flags to open a directory. Below the anchor, [`RESOLVE`] refuses a
-/// symlink at the last component too (`ELOOP`; with `O_NOFOLLOW` as well,
-/// `O_DIRECTORY` would make that `ENOTDIR`).
+// with O_NOFOLLOW too, O_DIRECTORY would turn a symlink's ELOOP into ENOTDIR
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
 
-/// Mode of the account's home, when Tetra creates it.
 const HOME_MODE: u32 = 0o700;
-/// Mode of directories Tetra creates below an anchor.
 const DIR_MODE: u32 = 0o755;
 
-/// Largest file Tetra reads into memory, and the largest WebSocket message a
-/// client may send: manifests, companions, templates and configuration files
-/// are small, and a response must fit one message.
+// also the biggest websocket message a client may send, since a response has
+// to fit in one
 pub const MAX_READ: u64 = 16 << 20;
 
-/// A directory tree Tetra reads and writes as root: every operation takes an
-/// absolute path below the tree's anchor and resolves it from the anchor's
-/// descriptor (see the [module docs](self)).
 #[derive(Debug, Clone)]
 pub struct Tree {
-    /// Where resolution starts.
     anchor: PathBuf,
-    /// Whether the anchor is the apps account's home, rather than a
-    /// directory root owns.
     home: bool,
-    /// Who directories and files written here are handed to.
     owner: Option<Owner>,
 }
 
-/// What a directory entry is, without following a symlink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     File,
@@ -128,8 +78,6 @@ impl Kind {
 }
 
 impl Tree {
-    /// The tree `dir` belongs to: the apps account's `home` when `dir` is
-    /// below it, else `dir` itself. Writes hand what they create to `owner`.
     #[must_use]
     pub fn new(dir: &Path, home: Option<&Path>, owner: Option<Owner>) -> Self {
         match home {
@@ -138,13 +86,12 @@ impl Tree {
                 home: true,
                 owner,
             },
-            // Files are only ever handed to the account inside its home;
-            // anywhere else (an administrator's override) root keeps them.
+            // files only get handed to the account inside its home. anywhere else (an
+            // admin's override) root keeps them
             _ => Self::trusted(dir),
         }
     }
 
-    /// A tree anchored at `dir`, which root owns.
     #[must_use]
     pub fn trusted(dir: &Path) -> Self {
         Self {
@@ -154,23 +101,11 @@ impl Tree {
         }
     }
 
-    /// Create `dir` and its parents up to the anchor, each handed to the
-    /// owner.
-    ///
-    /// # Errors
-    /// Fails when `dir` is outside the tree, a component is a symlink or not
-    /// a directory, or a directory cannot be created or given away.
     pub fn create_dir(&self, dir: &Path) -> Result<()> {
         let relative = self.relative(dir)?;
         self.open_dir(relative, true).map(drop)
     }
 
-    /// Atomically replace `path` with `contents`, owned by the owner (if
-    /// any) with `mode`, creating its directory. A symlink at `path` is
-    /// replaced, not followed.
-    ///
-    /// # Errors
-    /// Fails when the path is refused, or a step of the write fails.
     pub fn write(&self, path: &Path, contents: &[u8], mode: u32) -> Result<()> {
         let (parent, name) = self.split(path)?;
         let dir = self
@@ -180,11 +115,6 @@ impl Tree {
             .with_context(|| format!("failed to write `{}`", path.display()))
     }
 
-    /// The contents of the regular file `path`, at most [`MAX_READ`] bytes.
-    ///
-    /// # Errors
-    /// Fails when the path is refused or missing, is not a regular file with
-    /// one link, or is larger than [`MAX_READ`].
     pub fn read(&self, path: &Path) -> Result<Vec<u8>> {
         let relative = self.relative(path)?;
         let missing = || Err(io_err(io::ErrorKind::NotFound, "read", path));
@@ -212,24 +142,16 @@ impl Tree {
             "`{}` has other hard links; refusing to read it",
             path.display()
         );
-        // The apps home belongs to the account that runs third-party
-        // containers: a planted multi-gigabyte file must not exhaust memory.
+        // a planted multi-gigabyte file in the apps home can't be allowed to eat all
+        // our memory
         read_bounded(File::from(fd), path)
     }
 
-    /// [`read`](Self::read) as UTF-8.
-    ///
-    /// # Errors
-    /// See [`read`](Self::read); also fails on invalid UTF-8.
     pub fn read_to_string(&self, path: &Path) -> Result<String> {
         String::from_utf8(self.read(path)?)
             .with_context(|| format!("`{}` is not valid UTF-8", path.display()))
     }
 
-    /// Whether anything (a symlink included) is at `path`.
-    ///
-    /// # Errors
-    /// Fails when the path is refused or cannot be inspected.
     pub fn exists(&self, path: &Path) -> Result<bool> {
         if self.relative(path)?.as_os_str().is_empty() {
             return Ok(self.open_anchor(false)?.is_some());
@@ -245,12 +167,6 @@ impl Tree {
         }
     }
 
-    /// Remove the file (or symlink) at `path`. Returns whether there was
-    /// one.
-    ///
-    /// # Errors
-    /// Fails when the path is refused, or names a directory, or the entry
-    /// cannot be removed.
     pub fn remove_file(&self, path: &Path) -> Result<bool> {
         let (parent, name) = self.split(path)?;
         let Some(dir) = self.open_dir(parent, false)? else {
@@ -263,12 +179,6 @@ impl Tree {
         }
     }
 
-    /// Remove the directory `dir` and everything in it, without following
-    /// a symlink in it.
-    ///
-    /// # Errors
-    /// Fails when `dir` is refused or missing, or an entry cannot be
-    /// removed.
     pub fn remove_dir_all(&self, dir: &Path) -> Result<()> {
         let (parent, name) = self.split(dir)?;
         let parent = self
@@ -281,10 +191,6 @@ impl Tree {
             .map_err(|errno| io_err(errno, "remove", dir))
     }
 
-    /// The entries of `dir`, or `None` when it does not exist.
-    ///
-    /// # Errors
-    /// Fails when `dir` is refused or cannot be read.
     pub fn read_dir(&self, dir: &Path) -> Result<Option<Vec<(OsString, Kind)>>> {
         let relative = self.relative(dir)?;
         let Some(fd) = self.open_dir(relative, false)? else {
@@ -293,11 +199,6 @@ impl Tree {
         entries(&fd, dir).map(Some)
     }
 
-    /// Regular files below `dir`, recursively, relative to it. Symlinks and
-    /// special files are skipped; a missing `dir` has none.
-    ///
-    /// # Errors
-    /// Fails when a directory is refused or cannot be read.
     pub fn files_below(&self, dir: &Path) -> Result<Vec<PathBuf>> {
         let relative = self.relative(dir)?;
         let Some(fd) = self.open_dir(relative, false)? else {
@@ -308,7 +209,6 @@ impl Tree {
         Ok(files)
     }
 
-    /// `path` relative to the anchor: plain components only.
     fn relative<'a>(&self, path: &'a Path) -> Result<&'a Path> {
         let relative = path.strip_prefix(&self.anchor).with_context(|| {
             format!(
@@ -328,8 +228,6 @@ impl Tree {
         Ok(relative)
     }
 
-    /// The directory and file name of `path`, which must be below the
-    /// anchor.
     fn split<'a>(&self, path: &'a Path) -> Result<(&'a Path, &'a OsStr)> {
         let relative = self.relative(path)?;
         let name = relative
@@ -338,9 +236,6 @@ impl Tree {
         Ok((relative.parent().unwrap_or_else(|| Path::new("")), name))
     }
 
-    /// Open the anchor, or `None` when it does not exist and `create` is
-    /// not set. With `create`, a missing anchor is made, and the anchor is
-    /// handed to the owner.
     fn open_anchor(&self, create: bool) -> Result<Option<OwnedFd>> {
         if self.home {
             return self.open_home(create);
@@ -360,11 +255,8 @@ impl Tree {
         }
     }
 
-    /// [`open_anchor`](Self::open_anchor) for the apps account's home,
-    /// opened (and made, `0700`) from its parent's descriptor. With `create`
-    /// and an owner, the parent must be Tetra's and writable by no one else,
-    /// so the home's entry cannot be swapped, and the home must be the
-    /// account's or one this call just made (see [`Owner::may_own_home`]).
+    // with create, the parent has to be tetra's and writable by nobody else so
+    // the home's entry can't get swapped out from under us
     fn open_home(&self, create: bool) -> Result<Option<OwnedFd>> {
         let home = &self.anchor;
         check_home(home)?;
@@ -389,7 +281,7 @@ impl Tree {
                 stat.st_uid
             );
         }
-        // `O_DIRECTORY | O_NOFOLLOW` refuses a symlink (as `ENOTDIR`).
+        // O_DIRECTORY | O_NOFOLLOW refuses a symlink (as ENOTDIR)
         let flags = DIRECTORY.union(OFlags::NOFOLLOW);
         let open = || rfs::openat(&parent, name, flags, Mode::empty());
         let refused = |errno: Errno| match errno {
@@ -414,7 +306,7 @@ impl Tree {
             Err(errno) => return Err(refused(errno)),
         };
         if created {
-            // The umask may have narrowed the mode.
+            // the umask may have narrowed the mode
             rfs::fchmod(&fd, Mode::from_raw_mode(HOME_MODE))?;
         }
         if let Some(owner) = owner {
@@ -431,10 +323,6 @@ impl Tree {
         Ok(Some(fd))
     }
 
-    /// Open the directory `relative` below the anchor, or `None` when it
-    /// does not exist and `create` is not set. With `create`, missing
-    /// directories are made, and every directory from the anchor down is
-    /// handed to the owner.
     fn open_dir(&self, relative: &Path, create: bool) -> Result<Option<OwnedFd>> {
         let Some(mut fd) = self.open_anchor(create)? else {
             return Ok(None);
@@ -461,8 +349,6 @@ impl Tree {
         Ok(Some(fd))
     }
 
-    /// Open the directory `name` in `parent` (shown as `path`), making it
-    /// (`0755`) when it is missing.
     fn open_or_create(&self, parent: &OwnedFd, name: &OsStr, path: &Path) -> Result<OwnedFd> {
         let open = || rfs::openat2(parent, name, DIRECTORY, Mode::empty(), RESOLVE);
         match open() {
@@ -477,13 +363,12 @@ impl Tree {
         };
         let fd = open().map_err(|errno| self.refused(errno, path))?;
         if created {
-            // The umask may have narrowed the mode.
+            // the umask may have narrowed the mode
             rfs::fchmod(&fd, Mode::from_raw_mode(DIR_MODE))?;
         }
         Ok(fd)
     }
 
-    /// The error for an `openat2` below the anchor that failed.
     fn refused(&self, errno: Errno, path: &Path) -> anyhow::Error {
         match errno {
             Errno::LOOP => anyhow!(
@@ -501,13 +386,10 @@ impl Tree {
     }
 }
 
-/// `errno`, from trying to `verb` `path`, as an error that says so.
 fn io_err(errno: impl Into<io::Error>, verb: &str, path: &Path) -> anyhow::Error {
     anyhow::Error::from(errno.into()).context(format!("failed to {verb} `{}`", path.display()))
 }
 
-/// Write `contents` to `name` in `dir` (see the [module docs](self)), in an
-/// `O_TMPFILE` when the filesystem has them.
 fn write_at(
     dir: &OwnedFd,
     name: &OsStr,
@@ -526,8 +408,6 @@ fn write_at(
     write_through(dir, name, contents, mode, owner, path, anonymous)
 }
 
-/// [`write_at`] through a named temporary, as on a filesystem without
-/// `O_TMPFILE`.
 #[cfg(test)]
 fn write_at_without_tmpfile(
     dir: &OwnedFd,
@@ -548,7 +428,6 @@ fn write_at_without_tmpfile(
     )
 }
 
-/// [`write_at`] with `anonymous`, the result of opening an `O_TMPFILE`.
 fn write_through(
     dir: &OwnedFd,
     name: &OsStr,
@@ -567,10 +446,9 @@ fn write_through(
     ));
     let private = Mode::from_raw_mode(0o600);
     let write = OFlags::WRONLY.union(OFlags::CLOEXEC);
-    // Whether the file already has the temporary name.
-    let (fd, mut named) = match anonymous {
+    let (fd, mut has_temporary_name) = match anonymous {
         Ok(fd) => (fd, false),
-        // No `O_TMPFILE` on this filesystem (`EISDIR` before Linux 3.11).
+        // no O_TMPFILE on this filesystem (EISDIR before Linux 3.11)
         Err(Errno::OPNOTSUPP | Errno::ISDIR | Errno::INVAL) => {
             let exclusive = write
                 .union(OFlags::CREATE)
@@ -588,31 +466,29 @@ fn write_through(
         rfs::fchmod(&file, Mode::from_raw_mode(mode))?;
         file.write_all(contents)?;
         file.sync_all()?;
-        if !named {
+        if !has_temporary_name {
             link_tmpfile(file.as_fd(), dir, &temporary)?;
-            named = true;
+            has_temporary_name = true;
         }
         rfs::renameat(dir, &temporary, dir, name)?;
-        named = false;
+        has_temporary_name = false;
         rfs::fsync(dir)?;
         Ok(())
     })();
-    if named {
+    if has_temporary_name {
         rfs::unlinkat(dir, &temporary, AtFlags::empty()).ok();
     }
     result
 }
 
-/// Give the `O_TMPFILE` `file` the name `name` in `dir`.
 fn link_tmpfile(file: BorrowedFd<'_>, dir: &OwnedFd, name: &OsString) -> io::Result<()> {
     let proc = format!("/proc/self/fd/{}", file.as_raw_fd());
     rfs::linkat(rfs::CWD, proc.as_str(), dir, name, AtFlags::SYMLINK_FOLLOW).or_else(|error| {
-        // Without `/proc`; needs `CAP_DAC_READ_SEARCH`.
+        // no /proc, needs CAP_DAC_READ_SEARCH
         rfs::linkat(file, "", dir, name, AtFlags::EMPTY_PATH).map_err(|_| io::Error::from(error))
     })
 }
 
-/// The entries of the open directory `fd` (shown as `path`).
 fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(OsString, Kind)>> {
     let context = || format!("failed to read `{}`", path.display());
     let mut entries = Vec::new();
@@ -626,7 +502,7 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(OsString, Kind)>> {
         let kind = match entry.file_type() {
             FileType::Unknown => match rfs::statat(fd, &name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) => Kind::of(FileType::from_raw_mode(stat.st_mode)),
-                // Removed meanwhile.
+                // removed in the meantime
                 Err(Errno::NOENT) => continue,
                 Err(errno) => return Err(io_err(errno, "read", path)),
             },
@@ -642,7 +518,6 @@ fn open_subdir(fd: &OwnedFd, name: &OsStr, path: &Path) -> Result<OwnedFd> {
         .map_err(|errno| io_err(errno, "open", path))
 }
 
-/// Remove everything in the open directory `fd` (shown as `path`).
 fn empty_dir(fd: &OwnedFd, path: &Path) -> Result<()> {
     for (name, kind) in entries(fd, path)? {
         let child = path.join(&name);
@@ -663,8 +538,6 @@ fn empty_dir(fd: &OwnedFd, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Add the regular files below the open directory `fd` (shown as `path`,
-/// `relative` to the listing's root) to `files`.
 fn collect_files(
     fd: &OwnedFd,
     path: &Path,
@@ -685,11 +558,6 @@ fn collect_files(
     Ok(())
 }
 
-/// Read all of `reader`, the contents of `path`, refusing more than
-/// [`MAX_READ`] bytes.
-///
-/// # Errors
-/// Fails when the read fails or there is more than [`MAX_READ`] bytes.
 pub(crate) fn read_bounded<R: io::Read>(reader: R, path: &Path) -> Result<Vec<u8>> {
     // one byte past the cap tells "at the cap" from "over it"
     let mut contents = Vec::new();
@@ -705,22 +573,13 @@ pub(crate) fn read_bounded<R: io::Read>(reader: R, path: &Path) -> Result<Vec<u8
     Ok(contents)
 }
 
-/// The UTF-8 contents of the regular file `path`, at most [`MAX_READ`]
-/// bytes.
-///
-/// # Errors
-/// Fails when `path` is not a regular file, is too large or is not UTF-8.
 pub(crate) fn read_text(path: &Path) -> Result<String> {
     let file = open_regular(path, fs::OpenOptions::new().read(true))?;
     String::from_utf8(read_bounded(file, path)?)
         .with_context(|| format!("`{}` is not valid UTF-8", path.display()))
 }
 
-/// Replace `path` with `contents` unless `dry_run`. Writes in place so the
-/// file keeps its owner, mode and SELinux label.
-///
-/// # Errors
-/// Fails when `path` is not a regular file or the write fails.
+// writes in place so the file keeps its owner, mode and SELinux label
 pub(crate) fn write_text(path: &Path, contents: &str, dry_run: bool) -> Result<()> {
     if !dry_run {
         let mut file = open_regular(path, fs::OpenOptions::new().write(true).create(true))?;
@@ -731,9 +590,8 @@ pub(crate) fn write_text(path: &Path, contents: &str, dry_run: bool) -> Result<(
     Ok(())
 }
 
-/// Open `path` only if it is a regular file. `O_NONBLOCK`, so a FIFO fails
-/// instead of blocking the agent's one-at-a-time dispatch queue forever; a
-/// device such as `/dev/zero` is refused before it fills memory.
+// O_NONBLOCK so a FIFO fails instead of blocking the one-at-a-time dispatch
+// queue forever. a device like /dev/zero gets refused before it fills memory
 fn open_regular(path: &Path, options: &mut fs::OpenOptions) -> Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let file = options
@@ -748,15 +606,6 @@ fn open_regular(path: &Path, options: &mut fs::OpenOptions) -> Result<File> {
     Ok(file)
 }
 
-/// Join `name` onto `base`, rejecting absolute paths or any component that
-/// would escape `base` (`..`, Windows prefixes).
-///
-/// This is the guard against path-traversal in module payloads — e.g. a
-/// Quadlet filename from the dashboard can't reach outside the Quadlet scan
-/// directory by sending `../../../etc/passwd`.
-///
-/// # Errors
-/// An error is returned if `name` is absolute or contains any parent-directory
 pub fn safe_join(base: &Path, name: &str) -> Result<PathBuf> {
     let path = Path::new(name);
     if path.is_absolute()
@@ -770,16 +619,6 @@ pub fn safe_join(base: &Path, name: &str) -> Result<PathBuf> {
     Ok(base.join(path))
 }
 
-/// Atomically write `contents` to `relative` under `base` with `mode`.
-///
-/// Parent directories are created for nested paths. The path must stay inside
-/// `base`, and is resolved from `base`'s descriptor without following a
-/// symlink ([`Tree`]), so a planted link is never
-/// followed. Nothing is written on a dry run; the path is returned either way.
-///
-/// # Errors
-/// Fails when the path escapes `base` or contains a symlink, or the write
-/// fails.
 pub fn write_under(
     base: &Path,
     relative: &str,
@@ -841,18 +680,14 @@ mod tests {
     }
     use crate::agent::apps_account::AppsAccount;
 
-    /// What the fake chown was handed: the path, relative to the home, and
-    /// the inode of the descriptor it got.
     type Chowned = Arc<Mutex<Vec<(String, u64)>>>;
 
-    /// A tree anchored at `home`, as the apps account's, whose owner
-    /// records instead of changing ownership (which needs root).
     fn home_tree(home: &Path, dir: &Path) -> (Tree, Chowned) {
         let chowned: Chowned = Arc::default();
         let record = Arc::clone(&chowned);
         let base = home.to_path_buf();
         let account = AppsAccount {
-            // Never the test's own IDs, so every entry is recorded.
+            // never the test's own ids, so every entry gets recorded
             uid: u32::MAX - 1,
             gid: u32::MAX - 1,
             home: home.to_path_buf(),
@@ -867,7 +702,6 @@ mod tests {
                 .push((relative.to_string_lossy().into_owned(), inode));
             Ok(())
         })
-        // The fake chown leaves the home the test's.
         .adopting_existing_homes();
         (Tree::new(dir, Some(home), Some(owner)), chowned)
     }
@@ -905,8 +739,8 @@ mod tests {
         assert_eq!(mode(&home), 0o700);
         assert_eq!(mode(&quadlets), 0o755);
 
-        // The file is handed over through its descriptor: the inode the fake
-        // chown saw is the one that ends up at the path.
+        // handed over through its fd: the inode the fake chown saw is the one that
+        // ends up at the path
         chowned.lock().unwrap().clear();
         let unit = quadlets.join("app.container");
         tree.write(&unit, b"[Container]\n", 0o600).unwrap();
@@ -916,7 +750,6 @@ mod tests {
         assert_eq!(path, ".config/containers/systemd/app.container");
         assert_eq!(inode, fs::metadata(&unit).unwrap().ino());
 
-        // Replacing keeps the new mode, whatever the old file had.
         fs::set_permissions(&unit, fs::Permissions::from_mode(0o666)).unwrap();
         tree.write(&unit, b"[Container]\nImage=x\n", 0o644).unwrap();
         assert_eq!(mode(&unit), 0o644);
@@ -924,7 +757,6 @@ mod tests {
             tree.read_to_string(&unit).unwrap(),
             "[Container]\nImage=x\n"
         );
-        // No temporary file is left behind.
         let names: Vec<_> = fs::read_dir(&quadlets)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -1003,8 +835,6 @@ mod tests {
         tree.remove_dir_all(&home.join(".config/x")).unwrap_err();
         tree.files_below(&home.join(".config")).unwrap_err();
         tree.read_dir(&home.join(".config")).unwrap_err();
-        // Nothing happened on the other side of the link; only the home was
-        // handed over.
         assert!(!elsewhere.join("containers").exists());
         assert_eq!(
             fs::read_to_string(elsewhere.join("passwd")).unwrap(),
@@ -1012,7 +842,6 @@ mod tests {
         );
         assert_eq!(paths(&chowned), ["", ""]);
 
-        // A symlinked home is refused too.
         let linked = dir.path().join("linked-home");
         symlink(&home, &linked).unwrap();
         let (tree, _) = home_tree(&linked, &linked.join("x"));
@@ -1031,7 +860,6 @@ mod tests {
         let manifest = home.join("bundle/app.json");
         symlink(&target, &manifest).unwrap();
 
-        // Reading does not follow it.
         let error = tree.read(&manifest).unwrap_err().to_string();
         assert!(error.contains("contains a symlink"), "{error}");
         assert!(tree.exists(&manifest).unwrap());
@@ -1058,20 +886,17 @@ mod tests {
         let home = dir.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let (tree, _) = home_tree(&home, &home);
-        // A FIFO would block a plain open forever.
+        // a FIFO would block a plain open forever
         nix::unistd::mkfifo(&home.join("fifo"), nix::sys::stat::Mode::S_IRWXU).unwrap();
         let error = tree.read(&home.join("fifo")).unwrap_err().to_string();
         assert!(error.contains("not a regular file"), "{error}");
-        // A hard link to a file elsewhere.
         let outside = dir.path().join("outside");
         fs::write(&outside, "secret").unwrap();
         fs::hard_link(&outside, home.join("app.json")).unwrap();
         let error = tree.read(&home.join("app.json")).unwrap_err().to_string();
         assert!(error.contains("hard links"), "{error}");
-        // Missing files say so.
         let error = format!("{:#}", tree.read(&home.join("missing")).unwrap_err());
         assert!(error.contains("failed to read"), "{error}");
-        // Outside the anchor, or not a plain path below it.
         tree.read(&outside).unwrap_err();
         tree.read(&home.join("../outside")).unwrap_err();
     }
@@ -1090,11 +915,9 @@ mod tests {
         symlink(&elsewhere, bundle.join("site/link")).unwrap();
         symlink(elsewhere.join("keep"), bundle.join("unit.container")).unwrap();
 
-        // Removing a symlink removes the link.
         assert!(tree.remove_file(&bundle.join("unit.container")).unwrap());
         assert!(!tree.remove_file(&bundle.join("unit.container")).unwrap());
         assert!(elsewhere.join("keep").exists());
-        // So does removing a tree with one inside.
         assert_eq!(
             tree.files_below(&bundle).unwrap(),
             [Path::new("site/index.html")]
@@ -1102,7 +925,6 @@ mod tests {
         tree.remove_dir_all(&bundle).unwrap();
         assert!(!bundle.exists());
         assert_eq!(fs::read_to_string(elsewhere.join("keep")).unwrap(), "keep");
-        // A symlinked directory is refused, not emptied.
         symlink(&elsewhere, home.join("linked")).unwrap();
         tree.remove_dir_all(&home.join("linked")).unwrap_err();
         assert!(elsewhere.join("keep").exists());
@@ -1122,23 +944,18 @@ mod tests {
             gid: u32::MAX - 1,
             home: home.clone(),
         };
-        // Production's policy, with a chown that changes nothing: the home
-        // stays Tetra's (root's) after the first write.
         let owner = Owner::with_chown(&account, |_, _, _, _| Ok(()));
         let tree = Tree::new(&home, Some(&home), Some(owner.clone()));
         tree.write(&home.join("a"), b"x", 0o600).unwrap();
         assert_eq!(fs::read(home.join("a")).unwrap(), b"x");
-        // Now it is an existing home of Tetra's own, which is refused.
         let error = tree.write(&home.join("b"), b"x", 0o600).unwrap_err();
         assert!(
             error.to_string().contains("did not just create"),
             "{error:#}"
         );
         assert!(!home.join("b").exists());
-        // Reads do not hand anything over, so they still work.
         assert_eq!(tree.read(&home.join("a")).unwrap(), b"x");
 
-        // A home whose parent others may write to is refused.
         let open = dir.path().join("open");
         fs::create_dir_all(&open).unwrap();
         fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
@@ -1151,7 +968,6 @@ mod tests {
         );
         assert!(!home.exists());
 
-        // So is a system directory, for reads too.
         for home in ["/", "/var/lib", "/etc"] {
             let tree = Tree::new(Path::new("/etc/x"), Some(Path::new(home)), None);
             tree.read(Path::new("/etc/x")).unwrap_err();
@@ -1174,7 +990,6 @@ mod tests {
         );
         assert_eq!(tree.anchor, Path::new("/var/lib/ultramarine-apps"));
         assert!(tree.home);
-        // Not a component-wise prefix.
         let tree = Tree::new(
             Path::new("/var/lib/ultramarine-apps2/x"),
             Some(Path::new("/var/lib/ultramarine-apps")),

@@ -1,5 +1,3 @@
-//! Reading live interface state and driving NetworkManager on the real host.
-
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -13,8 +11,6 @@ use super::addresses::{InterfaceAddress, parse_ip_addr_json};
 use super::apply::NetworkHost;
 use super::{InterfaceKind, NetworkManagerHost, SYSFS_NET, checkpoint};
 
-/// Classifies the interface whose sysfs directory is `dir`
-/// (`/sys/class/net/<interface>`). Missing attributes count as absent.
 pub(super) fn interface_kind(dir: &Path) -> InterfaceKind {
     let uevent = fs::read_to_string(dir.join("uevent")).unwrap_or_default();
     let devtype = uevent
@@ -23,9 +19,8 @@ pub(super) fn interface_kind(dir: &Path) -> InterfaceKind {
     if devtype == Some("wlan") || dir.join("wireless").exists() || dir.join("phy80211").exists() {
         return InterfaceKind::Wifi;
     }
-    // `type` 1 is ARPHRD_ETHER; only physical devices have a `device` link.
-    // Any `DEVTYPE` (`wwan`, `vlan`, `bridge`, `bond`, ...) means something
-    // other than plain Ethernet, even with a device behind it.
+    // `type` 1 is ARPHRD_ETHER and only physical devices have a `device` link. any
+    // `DEVTYPE` (`wwan`, `vlan`, `bridge`, `bond`, ...) means it's not plain ethernet
     let link_type = fs::read_to_string(dir.join("type")).unwrap_or_default();
     if devtype.is_none() && link_type.trim() == "1" && dir.join("device").exists() {
         return InterfaceKind::Ethernet;
@@ -33,15 +28,14 @@ pub(super) fn interface_kind(dir: &Path) -> InterfaceKind {
     InterfaceKind::Other
 }
 
-/// Classifies `interface`, failing if the host has no such interface.
 fn existing_interface_kind(interface: &str) -> Result<InterfaceKind> {
     let dir = Path::new(SYSFS_NET).join(interface);
     ensure!(dir.exists(), "interface `{interface}` does not exist");
     Ok(interface_kind(&dir))
 }
 
-/// `configure` writes `type=ethernet` profiles; refuse anything else so a
-/// wrong interface choice fails up front instead of at activation.
+// `configure` writes `type=ethernet` profiles, so a
+// wrong interface fails here instead of at activation
 pub(super) fn ensure_ethernet(interface: &str) -> Result<()> {
     ensure!(
         existing_interface_kind(interface)? == InterfaceKind::Ethernet,
@@ -50,7 +44,6 @@ pub(super) fn ensure_ethernet(interface: &str) -> Result<()> {
     Ok(())
 }
 
-/// `scan_wifi` and `connect_wifi` need a wireless device.
 pub(super) fn ensure_wireless(interface: &str) -> Result<()> {
     ensure!(
         existing_interface_kind(interface)? == InterfaceKind::Wifi,
@@ -148,8 +141,7 @@ impl NetworkHost for NetworkManagerHost {
     }
 }
 
-/// `duration` in whole seconds for NetworkManager, at least one: zero
-/// would mean no timeout.
+// zero would mean no timeout to NetworkManager
 fn whole_seconds(duration: Duration) -> u32 {
     u32::try_from(duration.as_secs()).unwrap_or(u32::MAX).max(1)
 }
@@ -160,15 +152,8 @@ pub(super) fn read_optional(path: &str) -> Option<String> {
         .map(|contents| contents.trim().to_owned())
 }
 
-/// Reads the live interface list from `sysfs_root` (`/sys/class/net`).
-///
-/// Each entry exposes `operstate` (up/down) and `address` (MAC) as plain text
-/// files. Missing attributes are tolerated via `unwrap_or_default` (e.g.
-/// virtual or bond devices may not report an operstate), so a single unreadable
-/// file does not fail the whole snapshot. Each interface also reports its
-/// [`InterfaceKind`] as `type` and lists its IPv4 and IPv6 `addresses` from
-/// `addresses`. Results are sorted by name for stable output to the control
-/// plane.
+// attributes are allowed to be missing (virtual or bond devices may not
+// have an operstate) so one unreadable file doesn't fail the whole listing
 pub(super) fn read_interfaces(
     sysfs_root: &Path,
     addresses: &[InterfaceAddress],

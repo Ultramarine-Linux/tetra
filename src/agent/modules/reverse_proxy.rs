@@ -1,24 +1,3 @@
-//! Caddy reverse proxy site management.
-//!
-//! Manages per-site Caddy snippet files under a managed directory so the
-//! Ultramarine Server dashboard can provision reverse proxies for hosted
-//! services (e.g. point `app.example.com` at a container's `127.0.0.1:8080`)
-//! without editing the main Caddyfile by hand. Each site is a small
-//! `*.caddyfile` file with a `reverse_proxy` block in
-//! `/etc/caddy/Caddyfile.d`, which terra-caddy's default Caddyfile already
-//! imports (`import Caddyfile.d/*.caddyfile`). Operator files in the same
-//! directory are left alone: Tetra only rewrites files it wrote. Sites that
-//! released versions wrote to [`LEGACY_CONFIG_DIR`] are moved here when the
-//! agent starts ([`migrate_legacy_sites`]).
-//!
-//! The same directory holds two sites Tetra writes itself rather than
-//! through module actions: the dashboard's site (`access.set`) and, until
-//! setup completes, the OOBE's site on port 6623.
-//!
-//! Registered behind the `reverse-proxy` cargo feature. Mutating actions
-//! (`write`, `delete`) accept `dry_run` and an optional `reload` flag that
-//! triggers `systemctl reload caddy.service` after the change.
-
 use serde_json::json;
 
 use crate::prelude::*;
@@ -31,17 +10,9 @@ pub use crate::auth::dns::DnsValue;
 
 pub use crate::auth::access::{SETUP_PORT, SETUP_UPSTREAM_PORT};
 
-/// Agent module that manages Caddy reverse proxy snippets.
-///
-/// Stateless: all persisted state lives as `*.caddyfile` files under the
-/// configured `config_dir`, with site metadata embedded in a header comment
-/// so the module can list and round-trip sites without a separate database.
 #[derive(Clone, Copy, Debug)]
 pub struct ReverseProxyModule;
 
-/// Static descriptor published via the shared `capabilities` and `plan`
-/// actions; one source of truth for the module's name, feature gate, and
-/// supported actions.
 const INFO: ModuleInfo = ModuleInfo {
     name: "reverse_proxy",
     feature: "reverse-proxy",
@@ -59,23 +30,10 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["write", "delete", "reload"],
 };
 
-/// Directory where managed site snippets live: terra-caddy's drop-in
-/// directory.
-///
-/// Overridable per request via `config_dir` (administrators only; used by
-/// tests and deployments that keep Caddy config elsewhere).
 pub const DEFAULT_CONFIG_DIR: &str = crate::auth::service::CADDY_SITES_DIR;
-/// Extension terra-caddy's Caddyfile imports from [`DEFAULT_CONFIG_DIR`].
 const SITE_EXTENSION: &str = "caddyfile";
-/// Sentinel first line written to every managed file. `list_sites` uses this
-/// to distinguish Tetra-managed snippets from any other `*.caddyfile` files the
-/// operator may have placed in the same directory, so we never touch files
-/// we didn't write.
 const MANAGED_HEADER: &str = "# Managed by Tetra reverse_proxy";
 
-/// In-memory and on-disk representation of a managed site. Serialized as
-/// JSON into a `# tetra: ...` comment header in the snippet so `list_sites`
-/// can recover the original parameters without re-parsing the Caddy block.
 #[derive(Debug, Serialize, Deserialize)]
 struct SiteMetadata {
     domain: String,
@@ -83,7 +41,6 @@ struct SiteMetadata {
     tls: bool,
 }
 
-/// A managed site in the `list` response.
 #[derive(Debug, Serialize)]
 struct ListedSite {
     filename: String,
@@ -106,56 +63,31 @@ struct SiteRequest {
     reload: bool,
 }
 
-/// Where released versions (up to 0.2.3) kept app sites, as `<name>.caddy`.
 pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/tetra-sites";
 
-/// Filename of the dashboard's own site.
-///
-/// Written by Tetra's `access.set` operation rather than by a module action.
-/// It does not start with the `MANAGED_HEADER` line, so `list` (which reports
-/// app sites) skips it, and `write` and `delete` refuse its name. The `00-` prefix keeps
-/// it first in the import order.
 pub const DASHBOARD_SITE_FILE: &str = "00-ultramarine-dashboard.caddyfile";
 const DASHBOARD_HEADER: &str = "# Managed by Tetra access.set: Ultramarine Server dashboard";
 
-/// How the dashboard site gets its certificate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardTls {
-    /// Caddy's automatic HTTPS (Let's Encrypt, or Tailscale for `ts.net`),
-    /// with the HTTP-01 challenge.
     Automatic,
-    /// Caddy's local CA (`tls internal`), for IP mode.
     Internal,
-    /// Automatic HTTPS with the DNS-01 challenge through a caddy-dns module.
     Dns {
-        /// The module, such as `cloudflare`.
         provider: &'static str,
-        /// The provider block's settings and secret placeholders; never a
-        /// credential.
         fields: Vec<(&'static str, DnsValue)>,
     },
 }
 
-/// The dashboard's site block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardSite {
-    /// Caddy site address, such as `server.example.com`,
-    /// `https://192.0.2.10` or `https://[2001:db8::1]:8443`.
     pub address: String,
     pub tls: DashboardTls,
-    /// Where the dashboard container listens, such as `127.0.0.1:3972`.
     pub upstream: String,
-    /// Directory of the launcher's public page, served under `/public/`
-    /// without a login. Tetra removes the page while it is disabled, so the
-    /// route then answers 404.
     pub public_root: Option<PathBuf>,
 }
 
-/// Mode of the sites Tetra writes itself: Caddy runs as `caddy` and only
-/// needs to read them.
 const SITE_MODE: u32 = 0o644;
 
-/// Filename of the OOBE's site, written while setup is incomplete.
 pub const SETUP_SITE_FILE: &str = "00-ultramarine-setup.caddyfile";
 const SETUP_HEADER: &str = "# Managed by Tetra setup: Ultramarine Server setup (OOBE)";
 
@@ -241,13 +173,6 @@ impl SiteMetadata {
         })
     }
 
-    /// Render a single site snippet.
-    ///
-    /// The `# tetra: {metadata}` line embeds `SiteMetadata` as JSON so
-    /// `list_sites` can round-trip the original parameters. TLS off uses an
-    /// `http://` site address, which serves the site over plain HTTP without
-    /// provisioning a certificate. (`auto_https` is a global option and Caddy
-    /// rejects it inside a site block.)
     fn render(&self) -> Result<String> {
         let metadata = serde_json::to_string(self)?;
         let scheme = if self.tls { "" } else { "http://" };
@@ -266,8 +191,6 @@ impl SiteRequest {
     }
 }
 
-/// Reload Caddy when asked. A failed reload is reported next to the change
-/// (which already happened) rather than failing the action.
 fn optional_reload(
     reload: bool,
     action: &str,
@@ -283,18 +206,10 @@ fn optional_reload(
     }
 }
 
-/// Serde default for `tls`. Caddy auto-provisions HTTPS, so TLS is the
-/// safe default; callers must explicitly opt out.
 const fn default_tls() -> bool {
     true
 }
 
-/// Normalize and validate a DNS domain for use as a Caddy site label.
-///
-/// Lowercases and strips the trailing dot (FQDN form), then enforces RFC
-/// length limits and allowed characters. This is primarily a safety check:
-/// the domain is interpolated into a Caddy block, so rejecting `/`, `:`,
-/// and non-DNS characters prevents Caddy config injection.
 fn validate_domain(domain: &str) -> Result<String> {
     let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
     if domain.is_empty() {
@@ -307,27 +222,20 @@ fn validate_domain(domain: &str) -> Result<String> {
     Ok(domain)
 }
 
-/// Validate an upstream address such as `127.0.0.1:8080`.
-///
-/// As with the domain, the upstream is interpolated into a Caddy block, so
-/// newlines and `{`/`}` are rejected to prevent block injection. Requiring
-/// a `:` catches the common mistake of omitting the port.
 fn validate_upstream(upstream: &str) -> Result<String> {
     let upstream = upstream.trim();
     if upstream.is_empty() {
         bail!("upstream is required");
     }
-    // One address only: whitespace would add more upstreams to the
-    // `reverse_proxy` directive, and braces or newlines more directives.
+    // whitespace would sneak in more upstreams, and braces or newlines more directives
     if !upstream
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '/'))
     {
         bail!("invalid upstream `{upstream}`");
     }
-    // `[scheme://]host:port[/...]`: the port is required, and may not be one
-    // that would expose Caddy's admin API or the OOBE to anyone who can
-    // reach the new site (`reverse_proxy.write` is grantable).
+    // `reverse_proxy.write` is grantable, so the port can't be one that exposes
+    // Caddy's admin API or the OOBE to whoever reaches the new site
     let authority = upstream
         .split_once("://")
         .map_or(upstream, |(_, rest)| rest);
@@ -345,14 +253,6 @@ fn validate_upstream(upstream: &str) -> Result<String> {
     Ok(upstream.to_owned())
 }
 
-/// Map a (validated) domain to a safe on-disk snippet filename.
-///
-/// `*` (wildcard site labels) becomes `wildcard` and `.` becomes `_`, so
-/// `*.example.com` -> `wildcard_example_com.caddyfile`. The domain is already
-/// validated to contain only `[a-z0-9-.]`, so no further escaping is needed.
-///
-/// A domain whose filename would be one of Tetra's own sites (such as
-/// `00-ultramarine-dashboard`) is refused.
 fn site_filename(domain: &str) -> Result<String> {
     let filename = format!(
         "{}.{SITE_EXTENSION}",
@@ -365,8 +265,6 @@ fn site_filename(domain: &str) -> Result<String> {
     Ok(filename)
 }
 
-/// Refuse to touch an existing file that Tetra's `write` action did not
-/// create (operator files, the dashboard site).
 fn ensure_managed(path: &Path) -> Result<()> {
     match fs::read_to_string(path) {
         Ok(contents) if !contents.starts_with(MANAGED_HEADER) => bail!(
@@ -379,13 +277,6 @@ fn ensure_managed(path: &Path) -> Result<()> {
     }
 }
 
-/// List Tetra-managed sites in `config_dir`.
-///
-/// Skips any `*.caddyfile` file that doesn't start with `MANAGED_HEADER`, so
-/// operator-authored files in the same directory are neither reported nor
-/// touched. Metadata is recovered from the `# tetra:` comment line; files
-/// without a parseable header are silently ignored. Results are sorted by
-/// domain for stable dashboard output.
 fn list_sites(config_dir: &Path) -> Result<Vec<ListedSite>> {
     let mut sites = Vec::new();
     if !config_dir.exists() {
@@ -428,18 +319,6 @@ fn list_sites(config_dir: &Path) -> Result<Vec<ListedSite>> {
     Ok(sites)
 }
 
-/// Move the app sites `write` left in `legacy_dir` to `config_dir`.
-///
-/// `tetra agent-serve` passes [`LEGACY_CONFIG_DIR`] and
-/// [`DEFAULT_CONFIG_DIR`], the directory `list`, `write`, and `delete` use.
-///
-/// Released versions kept them in [`LEGACY_CONFIG_DIR`] as `<name>.caddy`;
-/// they become `<name>.caddyfile`, which terra-caddy imports. Files Tetra did not write, and ones whose new name
-/// is taken or reserved, stay where they are. Returns the files moved.
-///
-/// # Errors
-/// Fails when a directory cannot be read or created or a file moved; the
-/// files moved before stay moved.
 pub fn migrate_legacy_sites(legacy_dir: &Path, config_dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(legacy_dir) {
         Ok(entries) => entries,
@@ -480,9 +359,6 @@ pub fn migrate_legacy_sites(legacy_dir: &Path, config_dir: &Path) -> Result<Vec<
     Ok(moved)
 }
 
-/// Reload Caddy via systemd so new or removed sites take effect without
-/// restarting (which would drop active connections). Dry runs report the
-/// command that would run without invoking systemctl.
 fn reload_caddy(action: &str, dry_run: bool, user: Option<&str>) -> Result<Value> {
     Ok(HostCommand::new("systemctl")
         .args(["reload", crate::auth::service::CADDY_UNIT])
@@ -492,9 +368,6 @@ fn reload_caddy(action: &str, dry_run: bool, user: Option<&str>) -> Result<Value
         .into_json())
 }
 
-/// One `key value` line of a DNS provider block. Keys are lowercase words;
-/// secrets become a `{env.NAME}` placeholder and settings a quoted literal
-/// that cannot close the quote or a block.
 fn render_dns_field(key: &str, value: &DnsValue) -> Result<String> {
     ensure!(
         !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
@@ -526,10 +399,6 @@ fn render_dns_field(key: &str, value: &DnsValue) -> Result<String> {
 }
 
 impl DashboardSite {
-    /// Render the site file.
-    ///
-    /// # Errors
-    /// Fails when the address or upstream could inject Caddy syntax.
     pub fn render(&self) -> Result<String> {
         ensure!(
             !self.address.is_empty()
@@ -579,38 +448,21 @@ impl DashboardSite {
     }
 }
 
-/// Write the dashboard site, as rendered by [`DashboardSite::render`], into
-/// `config_dir`, replacing any previous one. Does not reload Caddy.
-///
-/// # Errors
-/// Fails when the file cannot be written.
 pub fn write_dashboard_site(config_dir: &Path, contents: &str) -> Result<Value> {
     let path = safe_join(config_dir, DASHBOARD_SITE_FILE)?;
     let changed = crate::auth::store::replace_if_changed(&path, contents.as_bytes(), SITE_MODE)?;
     Ok(json!({ "path": path, "contents": contents, "changed": changed }))
 }
 
-/// The OOBE's site: HTTPS on [`SETUP_PORT`] for any address or name the
-/// browser uses, with a certificate from Caddy's internal CA, proxied to the
-/// OOBE on port [`SETUP_UPSTREAM_PORT`] of `127.0.0.1`.
-///
-/// The site has no host, so Caddy cannot know names up front: certificates
-/// are issued on demand, which Caddy allows without an `ask` endpoint because
-/// only the internal issuer is used. Caddy listens on the port on every
-/// address, IPv4 and IPv6 (a dual-stack wildcard socket), and still starts
-/// on hosts with IPv6 disabled, so the site does not `bind` explicitly.
-///
-/// Accepted risk: without `ask`, any client that reaches the port can make
-/// Caddy issue (and store under its data directory) an internal certificate
-/// for any SNI name it sends. An `ask` endpoint or a `permission` module can
-/// only be set in the global options of terra-caddy's main Caddyfile, not in
-/// this drop-in, and the server's addresses are not known when this file is
-/// written at boot (DHCP, Wi-Fi joined during setup), so they cannot be
-/// listed instead. The risk is disk and CPU use, not impersonation: the
-/// certificates and their keys never leave Caddy, which serves them only on
-/// this port; only the internal CA signs (no public CA is asked); each
-/// certificate is small; and the site exists only until setup completes.
 #[must_use]
+/* on_demand with no `ask` endpoint, since the site has no host and the server's
+ * addresses aren't known at boot (DHCP, Wi-Fi joined during setup). `ask` can only
+ * live in terra-caddy's global options anyway, not a drop-in.
+ *
+ * so anyone reaching the port can make Caddy mint an internal cert for any SNI.
+ * that's disk and CPU, not impersonation: only the internal CA signs, the certs
+ * never leave Caddy, and the site's gone once setup completes
+ */
 pub fn render_setup_site() -> String {
     format!(
         "{SETUP_HEADER}\n\
@@ -623,19 +475,11 @@ pub fn render_setup_site() -> String {
     )
 }
 
-/// Write the OOBE's site into `config_dir`. Returns whether it changed.
-///
-/// # Errors
-/// Fails when the file cannot be written.
 pub fn write_setup_site(config_dir: &Path) -> Result<bool> {
     let path = safe_join(config_dir, SETUP_SITE_FILE)?;
     crate::auth::store::replace_if_changed(&path, render_setup_site().as_bytes(), SITE_MODE)
 }
 
-/// Remove the OOBE's site. Returns whether it existed.
-///
-/// # Errors
-/// Fails when the file exists but cannot be removed.
 pub fn remove_setup_site(config_dir: &Path) -> Result<bool> {
     crate::auth::store::remove_if_exists(&safe_join(config_dir, SETUP_SITE_FILE)?)
 }
@@ -825,7 +669,6 @@ mod tests {
         assert!(write_setup_site(dir.path()).unwrap());
         assert!(!write_setup_site(dir.path()).unwrap());
         assert!(dir.path().join(SETUP_SITE_FILE).exists());
-        // Not an app site.
         assert_eq!(list_sites(dir.path()).unwrap().len(), 0);
         assert!(remove_setup_site(dir.path()).unwrap());
         assert!(!remove_setup_site(dir.path()).unwrap());
@@ -839,9 +682,6 @@ mod tests {
             "app_example_com.caddyfile"
         );
         let dir = tempfile::tempdir().unwrap();
-        // Files with other extensions (such as the `*.caddy` sites of
-        // released versions, see `migrate_legacy_sites`) are not imported,
-        // so not listed.
         fs::write(
             dir.path().join("old_example_com.caddy"),
             format!("{MANAGED_HEADER}\n# tetra: {{\"domain\":\"old.example.com\",\"upstream\":\"127.0.0.1:1\",\"tls\":true}}\n"),
@@ -861,7 +701,6 @@ mod tests {
                 .render()
                 .unwrap()
         };
-        // Missing: nothing to do.
         assert_eq!(
             migrate_legacy_sites(&legacy, &sites).unwrap(),
             Vec::<PathBuf>::new()
@@ -872,8 +711,6 @@ mod tests {
             site("app.example.com"),
         )
         .unwrap();
-        // The operator's own files stay, and so does a site whose new name
-        // is taken.
         fs::write(legacy.join("mine.caddy"), "mine.example.com {\n}\n").unwrap();
         fs::write(
             legacy.join("taken_example_com.caddy"),
@@ -892,8 +729,6 @@ mod tests {
             fs::read_to_string(sites.join("taken_example_com.caddyfile")).unwrap(),
             "operator's\n"
         );
-        // `list` sees them in its directory, which is where `agent-serve`
-        // migrates to: `DEFAULT_CONFIG_DIR` unless a request names another.
         let listed = ReverseProxyModule
             .handle("list", json!({ "config_dir": sites }), None)
             .unwrap();
@@ -901,7 +736,6 @@ mod tests {
         assert_eq!(listed["sites"][0]["domain"], "app.example.com");
         let default: List = serde_json::from_value(json!({})).unwrap();
         assert_eq!(default.config_dir, Path::new(DEFAULT_CONFIG_DIR));
-        // Once moved, there is nothing left to do.
         assert_eq!(
             migrate_legacy_sites(&legacy, &sites).unwrap(),
             Vec::<PathBuf>::new()
@@ -949,7 +783,6 @@ mod tests {
             reload: false,
         };
 
-        // Tetra's own sites' names are reserved, even before they exist.
         for reserved in ["00-ultramarine-dashboard", "00-ultramarine-setup"] {
             write(reserved).handle(None).unwrap_err();
             delete(reserved).handle(None).unwrap_err();
@@ -964,7 +797,6 @@ mod tests {
             "mine.example.com {\n}\n"
         );
 
-        // Managed sites can still be rewritten and deleted.
         write("app.example.com").handle(None).unwrap();
         write("app.example.com").handle(None).unwrap();
         delete("app.example.com").handle(None).unwrap();

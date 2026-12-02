@@ -1,32 +1,8 @@
-//! Safe apply for `network.configure`: write, activate, and roll back if the
-//! change cut the host off.
-//!
-//! Before activating a new profile Tetra records the interface's routable
-//! addresses (global, private IPv4, and ULA) and default gateways, and asks
-//! NetworkManager for a checkpoint of the interface's device
-//! ([`super::checkpoint`]). After activation it waits briefly for one of
-//! those addresses (and gateways) to reappear. If one does, the checkpoint
-//! is destroyed and the change stays. If none does, the change may have
-//! locked a remote administrator out: the checkpoint is kept, and unless the
-//! caller sends `network.confirm` with the returned token within
-//! [`ROLLBACK_AFTER`], NetworkManager itself restores the previously active
-//! profile and deletes a profile the change added. That happens in the
-//! NetworkManager daemon, so it does not depend on Tetra still running.
-//!
-//! Tetra then finishes the rollback: it puts the previous keyfile back byte
-//! for byte (a profile that was not active is not covered by the
-//! checkpoint), removes a new one NetworkManager did not, and reactivates
-//! the previous profile if NetworkManager did not (it drops checkpoints
-//! when it restarts). The change awaiting confirmation is recorded, root
-//! only, in [`PENDING_STATE`], so after a Tetra restart `network.pending`
-//! still returns its token and the rollback still completes; a change Tetra
-//! was in the middle of applying when it stopped is rolled back.
-//!
-//! When NetworkManager cannot create a checkpoint (D-Bus is unavailable, or
-//! another checkpoint already covers the device), Tetra rolls back by
-//! itself, from a timer and the same state file.
-//!
-//! Only one change can await confirmation at a time.
+// the rollback lives in a NetworkManager checkpoint, so it still happens if Tetra dies mid-change.
+// Tetra still has to finish it though: a checkpoint doesn't cover a profile that wasn't active,
+// and NetworkManager drops checkpoints when it restarts. so the pending change is also kept in
+// PENDING_STATE and Tetra puts the old keyfile back itself. when there's no checkpoint at all (no
+// D-Bus, or something else already holds one on the device) Tetra rolls back on its own timer
 
 use std::{
     net::IpAddr,
@@ -55,102 +31,67 @@ use crate::agent::module_support::unix_now;
 use crate::auth::store::{self, Extra, Header, Record};
 use crate::prelude::*;
 
-/// How long a change that dropped every routable address waits for
-/// `network.confirm` before it is rolled back.
 pub(super) const ROLLBACK_AFTER: Duration = Duration::from_secs(60);
 
-/// Where the change awaiting confirmation is recorded, so it survives a
-/// Tetra restart.
 pub(super) const PENDING_STATE: &str = "/var/lib/tetra/network/pending.json";
 
-/// How long after NetworkManager's rollback Tetra finishes it, so the two
-/// do not race.
+// gives NetworkManager's rollback a head start so the two don't race
 const ROLLBACK_GRACE: Duration = Duration::from_secs(5);
 
-/// How long to wait after activation for a previous address to come back
-/// (a re-acquired DHCP lease or re-added static address).
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
 const SETTLE_POLL: Duration = Duration::from_millis(500);
 
-/// The host operations safe apply needs, so the logic can be tested
-/// without NetworkManager.
+// a trait so safe apply can be tested without NetworkManager
 pub(super) trait NetworkHost: Send + Sync {
-    /// Routable addresses currently assigned to `interface`.
     fn routable_addresses(&self, interface: &str) -> Result<Vec<IpAddr>>;
-    /// Gateways of `interface`'s default routes, IPv4 and IPv6.
     fn default_gateways(&self, interface: &str) -> Result<Vec<IpAddr>>;
-    /// UUID of the profile active on `interface`, if any.
     fn active_connection(&self, interface: &str) -> Option<String>;
-    /// Apply the default SELinux label to a freshly written keyfile or
-    /// certificate.
     fn relabel(&self, path: &Path) -> Result<()>;
-    /// Make NetworkManager (re)read the keyfile at `path`.
     fn load(&self, path: &Path) -> Result<()>;
-    /// Activate profile `uuid`.
     fn activate(&self, uuid: &str) -> Result<()>;
-    /// Deactivate profile `uuid`.
     fn deactivate(&self, uuid: &str) -> Result<()>;
-    /// Remove profile `uuid` (and its keyfile) from NetworkManager.
     fn delete(&self, uuid: &str) -> Result<()>;
-    /// Create a NetworkManager checkpoint of `interface`'s device that
-    /// rolls back after `timeout` unless destroyed, and deletes profiles
-    /// added meanwhile when it does. Returns its object path.
     fn checkpoint_create(&self, interface: &str, timeout: Duration) -> Result<String>;
-    /// Make `checkpoint` roll back `timeout` from now instead.
     fn checkpoint_adjust(&self, checkpoint: &str, timeout: Duration) -> Result<()>;
-    /// Drop `checkpoint`, keeping the current configuration.
     fn checkpoint_destroy(&self, checkpoint: &str) -> Result<()>;
-    /// Roll back to `checkpoint` now, which also drops it.
     fn checkpoint_rollback(&self, checkpoint: &str) -> Result<()>;
-    /// Every checkpoint NetworkManager holds.
     fn checkpoints(&self) -> Result<Vec<String>>;
 }
 
-/// How a remote administrator may be reaching an interface: its routable
-/// addresses and the gateways of its default routes.
 #[derive(Debug, Clone, Default)]
 struct Reach {
     addresses: Vec<IpAddr>,
     gateways: Vec<IpAddr>,
 }
 
-/// What a rollback needs to undo one change.
 #[derive(Debug, Clone)]
 struct Pending {
     token: String,
-    /// When the rollback is due.
     rollback_at: Instant,
-    /// The NetworkManager checkpoint that rolls the change back, or `None`
-    /// when Tetra does.
+    // `None` when Tetra has to roll back by itself
     checkpoint: Option<String>,
     interface: String,
     path: PathBuf,
     uuid: String,
-    /// The keyfile's previous contents, or `None` if it was new.
     previous: Option<Vec<u8>>,
-    /// The profile that was active on the interface before the change.
     previously_active: Option<String>,
     certs: Option<PathBuf>,
-    /// [`digest`] of the keyfile the change wrote, to tell whether
-    /// NetworkManager's rollback rewrote it.
+    // tells us whether NetworkManager's rollback rewrote the keyfile
     written: String,
 }
 
-/// [`Pending`] as stored in [`PENDING_STATE`] (`0600`, root only). It holds
-/// the previous keyfile, secrets included, as the keyfile itself does.
+// holds the previous keyfile, secrets included, so it's 0600 root only like the keyfile itself
 #[derive(Debug, Serialize, Deserialize)]
 struct Saved {
     #[serde(flatten)]
     header: Header,
     token: String,
-    /// Unix time, in seconds, the rollback is due.
     rollback_at: u64,
     #[serde(default)]
     checkpoint: Option<String>,
     interface: String,
     path: PathBuf,
     uuid: String,
-    /// The previous keyfile, base64-encoded.
     #[serde(default)]
     previous: Option<String>,
     #[serde(default)]
@@ -162,34 +103,25 @@ struct Saved {
     extra: Extra,
 }
 
-/// One change to apply.
 #[derive(Debug, Clone)]
 pub(super) struct Change<'a> {
     pub interface: &'a str,
     pub path: &'a Path,
     pub uuid: &'a str,
     pub contents: &'a [u8],
-    /// The profile's certificate directory ([`certs`]), pruned to
-    /// what the profile on disk names once the change settles.
     pub certs: Option<&'a Path>,
-    /// PEM files (in `certs`) the new keyfile names, written just before
-    /// it.
     pub pem_files: &'a [certs::PemFile],
 }
 
-/// What the rollback timer shares with [`SafeApply`].
 struct Shared {
     host: Arc<dyn NetworkHost>,
     pending: Mutex<Option<Pending>>,
-    /// The state file ([`PENDING_STATE`] outside tests).
     state: PathBuf,
 }
 
-/// Applies changes and owns the (at most one) pending rollback.
 pub(super) struct SafeApply {
     shared: Arc<Shared>,
-    /// Whether the state file was read: on first use rather than on
-    /// construction, which must not touch the host.
+    // read on first use bc construction must not touch the host
     recovered: AtomicBool,
     rollback_after: Duration,
     settle_timeout: Duration,
@@ -197,10 +129,9 @@ pub(super) struct SafeApply {
 }
 
 impl Reach {
-    /// Whether `now` still has one of these addresses and, if there were
-    /// default routes, one of their gateways: a kept address alone does not
-    /// help a remote administrator whose packets go through a gateway the
-    /// change dropped (a manual profile without one, or a mistyped one).
+    // a kept address alone doesn't help a remote admin whose packets
+    // go through a gateway the change dropped (a manual profile
+    // without one, or a typo'd one), so gateways have to survive too
     fn kept_in(&self, now: &Self) -> bool {
         now.addresses
             .iter()
@@ -293,8 +224,7 @@ impl TryFrom<Saved> for Pending {
 }
 
 impl Shared {
-    /// Record `change` in the state file. A failure only costs the
-    /// recovery after a restart, so it is logged rather than returned.
+    // a failure here only costs recovery after a restart, so it just gets logged
     fn save(&self, change: &Pending) {
         if let Err(error) = store::write(&self.state, &mut Saved::from(change)) {
             eprintln!(
@@ -305,16 +235,14 @@ impl Shared {
         }
     }
 
-    /// Remove the state file: the change settled.
     fn forget(&self) {
         if let Err(error) = store::remove(&self.state) {
             eprintln!("failed to remove `{}`: {error:#}", self.state.display());
         }
     }
 
-    /// The change recorded in the state file, if any. One that cannot be
-    /// read is logged and removed: NetworkManager still holds its
-    /// checkpoint, if it had one.
+    // an unreadable record gets logged and removed.
+    // NetworkManager still holds its checkpoint if it had one
     fn load(&self) -> Option<Pending> {
         let loaded = store::read::<Saved>(&self.state)
             .and_then(|saved| saved.map(Pending::try_from).transpose());
@@ -328,9 +256,8 @@ impl Shared {
         })
     }
 
-    /// Undo `change` (see [`roll_back`]), then prune its certificates and
-    /// forget it, whether or not undoing it worked: a stale record would
-    /// roll back a later change after a restart.
+    // forget it whether or not undoing worked, a stale
+    // record would roll back a later change after a restart
     fn roll_back(&self, change: &Pending) -> Result<()> {
         let result = roll_back(self.host.as_ref(), change);
         prune_certs(&change.path, change.certs.as_deref());
@@ -340,14 +267,11 @@ impl Shared {
 }
 
 impl SafeApply {
-    /// Safe apply on `host`, recording pending changes in
-    /// [`PENDING_STATE`].
     #[must_use]
     pub(super) fn new(host: Arc<dyn NetworkHost>) -> Self {
         Self::with_state(host, PathBuf::from(PENDING_STATE))
     }
 
-    /// Safe apply on `host`, recording pending changes in `state`.
     #[must_use]
     pub(super) fn with_state(host: Arc<dyn NetworkHost>, state: PathBuf) -> Self {
         Self::with_timing(host, state, ROLLBACK_AFTER, SETTLE_TIMEOUT, ROLLBACK_GRACE)
@@ -377,9 +301,6 @@ impl SafeApply {
         self.shared.host.as_ref()
     }
 
-    /// Lock the pending change, first picking up one a previous Tetra
-    /// recorded: its rollback timer is armed again, and a change whose
-    /// time is up is rolled back right away.
     fn lock_pending(&self) -> MutexGuard<'_, Option<Pending>> {
         let mut pending = lock(&self.shared.pending);
         if !self.recovered.swap(true, Ordering::AcqRel)
@@ -396,38 +317,22 @@ impl SafeApply {
         pending
     }
 
-    /// Recover a change a previous Tetra left awaiting confirmation (see
-    /// [`lock_pending`](Self::lock_pending)). Meant for startup; every other
-    /// method does this too.
     pub(super) fn recover(&self) {
         drop(self.lock_pending());
     }
 
-    /// Write and activate `change`, arming a rollback if the interface lost
-    /// every routable address it had before.
-    ///
-    /// # Errors
-    /// Errs when another change is awaiting confirmation or the keyfile
-    /// cannot be written. Activation failures do not error: they are
-    /// reported in the response and covered by the rollback.
+    // activation failures don't error. they're reported in the response and covered by the rollback
     pub(super) fn apply(&self, change: &Change<'_>) -> Result<Value> {
         self.apply_with(change, false)
     }
 
-    /// [`apply`](Self::apply), but a profile that fails to activate is
-    /// undone right away (the previous keyfile and profile come back) and
-    /// the failure is returned as an error.
-    ///
-    /// # Errors
-    /// As [`apply`](Self::apply), and when activation fails.
     pub(super) fn apply_or_revert(&self, change: &Change<'_>) -> Result<Value> {
         self.apply_with(change, true)
     }
 
     fn apply_with(&self, change: &Change<'_>, revert_on_failure: bool) -> Result<Value> {
-        // Held until the change is applied: certificates are only written
-        // and pruned under this lock, so a rollback or confirmation settling
-        // meanwhile cannot remove files a new keyfile is about to name.
+        // held until the change is applied. certs only get written and pruned under this lock, so a
+        // rollback or confirm settling meanwhile can't remove files a new keyfile is about to name
         let mut pending = self.lock_pending();
         ensure!(
             pending.is_none(),
@@ -452,9 +357,8 @@ impl SafeApply {
         self.arm_checkpoint(&mut undo);
 
         if let Err(error) = self.store(change) {
-            // The new keyfile may be in place (its relabel failed, say). Put
-            // the previous one back before pruning, so the certificates the
-            // still-loaded profile names are kept.
+            // the new keyfile may already be in place (say its relabel failed). put the old
+            // one back before pruning so the certs the still-loaded profile names are kept
             if let Err(restore_error) = restore_keyfile(self.host(), &undo) {
                 eprintln!(
                     "failed to restore `{}` after a failed write: {restore_error:#}",
@@ -462,7 +366,6 @@ impl SafeApply {
                 );
             }
             prune_certs(change.path, change.certs);
-            // Nothing was loaded, so there is nothing to roll back.
             self.discard_checkpoint(&undo);
             self.shared.forget();
             return Err(error);
@@ -479,8 +382,8 @@ impl SafeApply {
         };
         let cut_off = kept.is_none() && !before.addresses.is_empty();
 
-        // A profile that failed to activate and cut the host off has nothing
-        // to confirm: undo it now rather than after `rollback_after`.
+        // a profile that failed to activate and cut the host off has nothing
+        // to confirm, so undo it now instead of after `rollback_after`
         if (revert_on_failure || cut_off)
             && let Err(error) = activation
         {
@@ -510,7 +413,7 @@ impl SafeApply {
             }));
         }
 
-        // Give the caller the full time to confirm, counted from now.
+        // give the caller the full time to confirm, counted from now
         undo.rollback_at = after(self.rollback_after);
         if let Some(checkpoint) = &undo.checkpoint
             && let Err(error) = self
@@ -544,12 +447,10 @@ impl SafeApply {
         Ok(response)
     }
 
-    /// Arm NetworkManager's own rollback of `change` before anything
-    /// changes, and record it: if Tetra dies from here on, NetworkManager
-    /// still undoes the change, and the next Tetra finishes that. Applying
-    /// takes well under `rollback_after` (activation waits 30 seconds at
-    /// most, settling 10), and a change that needs confirmation gets the
-    /// full time again once applied.
+    // armed before anything changes so if Tetra dies from here on NetworkManager
+    // still undoes it and the next Tetra finishes the job. applying takes way
+    // under `rollback_after` (activation waits 30s max, settling 10) and a
+    // change that needs confirming gets the full time again afterwards
     fn arm_checkpoint(&self, change: &mut Pending) {
         match self
             .host()
@@ -566,14 +467,8 @@ impl SafeApply {
         self.shared.save(change);
     }
 
-    /// Keep a change that did not cut the host off by destroying its
-    /// checkpoint. `Ok(false)` when the checkpoint could not be destroyed
-    /// and may still roll the change back, so it needs confirmation after
-    /// all.
-    ///
-    /// # Errors
-    /// Errs, after finishing the rollback, when NetworkManager already
-    /// rolled the change back (applying it outlasted the checkpoint).
+    // `Ok(false)` means the checkpoint couldn't be destroyed and
+    // might still roll back, so the change needs confirming after all
     fn commit(&self, change: &Pending, created: Instant) -> Result<bool> {
         let Some(checkpoint) = &change.checkpoint else {
             return Ok(true);
@@ -589,8 +484,8 @@ impl SafeApply {
             return Ok(false);
         }
         if created.elapsed() < self.rollback_after {
-            // NetworkManager restarted, or another tool destroyed it: nothing
-            // will roll the change back.
+            // NetworkManager restarted or some other tool
+            // destroyed it, nothing will roll the change back
             eprintln!("NetworkManager checkpoint {checkpoint} is gone; keeping the change");
             return Ok(true);
         }
@@ -602,16 +497,13 @@ impl SafeApply {
         })
     }
 
-    /// Whether NetworkManager no longer holds `checkpoint` (it rolled back,
-    /// was destroyed, or NetworkManager restarted). `false` when that
-    /// cannot be told.
+    // `false` when we can't tell
     fn checkpoint_gone(&self, checkpoint: &str) -> bool {
         self.host()
             .checkpoints()
             .is_ok_and(|checkpoints| !checkpoints.iter().any(|held| held == checkpoint))
     }
 
-    /// Drop `change`'s checkpoint, if it has one, without rolling back.
     fn discard_checkpoint(&self, change: &Pending) {
         if let Some(checkpoint) = &change.checkpoint
             && let Err(error) = self.host().checkpoint_destroy(checkpoint)
@@ -627,16 +519,13 @@ impl SafeApply {
         })
     }
 
-    /// The change awaiting confirmation, if any, with its token: the
-    /// response that carried the token is often lost, since the change cut
-    /// the connection it was sent on.
+    // the response carrying the token often gets lost
+    // bc the change cut the connection it went out on
     #[must_use]
     pub(super) fn pending(&self) -> Value {
         json!({ "pending": self.lock_pending().as_ref().map(Pending::shown) })
     }
 
-    /// Write `change`'s certificates and keyfile, with their default
-    /// SELinux labels.
     fn store(&self, change: &Change<'_>) -> Result<()> {
         for path in certs::write(change.pem_files)? {
             self.host().relabel(&path)?;
@@ -645,11 +534,7 @@ impl SafeApply {
         self.host().relabel(change.path)
     }
 
-    /// Refuse to edit `path` behind a pending change's back: its rollback
-    /// would overwrite the edit with the keyfile from before that change.
-    ///
-    /// # Errors
-    /// Errs when a change to `path` awaits confirmation.
+    // a pending change's rollback would overwrite the edit with the keyfile from before that change
     pub(super) fn ensure_settled(&self, path: &Path) -> Result<()> {
         ensure!(
             self.lock_pending()
@@ -661,13 +546,6 @@ impl SafeApply {
         Ok(())
     }
 
-    /// Keep the change identified by `token`, cancelling its rollback.
-    ///
-    /// # Errors
-    /// Errs when no change with that token is pending (it was already
-    /// confirmed or rolled back), when NetworkManager rolled it back just
-    /// now, or when its checkpoint cannot be destroyed (the change then
-    /// stays pending).
     pub(super) fn confirm(&self, token: &str) -> Result<Value> {
         let mut pending = self.lock_pending();
         let change = pending
@@ -683,8 +561,8 @@ impl SafeApply {
                 ));
             }
             if Instant::now() >= change.rollback_at {
-                // Too late: NetworkManager rolled it back; finish that now
-                // rather than when the timer fires.
+                // too late, NetworkManager already rolled it back.
+                // finish that now instead of when the timer fires
                 if let Err(undo_error) = self.shared.roll_back(&change) {
                     eprintln!(
                         "network rollback of `{}` on {} failed: {undo_error:#}",
@@ -695,8 +573,7 @@ impl SafeApply {
                 drop(pending);
                 bail!("the network change was already rolled back");
             }
-            // Gone before its time: NetworkManager restarted, so nothing
-            // rolls the change back any more.
+            // gone early means NetworkManager restarted, so nothing rolls the change back anymore
             eprintln!("NetworkManager checkpoint {checkpoint} is gone; keeping the change");
         }
         self.shared.forget();
@@ -705,8 +582,6 @@ impl SafeApply {
         Ok(json!({ "confirmed": true, "path": change.path }))
     }
 
-    /// Poll until `interface` is reachable as in `before` again
-    /// ([`Reach::kept_in`]), returning how, or `None` on timeout.
     fn wait_for_any(&self, interface: &str, before: &Reach) -> Option<Reach> {
         if before.addresses.is_empty() {
             return self.reach(interface).ok();
@@ -725,8 +600,6 @@ impl SafeApply {
         }
     }
 
-    /// When Tetra's timer for `change` fires: at its deadline, or a little
-    /// later when NetworkManager rolls it back, to finish that.
     fn timer_delay(&self, change: &Pending) -> Duration {
         let remaining = change.rollback_at.saturating_duration_since(Instant::now());
         if change.checkpoint.is_some() {
@@ -740,8 +613,8 @@ impl SafeApply {
         let shared = Arc::clone(&self.shared);
         thread::spawn(move || {
             thread::sleep(delay);
-            // Hold the lock for the whole rollback so a racing `confirm` or
-            // `configure` sees a consistent state.
+            // hold the lock for the whole rollback so a racing
+            // `confirm` or `configure` sees consistent state
             let mut guard = lock(&shared.pending);
             if let Some(change) = guard.take_if(|change| change.token == token) {
                 eprintln!(
@@ -761,8 +634,6 @@ impl SafeApply {
     }
 }
 
-/// Put the previous keyfile back on disk (or remove the new one if there
-/// was none), without telling NetworkManager.
 fn restore_keyfile(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     match &change.previous {
         Some(previous) => {
@@ -773,14 +644,12 @@ fn restore_keyfile(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     }
 }
 
-/// Undo `change`: roll back its checkpoint, if NetworkManager still holds
-/// it, then [`finish_rollback`].
 fn roll_back(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     if let Some(checkpoint) = &change.checkpoint
         && let Err(error) = host.checkpoint_rollback(checkpoint)
     {
-        // Usually because NetworkManager rolled it back at its deadline
-        // already, or dropped it when it restarted.
+        // usually bc NetworkManager already rolled it
+        // back at its deadline, or dropped it on restart
         eprintln!(
             "NetworkManager checkpoint {checkpoint} was not rolled back ({error:#}); restoring \
              the previous profile directly"
@@ -789,25 +658,23 @@ fn roll_back(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     finish_rollback(host, change)
 }
 
-/// Bring back what `change` replaced, as far as NetworkManager has not:
-/// its checkpoint restores (on disk too) and reactivates the profile that
-/// was active on the device, and deletes a profile the change added, but
-/// not a changed profile that was not active, and none of it when
-/// NetworkManager restarted in between or there was no checkpoint.
+// a checkpoint restores (on disk too) and reactivates the profile that was active and
+// deletes a profile the change added. it doesn't touch a changed profile that wasn't active,
+// and does nothing at all if NetworkManager restarted in between or there was no checkpoint
 fn finish_rollback(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     let on_disk = read_keyfile(&change.path)?;
-    // NetworkManager rewrites a profile it restores, so the change's own
-    // keyfile still being there means it was not restored.
+    // NetworkManager rewrites a profile it restores, so the change's
+    // own keyfile still being there means it wasn't restored
     let untouched = on_disk
         .as_deref()
         .is_some_and(|keyfile| digest(keyfile) == change.written);
     match &change.previous {
-        // Byte for byte, so the certificates it names are kept when pruning.
+        // byte for byte so the certs it names are kept when pruning
         Some(previous) if on_disk.as_ref() != Some(previous) => {
             restore_keyfile(host, change)?;
-            // When another profile was active, bring it back even if
-            // reloading this one failed; re-upping this one would reapply
-            // the broken in-memory settings, so then the error stands.
+            // if another profile was active bring it back even if reloading
+            // this one failed. re-upping this one would just reapply the
+            // broken in-memory settings, so then the error stands
             if let Err(error) = host.load(&change.path) {
                 match &change.previously_active {
                     Some(uuid) if *uuid != change.uuid => {
@@ -827,15 +694,14 @@ fn finish_rollback(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     }
     let active = host.active_connection(&change.interface);
     match &change.previously_active {
-        // Return the interface to the profile it was running before; reloading
-        // a keyfile alone does not reapply it to an active device.
+        // reloading a keyfile alone doesn't reapply it to an active device
         Some(uuid) => {
             if active.as_ref() != Some(uuid) || (untouched && *uuid == change.uuid) {
                 host.activate(uuid)?;
             }
         }
-        // Nothing was: take the restored profile down, unless it is down
-        // already (it failed to activate, say).
+        // nothing was active, so take the restored profile down
+        // unless it's already down (failed to activate, say)
         None => {
             if active.as_deref() == Some(change.uuid.as_str()) {
                 host.deactivate(&change.uuid)?;
@@ -845,9 +711,7 @@ fn finish_rollback(host: &dyn NetworkHost, change: &Pending) -> Result<()> {
     Ok(())
 }
 
-/// Once a change has settled, drop the certificates its profile on disk no
-/// longer names. When the profile cannot be read, nothing is pruned: it
-/// may still name any of them.
+// when the profile can't be read nothing gets pruned bc it may still name any of them
 fn prune_certs(path: &Path, dir: Option<&Path>) {
     let Some(dir) = dir else { return };
     match read_keyfile(path) {
@@ -870,27 +734,22 @@ fn random_token() -> String {
     URL_SAFE_NO_PAD.encode(value)
 }
 
-/// SHA-256 of a keyfile, base64-encoded.
 fn digest(keyfile: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(keyfile))
 }
 
-/// `duration` from now.
 fn after(duration: Duration) -> Instant {
     Instant::now()
         .checked_add(duration)
         .unwrap_or_else(Instant::now)
 }
 
-/// A NetworkManager stand-in for tests, shared with the parent module's.
 #[cfg(test)]
 pub(super) mod fake {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
 
-    /// What a checkpoint restores: the device's profile and, since that
-    /// brings back its addresses and routes, those.
     struct Checkpoint {
         path: String,
         active: Option<String>,
@@ -898,11 +757,6 @@ pub(super) mod fake {
         gateways: Vec<IpAddr>,
     }
 
-    /// Tracks which profile is active like NetworkManager does; addresses
-    /// after activation are scripted, and activations can be made to fail.
-    /// Checkpoints restore the active profile, addresses and gateways, and
-    /// whatever keyfile writes a test scripts with
-    /// [`FakeHost::rollback_writes`].
     #[derive(Default)]
     pub(crate) struct FakeHost {
         addresses: Mutex<Vec<IpAddr>>,
@@ -934,19 +788,16 @@ pub(super) mod fake {
                 Some(addresses.iter().map(|a| a.parse().unwrap()).collect());
         }
 
-        /// Default route gateways now, and after the next activation.
         pub(crate) fn gateways(&self, now: &[&str], after_activate: &[&str]) {
             *lock(&self.gateways) = now.iter().map(|a| a.parse().unwrap()).collect();
             *lock(&self.gateways_after_activate) =
                 Some(after_activate.iter().map(|a| a.parse().unwrap()).collect());
         }
 
-        /// Activating `uuid` fails from now on.
         pub(crate) fn fail_activation_of(&self, uuid: &str) {
             *lock(&self.fail_uuid) = Some(uuid.to_owned());
         }
 
-        /// Relabelling `path` fails from now on.
         pub(crate) fn fail_relabel_of(&self, path: &Path) {
             *lock(&self.fail_relabel) = Some(path.to_path_buf());
         }
@@ -955,31 +806,25 @@ pub(super) mod fake {
             self.fail_every_activation.store(true, Ordering::Relaxed);
         }
 
-        /// Creating checkpoints fails from now on, as on a host without
-        /// NetworkManager's D-Bus API.
         pub(crate) fn without_checkpoints(&self) {
             self.no_checkpoints.store(true, Ordering::Relaxed);
         }
 
-        /// A rollback writes `contents` to `path`, or removes it: how
-        /// NetworkManager restores a profile, or deletes a new one.
         pub(crate) fn rollback_writes(&self, path: &Path, contents: Option<&[u8]>) {
             lock(&self.rollback_writes).push((path.to_path_buf(), contents.map(<[u8]>::to_vec)));
         }
 
-        /// NetworkManager's timeouts fire: every checkpoint rolls back.
         pub(crate) fn expire_checkpoints(&self) {
             let paths: Vec<_> = lock(&self.checkpoints)
                 .iter()
                 .map(|cp| cp.path.clone())
                 .collect();
             for path in paths {
-                // Tetra's timer may have rolled it back meanwhile.
+                // Tetra's timer may have rolled it back meanwhile
                 self.restore(&path).ok();
             }
         }
 
-        /// NetworkManager restarts, dropping every checkpoint.
         pub(crate) fn restart(&self) {
             lock(&self.checkpoints).clear();
         }
@@ -988,8 +833,6 @@ pub(super) mod fake {
             lock(&self.calls).clone()
         }
 
-        /// Checkpoint operations, as `create`, `adjust`, `destroy` and
-        /// `rollback`.
         pub(crate) fn checkpoint_calls(&self) -> Vec<String> {
             lock(&self.checkpoint_calls).clone()
         }
@@ -1052,10 +895,10 @@ pub(super) mod fake {
 
         fn activate(&self, uuid: &str) -> Result<()> {
             lock(&self.calls).push(format!("up {uuid}"));
-            // Like NetworkManager, activating a profile takes down the one
-            // that was active, even when the new one then fails.
+            // like NetworkManager, activating a profile takes
+            // down the active one even if the new one then fails
             *lock(&self.active) = None;
-            // Scripted addresses change either way: the old profile went down.
+            // scripted addresses change either way bc the old profile went down
             let after = lock(&self.after_activate).take();
             if let Some(after) = after {
                 *lock(&self.addresses) = after;
@@ -1145,7 +988,6 @@ mod tests {
     use super::*;
     use itertools::Itertools;
 
-    /// Where tests in `dir` keep the pending change.
     fn state(dir: &Path) -> PathBuf {
         dir.join("state/pending.json")
     }
@@ -1197,7 +1039,6 @@ mod tests {
 
         assert_eq!(response["confirmation_required"], false);
         assert_eq!(fs::read(&path).unwrap(), b"new");
-        // The checkpoint was destroyed, so NetworkManager keeps the change.
         assert_eq!(host.checkpoint_calls(), ["create", "destroy"]);
         assert_eq!(host.held_checkpoints(), 0);
         assert!(!state(dir.path()).exists());
@@ -1231,7 +1072,6 @@ mod tests {
         assert!(response["confirmation_token"].as_str().is_some());
         assert_eq!(fs::read(&path).unwrap(), b"new");
 
-        // A second change is refused while this one is pending.
         apply
             .apply(&change("eth0", &path, "same", b"x"))
             .unwrap_err();
@@ -1355,7 +1195,6 @@ mod tests {
 
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(host.calls(), ["load", "up same", "load", "up same"]);
-        // Bringing the old profile back failed too; both are reported.
         let message = format!("{error:#}");
         assert!(
             message.contains("undoing the change failed too"),
@@ -1366,7 +1205,7 @@ mod tests {
 
     #[test]
     fn losing_the_default_gateway_needs_confirmation() {
-        // Same static address, but the gateway is gone (or mistyped).
+        // same static address, but the gateway is gone (or typo'd)
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("eth0.nmconnection");
         let host = FakeHost::with(&["192.0.2.10"], None);
@@ -1378,7 +1217,7 @@ mod tests {
 
         assert_eq!(response["confirmation_required"], true);
         let token = response["confirmation_token"].as_str().unwrap();
-        // The token can be recovered when the response is lost.
+        // the token can be recovered when the response gets lost
         let pending = apply.pending();
         assert_eq!(pending["pending"]["confirmation_token"], token);
         assert!(pending["pending"]["rollback_in_seconds"].as_u64().unwrap() <= 60);
@@ -1424,7 +1263,6 @@ mod tests {
         assert!(lock(&apply.shared.pending).is_none());
     }
 
-    /// PEM files for a TLS profile, in `dir`.
     fn pem_files(dir: &Path) -> Vec<certs::PemFile> {
         let mut settings: crate::types::Wired8021x = serde_json::from_value(json!({
             "eap": "tls",
@@ -1454,7 +1292,6 @@ mod tests {
             })
             .unwrap_err();
 
-        // The profile never came up, so there is nothing to take down.
         let message = format!("{error:#}");
         assert!(message.contains("the change was undone"), "{message}");
         assert!(message.contains("Secrets were required"), "{message}");
@@ -1521,20 +1358,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let certs = dir.path().join("certs");
         certs::write(&pem_files(&certs)).unwrap();
-        // A keyfile that is a symlink is refused, not taken as missing.
+        // a keyfile that's a symlink is refused, not treated as missing
         let path = dir.path().join("eth0.nmconnection");
         std::os::unix::fs::symlink(dir.path().join("elsewhere"), &path).unwrap();
 
         prune_certs(&path, Some(&certs));
         assert_eq!(fs::read_dir(&certs).unwrap().count(), 2);
 
-        // With no profile at all, they go.
         fs::remove_file(&path).unwrap();
         prune_certs(&path, Some(&certs));
         assert!(!certs.exists());
     }
 
-    /// A change to profile `same`, active on eth0, that cuts the host off.
     fn cut_off(dir: &Path) -> (PathBuf, Arc<FakeHost>) {
         let path = dir.join("eth0.nmconnection");
         fs::write(&path, b"old").unwrap();
@@ -1585,19 +1420,19 @@ mod tests {
     fn tetra_finishes_networkmanagers_rollback() {
         let dir = tempfile::tempdir().unwrap();
         let (path, host) = cut_off(dir.path());
-        // NetworkManager writes the restored profile in its own format.
+        // NetworkManager writes the restored profile in its own format
         host.rollback_writes(&path, Some(b"old, as NetworkManager writes it"));
         let apply = safe_apply(&host, Duration::from_millis(100), dir.path());
 
         let response = apply.apply(&change("eth0", &path, "same", b"new")).unwrap();
         assert_eq!(response["confirmation_required"], true);
-        // NetworkManager's timeout fires, then Tetra's.
+        // NetworkManager's timeout fires, then Tetra's
         host.expire_checkpoints();
         assert_eq!(host.active_connection("eth0").as_deref(), Some("same"));
         wait_until(|| lock(&apply.shared.pending).is_none());
 
-        // The keyfile is back byte for byte; NetworkManager already
-        // reactivated the profile, so Tetra only reloads it.
+        // back byte for byte. NetworkManager already
+        // reactivated the profile so Tetra only reloads it
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(host.calls(), ["load", "up same", "load"]);
         assert_eq!(host.checkpoint_calls(), ["create", "adjust", "rollback"]);
@@ -1610,7 +1445,7 @@ mod tests {
         let path = dir.path().join("wifi-wlan0.nmconnection");
         let host = FakeHost::with(&[], Some("ethernet"));
         host.fail_activation_of("new");
-        // DELETE_NEW_CONNECTIONS: NetworkManager deletes the new profile.
+        // DELETE_NEW_CONNECTIONS: NetworkManager deletes the new profile
         host.rollback_writes(&path, None);
 
         let error = safe_apply(&host, Duration::from_secs(60), dir.path())
@@ -1671,7 +1506,6 @@ mod tests {
         );
     }
 
-    /// Make the recorded change's rollback overdue, as after a reboot.
     fn make_overdue(dir: &Path) {
         let mut saved: Value = serde_json::from_slice(&fs::read(state(dir)).unwrap()).unwrap();
         saved["rollback_at"] = 0.into();
@@ -1685,8 +1519,8 @@ mod tests {
         safe_apply(&host, Duration::from_secs(60), dir.path())
             .apply(&change("eth0", &path, "same", b"new"))
             .unwrap();
-        // NetworkManager restarted (with the host, say) and dropped the
-        // checkpoint without rolling back.
+        // NetworkManager restarted (with the host, say)
+        // and dropped the checkpoint without rolling back
         host.restart();
         make_overdue(dir.path());
 
@@ -1695,7 +1529,7 @@ mod tests {
 
         wait_until(|| lock(&restarted.shared.pending).is_none());
         assert_eq!(fs::read(&path).unwrap(), b"old");
-        // Nothing restored the profile, so Tetra reactivates it too.
+        // nothing restored the profile, so Tetra reactivates it too
         assert_eq!(host.calls(), ["load", "up same", "load", "up same"]);
         assert_eq!(host.checkpoint_calls(), ["create", "adjust", "rollback"]);
         assert!(!state(dir.path()).exists());
@@ -1727,7 +1561,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (path, host) = cut_off(dir.path());
         host.rollback_writes(&path, Some(b"old, as NetworkManager writes it"));
-        // Tetra's own timer would only fire long after NetworkManager's.
+        // Tetra's own timer would only fire long after NetworkManager's
         let apply = SafeApply::with_timing(
             Arc::clone(&host) as Arc<dyn NetworkHost>,
             state(dir.path()),

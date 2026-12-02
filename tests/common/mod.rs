@@ -1,5 +1,4 @@
-//! Shared helpers for the auth integration tests.
-#![allow(dead_code, clippy::missing_panics_doc)]
+#![allow(dead_code)]
 
 use std::{
     ops::{Deref, DerefMut},
@@ -44,7 +43,6 @@ pub(crate) async fn call(
         .await
 }
 
-/// `module.dispatch` of `module.action` with `payload`.
 pub(crate) async fn dispatch(
     service: &AuthService,
     client: ClientKind,
@@ -63,7 +61,6 @@ pub(crate) async fn dispatch(
     .await
 }
 
-/// Call and expect success, returning the result.
 pub(crate) async fn ok(
     service: &AuthService,
     client: ClientKind,
@@ -76,7 +73,6 @@ pub(crate) async fn ok(
     response.result.unwrap()
 }
 
-/// Call and expect failure with `code`.
 pub(crate) async fn fails(
     service: &AuthService,
     client: ClientKind,
@@ -94,14 +90,12 @@ pub(crate) async fn fails(
     assert_eq!(response.error.unwrap().code, code, "{op}");
 }
 
-/// A [`TestHost`] in a temporary directory that lives as long as it does.
 pub(crate) struct Host {
     test_host: TestHost,
     dir: TempDir,
 }
 
 impl Host {
-    /// The temporary directory the host's state lives under.
     pub(crate) fn path(&self) -> &Path {
         self.dir.path()
     }
@@ -121,13 +115,10 @@ impl DerefMut for Host {
     }
 }
 
-/// A fresh host with no accounts and no administrator yet.
 pub(crate) fn fresh() -> Host {
     fresh_with_dispatcher(|dispatcher| dispatcher)
 }
 
-/// [`fresh`] with `customize` applied to the dispatcher behind
-/// `module.dispatch`.
 pub(crate) fn fresh_with_dispatcher<F>(customize: F) -> Host
 where
     F: FnOnce(Dispatcher) -> Dispatcher,
@@ -137,14 +128,12 @@ where
     Host { test_host, dir }
 }
 
-/// A host with `alice` (regular user) and `root-admin` (`admin`, in wheel),
-/// both with password `hunter2`.
+// a host with `alice` (regular user) and `root-admin` (`admin`, in wheel), both with
+// password `hunter2`
 pub(crate) fn host() -> Host {
     host_with_dispatcher(|dispatcher| dispatcher)
 }
 
-/// [`host`] with `customize` applied to the dispatcher behind
-/// `module.dispatch`.
 pub(crate) fn host_with_dispatcher<F>(customize: F) -> Host
 where
     F: FnOnce(Dispatcher) -> Dispatcher,
@@ -157,8 +146,6 @@ where
     host
 }
 
-/// A `users` module that succeeds without touching the system, unless
-/// `fails` says the call should fail.
 pub(crate) struct StubUsers {
     fails: fn(&str, &Value) -> bool,
 }
@@ -187,7 +174,6 @@ impl Mod for StubUsers {
     }
 }
 
-/// Log in with a password (no second factor) and return the token.
 pub(crate) async fn login(service: &AuthService, username: &str) -> String {
     let result = ok(
         service,
@@ -201,8 +187,8 @@ pub(crate) async fn login(service: &AuthService, username: &str) -> String {
     result["token"].as_str().unwrap().to_owned()
 }
 
-/// Redeem the setup code from `192.0.2.50`, returning a setup session's
-/// token and public ID.
+// redeem the setup code from `192.0.2.50`, returning a setup session's token and public
+// ID
 pub(crate) async fn setup_session(host: &TestHost) -> (String, String) {
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let session = ok(
@@ -219,12 +205,10 @@ pub(crate) async fn setup_session(host: &TestHost) -> (String, String) {
     )
 }
 
-/// A setup session's token.
 pub(crate) async fn setup_token(host: &TestHost) -> String {
     setup_session(host).await.0
 }
 
-/// `access.set` from the OOBE with `token`.
 pub(crate) async fn access_set(host: &TestHost, token: &str, params: Value) -> Response {
     call(&host.service, Oobe, Some(token), "access.set", params).await
 }

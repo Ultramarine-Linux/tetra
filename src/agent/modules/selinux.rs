@@ -1,17 +1,3 @@
-//! SELinux management module.
-//!
-//! Wraps the userspace SELinux toolchain (`sestatus`, `getenforce`,
-//! `getsebool`, `setsebool`, `semanage fcontext`, `restorecon`) so the
-//! control plane can inspect and change policy state through the standard
-//! module envelope.
-//!
-//! This module owns *policy-level* SELinux operations: querying mode,
-//! flipping booleans, and registering or removing file-context rules plus
-//! relabeling. Modules that merely *apply* a label to a path they manage
-//! (storage, samba, nfs, files, quadlets, network) do not call into this
-//! code; they share the `SelinuxOptions` payload via `apply_selinux()` in
-//! [`crate::agent::selinux`].
-
 use itertools::Itertools;
 use serde_json::json;
 
@@ -20,14 +6,9 @@ use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::prelude::*;
 use crate::{actions, module_impl};
 
-/// SELinux module entry point registered under feature `selinux`.
-///
-/// Stateless: every action is a fresh invocation of an underlying SELinux
-/// tool, so there is nothing to hold across requests.
 #[derive(Clone, Copy, Debug)]
 pub struct SelinuxModule;
 
-/// Static capability metadata published via the `capabilities`/`plan` actions.
 const INFO: ModuleInfo = ModuleInfo {
     name: "selinux",
     feature: "selinux",
@@ -159,9 +140,6 @@ const fn boolean_value(value: bool) -> &'static str {
     if value { "on" } else { "off" }
 }
 
-/// Parses `sestatus` output into a flat object keyed by lowercased,
-/// underscore-separated field names (e.g. `SELinux status:` becomes
-/// `selinux_status`). Lines without a `Key: value` pair are dropped.
 fn parse_sestatus(stdout: &str) -> Value {
     Value::Object(
         stdout
@@ -172,10 +150,6 @@ fn parse_sestatus(stdout: &str) -> Value {
     )
 }
 
-/// Parses `getsebool -a` output, one boolean per line as `name --> value`.
-///
-/// `enabled` normalizes the raw string (`on`/`1`/`true`) to a boolean so
-/// callers do not have to re-parse it; the original `value` is preserved too.
 fn parse_getsebool(stdout: &str) -> Vec<Value> {
     stdout
         .lines()
@@ -190,24 +164,15 @@ fn parse_getsebool(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Parses `semanage fcontext -l` output.
-///
-/// Output shape is roughly `PATTERN  FILE_TYPE  CONTEXT`, where `file_type`
-/// may be a multi-word phrase like `all files` and `CONTEXT` is a
-/// `user:role:type:level` quadruple. The first printed line is a column
-/// header and the second is a `----` separator; both are filtered out below.
 fn parse_semanage_fcontext(stdout: &str) -> Vec<Value> {
     stdout
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        // Drop the column header and the underline separator that semanage
-        // prints at the top of its output.
+        // semanage prints a header and a dashed underline first
         .filter(|line| !line.starts_with("SELinux fcontext") && !line.starts_with('-'))
         .filter_map(|line| {
             let fields = line.split_whitespace().collect_vec();
-            // The context is always the last whitespace-delimited field; the
-            // middle fields collapse back into the `file_type` string.
             let [path_pattern, file_type @ .., context] = &fields[..] else {
                 return None;
             };
@@ -221,16 +186,10 @@ fn parse_semanage_fcontext(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Pulls the SELinux *type* out of a `user:role:type:level` context string.
-///
-/// The type is the third colon-separated field — the part callers actually
-/// compare against labels like `container_file_t` or `samba_share_t`.
 fn extract_context_type(context: &str) -> Option<&str> {
     context.split(':').nth(2)
 }
 
-/// Normalizes a `sestatus` field name into a stable JSON key: trimmed,
-/// lowercased, with spaces and dashes turned into underscores.
 fn normalize_key(key: &str) -> String {
     key.trim().to_lowercase().replace([' ', '-'], "_")
 }

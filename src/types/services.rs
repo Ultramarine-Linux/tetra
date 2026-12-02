@@ -1,34 +1,22 @@
-//! `services` module payloads, and the scope a service lives in.
-
 use crate::prelude::*;
 
 use super::default_log_lines;
 
-/// Which service manager a `services` action talks to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceScope {
-    /// The system manager.
     #[default]
     System,
-    /// The user manager of whoever the command runs as (`systemctl --user`).
     User,
-    /// The user manager of the `ultramarine-apps` account that user apps run
-    /// under (`systemctl --user -M ultramarine-apps@`).
     Apps,
 }
 
 impl ServiceScope {
-    /// `args` for `systemctl` in this scope, run as root (or as anyone, for
-    /// `system` and `user`).
     #[must_use]
     pub fn command_args<const N: usize>(self, args: [&str; N]) -> Vec<&str> {
         self.command_args_as(args, false)
     }
 
-    /// `args` for `systemctl` in this scope. In `apps` scope, a command run
-    /// as the apps account itself (`as_apps`) reaches its manager with
-    /// `--user`; root needs `-M ultramarine-apps@`.
     #[must_use]
     pub fn command_args_as<const N: usize>(self, args: [&str; N], as_apps: bool) -> Vec<&str> {
         let prefix: &[&str] = match self {
@@ -57,8 +45,7 @@ pub struct ServiceRequest {
     pub dry_run: bool,
 }
 
-/// Payload for `services.list`; all fields are optional so `{}` lists system
-/// services as before.
+// everything's optional so `{}` still lists system services like it used to
 #[derive(Debug, Deserialize)]
 pub struct ServiceListRequest {
     #[serde(default)]

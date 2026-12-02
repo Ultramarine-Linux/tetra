@@ -1,17 +1,3 @@
-//! systemd service inspection and control via `systemctl` / `journalctl`.
-//!
-//! The services module is the control plane's window into the host's service
-//! manager. Read actions (`list`, `status`, `logs`) run unconditionally;//! mutating actions (`start`/`stop`/`restart`/`enable`/`disable` and
-//! `daemon_reload`) honor the shared `dry_run` flag so a controller can preview
-//! the exact `systemctl` invocation before applying it.
-//!
-//! A `scope` field on the payload selects the manager: `system` (the
-//! default), `user` (`--user`, the manager of whoever the command runs as) or
-//! `apps`, the user manager of the `ultramarine-apps` account that user apps
-//! run under (`--user -M ultramarine-apps@` as root, plain `--user` when the
-//! command runs as that account). `list` additionally parses the raw
-//! `list-units` table into a stable `services` array.
-
 use crate::agent::apps_account::{APPS_USER, AppsAccount};
 use crate::agent::dispatcher::RunAs;
 use crate::agent::host_command::{CommandResult, HostCommand};
@@ -24,7 +10,6 @@ use crate::types::{
     ServiceStatus,
 };
 
-/// A `systemctl` verb that acts on named units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitVerb {
     Start,
@@ -34,8 +19,6 @@ pub enum UnitVerb {
     Disable,
 }
 
-/// Marker type for the services module. Stateless; all behavior lives in the
-/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct ServicesModule;
 
@@ -68,13 +51,6 @@ const INFO: ModuleInfo = ModuleInfo {
 };
 
 module_impl!(ServicesModule, INFO, Action;
-    /// `list` and `status` in apps scope run as the apps account: a
-    /// signed-in user's own `runuser` cannot reach the account's manager
-    /// (`-M ultramarine-apps@` needs root), the account reaches it with
-    /// plain `--user`. `logs` keeps the default: the account's entries are
-    /// in the system journal (journald keeps no per-user journal for system
-    /// UIDs), which the account cannot read and root (or an administrator,
-    /// through the journal's ACLs) reads by `_UID`.
     fn default_run_as(&self, action: &str, payload: &Value) -> RunAs {
         let apps_scope = payload
             .get("scope")
@@ -90,12 +66,6 @@ module_impl!(ServicesModule, INFO, Action;
 
 actions!(Action [payload user action] => {
     List: ServiceListRequest => {
-        // `list-units` is a read, so it is never dry-run. The flags below
-        // ask systemctl for machine-friendly output: `--plain` disables
-        // column alignment/headers, `--legend=false` drops the summary
-        // footer, and `--no-pager` avoids interactive pagers. We still
-        // return the raw stdout alongside the parsed `services` array so a
-        // controller can fall back to the verbatim table if needed.
         let args = payload.scope.command_args_as([
             "--no-pager",
             "--plain",
@@ -124,15 +94,11 @@ actions!(Action [payload user action] => {
             .into_json())
     },
     Logs: ServiceLogsRequest => {
-        // `journalctl -u <unit>` follows the unit's journal across
-        // whatever files it spans; `-n` caps the tail to keep payloads
-        // bounded. `logs` is a read and therefore never dry-run.
         let lines = payload.lines.to_string();
-        // Not `positional`: `-u` takes the next argument as its value, and
-        // `-.mount` is a real unit.
+        // not `positional` bc `-u` takes the next arg as its value and `-.mount` is a real unit
         let service = payload.service.as_str();
-        // `journalctl --user` reads the journal of whoever runs it, so root
-        // matches the apps account's entries by UID instead.
+        // `journalctl --user` reads whoever runs it, so root matches the apps
+        // account by UID instead
         let (uid, unit);
         let args = if payload.scope == ServiceScope::Apps && !as_apps(action, user) {
             uid = format!("_UID={}", AppsAccount::resolve().uid);
@@ -150,7 +116,6 @@ actions!(Action [payload user action] => {
             .run()?
             .into_json())
     },
-    // `systemctl <verb> <service>` for the single-service mutations.
     Start: ServiceRequest => unit_verb(UnitVerb::Start, &payload, user),
     Stop: ServiceRequest => unit_verb(UnitVerb::Stop, &payload, user),
     Restart: ServiceRequest => unit_verb(UnitVerb::Restart, &payload, user),
@@ -161,8 +126,6 @@ actions!(Action [payload user action] => {
     },
 });
 
-/// Whether `action` runs as the apps account (`run_as: apps`), which
-/// reaches its own manager without `-M`.
 fn as_apps(action: &str, user: Option<&str>) -> bool {
     INFO.effective_user(action, user) == Some(APPS_USER)
 }
@@ -173,7 +136,6 @@ fn unit_verb(verb: UnitVerb, payload: &ServiceRequest, user: Option<&str>) -> Re
 }
 
 impl UnitVerb {
-    /// The `systemctl` verb, which is also the services action's name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -186,12 +148,6 @@ impl UnitVerb {
     }
 }
 
-/// `systemctl <verb> <units...>` in `scope`, as one command, or only
-/// planned when `dry_run` is set.
-///
-/// # Errors
-/// Fails when `units` is empty, a unit name would read as an option, or the
-/// command fails.
 pub fn systemctl(
     scope: ServiceScope,
     verb: UnitVerb,
@@ -215,11 +171,6 @@ pub fn systemctl(
         .run()
 }
 
-/// `systemctl daemon-reload` in `scope`, or only planned when `dry_run` is
-/// set.
-///
-/// # Errors
-/// Fails when the command does.
 pub fn daemon_reload(
     scope: ServiceScope,
     dry_run: bool,
@@ -327,7 +278,6 @@ mod tests {
             .handle(
                 "start",
                 json!({ "service": "site.service", "scope": "apps", "dry_run": true }),
-                // Privileged: root, whoever asked.
                 Some(APPS_USER),
             )
             .unwrap();
@@ -355,7 +305,6 @@ mod tests {
         let apps = json!({ "scope": "apps", "service": "site.service" });
         assert_eq!(ServicesModule.default_run_as("list", &apps), RunAs::Apps);
         assert_eq!(ServicesModule.default_run_as("status", &apps), RunAs::Apps);
-        // Its journal entries are root's to read, by UID.
         assert_eq!(ServicesModule.default_run_as("logs", &apps), RunAs::User);
         for payload in [
             json!({}),
@@ -365,7 +314,6 @@ mod tests {
         ] {
             assert_eq!(ServicesModule.default_run_as("list", &payload), RunAs::User);
         }
-        // Privileged actions run as root whatever the default.
         assert_eq!(ServicesModule.default_run_as("start", &apps), RunAs::User);
     }
 

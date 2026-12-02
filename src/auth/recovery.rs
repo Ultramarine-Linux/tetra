@@ -1,21 +1,12 @@
-//! Single-use recovery codes, issued with TOTP enrollment.
-//!
-//! Each code is 10 Crockford base32 characters (50 random bits), shown once as
-//! `xxxxx-xxxxx`. Only SHA-256 hashes are stored: the codes are random and
-//! long enough that a slow password hash would add nothing.
-
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use super::{sessions::hex, store::Extra, users::RecoveryCode};
 
-/// Codes issued per enrollment.
 const COUNT: usize = 10;
 const CODE_CHARS: usize = 10;
 const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
-/// Generate a fresh set of codes, returning the codes to show the user and
-/// the records to store.
 #[must_use]
 pub fn generate() -> (Vec<String>, Vec<RecoveryCode>) {
     (0..COUNT)
@@ -37,8 +28,6 @@ pub fn generate() -> (Vec<String>, Vec<RecoveryCode>) {
         .unzip()
 }
 
-/// Normalize user input the way Crockford base32 intends: case-insensitive,
-/// separators ignored, `o` read as `0` and `i`/`l` as `1`.
 fn normalize(input: &str) -> String {
     input
         .chars()
@@ -51,12 +40,12 @@ fn normalize(input: &str) -> String {
         .collect()
 }
 
+// plain sha-256 is fine here. the codes are 50 random bits, so a slow
+// password hash wouldn't buy anything
 fn hash(normalized: &str) -> String {
     hex(&Sha256::digest(normalized.as_bytes()))
 }
 
-/// Mark the unused code matching `input` as used at `now`. Returns whether
-/// one matched. Every stored code is compared in constant time.
 pub fn redeem(codes: &mut [RecoveryCode], input: &str, now: i64) -> bool {
     let candidate = hash(&normalize(input));
     let mut matched = None;

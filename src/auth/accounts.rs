@@ -1,17 +1,3 @@
-//! Who may log in, and who is an administrator.
-//!
-//! Identity is the host's system accounts. An account may log in to the
-//! dashboard when:
-//!
-//! - its UID is at least `UID_MIN` from `/etc/login.defs` (default 1000),
-//! - its shell is listed in `/etc/shells` and is not a `nologin`/`false` shell,
-//! - its shadow entry is not locked (`!`/`*`) and has not expired, and
-//! - it is not on the exclusion list (`ultramarine-apps` by default).
-//!
-//! This is checked on every login, including passkey logins, and again on
-//! every request a session makes. Administrators are members of
-//! `ultramarine-admin` or `wheel`, resolved fresh for every privileged action.
-
 use nix::unistd::{Gid, Group, User, getgrouplist};
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -21,22 +7,18 @@ use crate::auth::store::Cached;
 
 use crate::prelude::*;
 
-/// Groups whose members are administrators.
 const ADMIN_GROUPS: &[&str] = &["ultramarine-admin", "wheel"];
-/// Accounts that never log in to the dashboard, whatever their shell.
 pub const DEFAULT_EXCLUDED: &[&str] = &["ultramarine-apps"];
 const DEFAULT_UID_MIN: u32 = 1000;
 const SECONDS_PER_DAY: i64 = 86_400;
 
-/// Password-state facts from `/etc/shadow`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShadowState {
     Active,
     Locked,
     Expired,
-    /// No shadow entry (for example an account from another NSS source).
-    /// PAM's account stack still applies.
+    // no shadow entry (another NSS source maybe). PAM's account stack still applies
     Missing,
 }
 
@@ -48,20 +30,16 @@ struct ShadowEntry {
 
 type ShadowTable = HashMap<String, ShadowEntry>;
 
-/// A host account as seen by Tetra.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub uid: u32,
     pub gid: u32,
     pub name: String,
     pub shell: String,
-    /// Names of every group the account belongs to, primary group included.
     pub groups: Vec<String>,
     pub shadow: ShadowState,
 }
 
-/// An `/etc/passwd` entry: enough to rule an account out before resolving
-/// its groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalAccount {
     pub uid: u32,
@@ -69,23 +47,12 @@ pub struct LocalAccount {
     pub shell: String,
 }
 
-/// Source of host accounts. [`SystemAccounts`] in production.
 pub trait AccountSource: Send + Sync {
-    /// # Errors
-    /// Fails when the account database cannot be read.
     fn by_name(&self, name: &str) -> Result<Option<Account>>;
-    /// # Errors
-    /// Fails when the account database cannot be read.
     fn by_uid(&self, uid: u32) -> Result<Option<Account>>;
-    /// Every local account, used to look for an eligible administrator
-    /// before setup completes.
-    ///
-    /// # Errors
-    /// Fails when the account database cannot be read.
     fn local_accounts(&self) -> Result<Vec<LocalAccount>>;
 }
 
-/// Accounts from NSS, with shadow state read from `/etc/shadow`.
 #[derive(Debug, Clone)]
 pub struct SystemAccounts {
     pub passwd: PathBuf,
@@ -93,7 +60,7 @@ pub struct SystemAccounts {
     shadow_cache: Cached<ShadowTable>,
 }
 
-/// Why an account may not log in. Logged, never shown to the client.
+// only ever logged, never shown to the client
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ineligible {
     SystemAccount,
@@ -103,7 +70,6 @@ pub enum Ineligible {
     Excluded,
 }
 
-/// The login rules, loaded from `/etc/login.defs` and `/etc/shells`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginPolicy {
     pub uid_min: u32,
@@ -190,8 +156,8 @@ fn parse_shadow(text: &str) -> ShadowTable {
     table
 }
 
-/// Entries of `/etc/passwd`. Lines without a name or numeric UID are
-/// skipped, NSS would not resolve them either.
+// lines without a name or numeric UID get skipped, NSS wouldn't resolve them
+// either
 fn parse_passwd(text: &str) -> Vec<LocalAccount> {
     text.lines()
         .filter_map(|line| {
@@ -245,12 +211,8 @@ impl std::fmt::Display for Ineligible {
 }
 
 impl LoginPolicy {
-    /// Read `UID_MIN` and the valid shells. Missing files fall back to
-    /// `UID_MIN=1000` and no valid shells (so nobody can log in rather than
-    /// everybody).
-    ///
-    /// # Errors
-    /// Fails when a file exists but cannot be read.
+    // missing files mean UID_MIN=1000 and no valid shells, so nobody can log in
+    // rather than everybody
     pub fn load(login_defs: &Path, shells: &Path, excluded: Vec<String>) -> Result<Self> {
         let read = |path: &Path| match fs::read_to_string(path) {
             Ok(text) => Ok(text),
@@ -271,10 +233,6 @@ impl LoginPolicy {
         })
     }
 
-    /// Check whether `account` may log in.
-    ///
-    /// # Errors
-    /// Returns the first rule the account fails.
     pub fn check(&self, account: &Account) -> Result<(), Ineligible> {
         self.check_identity(&account.name, account.uid, &account.shell)?;
         match account.shadow {
@@ -284,11 +242,6 @@ impl LoginPolicy {
         }
     }
 
-    /// The rules [`Self::check`] applies before shadow state, which need
-    /// neither groups nor `/etc/shadow`.
-    ///
-    /// # Errors
-    /// Returns the first rule the account fails.
     pub fn check_local(&self, account: &LocalAccount) -> Result<(), Ineligible> {
         self.check_identity(&account.name, account.uid, &account.shell)
     }
@@ -319,7 +272,6 @@ fn uid_min(login_defs: &str) -> u32 {
         .unwrap_or(DEFAULT_UID_MIN)
 }
 
-/// Days since the epoch, the unit `/etc/shadow` uses.
 fn today() -> i64 {
     crate::auth::clock::unix_timestamp() / SECONDS_PER_DAY
 }

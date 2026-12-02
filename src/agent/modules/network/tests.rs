@@ -10,7 +10,6 @@ use super::host::interface_kind;
 use super::*;
 use apply::fake::FakeHost;
 
-/// Safe apply on `host`, keeping its state in `dir`.
 fn test_apply(host: &Arc<FakeHost>, dir: &Path) -> SafeApply {
     SafeApply::with_state(
         Arc::clone(host) as Arc<dyn NetworkHost>,
@@ -238,8 +237,8 @@ fn connect_wifi_writes_the_passphrase_only_to_the_keyfile() {
     let uuid = response["uuid"].as_str().unwrap();
     assert_eq!(host.calls(), ["load".to_owned(), format!("up {uuid}")]);
 
-    // Reconnecting keeps the profile; a network missing from the scan
-    // is probed for as hidden, with WPA-PSK.
+    // reconnecting keeps the profile, and a network missing
+    // from the scan gets probed for as hidden with WPA-PSK
     let again = connect_wifi(
         &wifi_request("Attic", "another-pass"),
         dir.path(),
@@ -404,12 +403,10 @@ fn enterprise_wifi_stores_pem_files_and_points_the_keyfile_at_them() {
     assert!(keyfile.contains("domain-suffix-match=radius.example.com\n"));
     assert!(keyfile.contains("private-key-password=key-S3CRET-pass\n"));
     assert!(!keyfile.contains("BEGIN"));
-    // Neither the key nor its password reaches the response.
     assert!(!response.to_string().contains("S3CRET"), "{response}");
     assert!(!format!("{:?}", enterprise_request()).contains("S3CRET"));
 
-    // Switching to a network without certificates removes them once the
-    // change settles.
+    // switching to a network without certs removes them once the change settles
     connect_wifi(
         &wifi_request("Home", "another-pass"),
         dir.path(),
@@ -472,7 +469,7 @@ fn dry_run_configure_shows_where_wired_pem_files_would_go() {
 #[test]
 fn dry_run_connect_wifi_does_not_scan_or_write() {
     let dir = tempfile::tempdir().unwrap();
-    // Too short for WPA-PSK, but a WPA3-only network would take it.
+    // too short for WPA-PSK, but a WPA3-only network would take it
     for password in ["wifi-S3CRET-pass", "S3CRET"] {
         let request: NetworkConnectWifiRequest = serde_json::from_value(json!({
             "interface": "wlan0",
@@ -538,10 +535,6 @@ fn configure_rejects_invalid_requests_before_touching_the_host() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-/// Builds a fake sysfs whose `class/net` (the returned path) holds a
-/// Wi-Fi card, a physical NIC, a USB modem, a veth, a bridge, a tun,
-/// and loopback,
-/// laid out like the kernel's.
 fn fake_sysfs() -> (tempfile::TempDir, PathBuf) {
     let sysfs = tempfile::tempdir().unwrap();
     let net = sysfs.path().join("class/net");
@@ -584,7 +577,7 @@ fn interface_kind_tells_wifi_ethernet_and_virtual_links_apart() {
     assert_eq!(kind("wlan0"), InterfaceKind::Wifi);
     assert_eq!(kind("enp1s0"), InterfaceKind::Ethernet);
     assert_eq!(kind("veth0"), InterfaceKind::Other);
-    // A WWAN modem is a device with an Ethernet link type, but no NIC.
+    // a WWAN modem is a device with an ethernet link type, but it's not a NIC
     assert_eq!(kind("wwan0"), InterfaceKind::Other);
     assert_eq!(kind("br0"), InterfaceKind::Other);
     assert_eq!(kind("tailscale0"), InterfaceKind::Other);

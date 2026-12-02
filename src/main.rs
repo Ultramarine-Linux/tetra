@@ -42,18 +42,17 @@ use tetra::{
         pam::{self as tetra_pam, LibPam},
         seal::SystemdCreds,
     },
-    catalog::FileRender,
+    catalog::{FileRender, RenderedResource},
     enrollment::{self, store::Enrollment},
 };
 
-/// How often in-memory session activity is written to disk.
 const SESSION_FLUSH_INTERVAL: Duration = Duration::from_mins(1);
 
-/// Where the daemon serves local clients.
 enum Listener {
-    /// The Unix socket, identifying clients by their peer credentials.
-    Socket { path: PathBuf, peers: PeerPolicy },
-    /// Loopback TCP, every connection taken to be one client.
+    Socket {
+        path: PathBuf,
+        peers: PeerPolicy,
+    },
     #[cfg(feature = "dev-listener")]
     Tcp {
         listener: tokio::net::TcpListener,
@@ -64,7 +63,7 @@ enum Listener {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    // reqwest is built without its own provider and uses this one.
+    // reqwest is built without its own crypto provider and uses this one
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("a rustls crypto provider was already installed"))?;
@@ -140,7 +139,6 @@ fn reset_second_factor(cli: &ResetSecondFactorCli) -> Result<()> {
     Ok(())
 }
 
-/// The auth service for a one-shot console command.
 fn console_auth(paths: ConsolePaths) -> Result<AuthService> {
     let config = AuthConfig {
         caddy_sites_dir: paths.caddy_sites_dir,
@@ -172,12 +170,12 @@ fn setup_finish_handoff(cli: SetupCompleteCli) -> Result<()> {
 
 fn setup_code(cli: SetupCodeCli) -> Result<()> {
     require_root("tetra setup code")?;
-    // Printing must not create a code that the console does not show, so
-    // every form publishes; `--publish` (the boot unit) only skips printing.
+    // printing must never make a code the console doesn't show, so every form
+    // publishes. `--publish` (the boot unit) just skips printing.
     let auth = console_auth(cli.paths)?;
     let code = auth.publish_setup_code()?;
-    // Caddy creates its internal CA the first time it serves the OOBE's
-    // site, so right after the first boot there may be none yet.
+    // Caddy makes its internal CA the first time it serves the OOBE site, so right
+    // after first boot there might not be one yet
     let ca_fingerprint = auth.internal_ca_fingerprint();
     match code {
         Some(_) if cli.publish => eprintln!("published the setup code to the console"),
@@ -219,36 +217,37 @@ fn render(cli: RenderCli) -> Result<()> {
     }
     .render()?;
 
-    // In dry-run mode the renderer already skipped writes; print each resource
-    // to stdout with a `--- filename` separator so the caller can preview what
-    // would land on disk.
     if cli.dry_run {
-        for resource in resources {
-            println!("--- {}", resource.filename);
-            print!("{}", resource.contents);
-            if !resource.contents.ends_with('\n') {
-                println!();
-            }
-        }
+        print_dry_run(&resources);
     }
 
     Ok(())
 }
 
-async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
-    // Read the command envelope from either a path arg or stdin. Stdin lets
-    // the agent be driven from a shell pipeline without a temp file.
-    let text = if let Some(path) = cli.command {
-        fs::read_to_string(&path)
-            .with_context(|| format!("failed to read command `{}`", path.display()))?
-    } else {
-        let mut text = String::new();
-        io::stdin()
-            .read_to_string(&mut text)
-            .context("failed to read command from stdin")?;
-        text
-    };
+fn print_dry_run(resources: &[RenderedResource]) {
+    for resource in resources {
+        println!("--- {}", resource.filename);
+        print!("{}", resource.contents);
+        if !resource.contents.ends_with('\n') {
+            println!();
+        }
+    }
+}
 
+fn read_command_text(path: Option<PathBuf>) -> Result<String> {
+    if let Some(path) = path {
+        return fs::read_to_string(&path)
+            .with_context(|| format!("failed to read command `{}`", path.display()));
+    }
+    let mut text = String::new();
+    io::stdin()
+        .read_to_string(&mut text)
+        .context("failed to read command from stdin")?;
+    Ok(text)
+}
+
+async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
+    let text = read_command_text(cli.command)?;
     let command: AgentCommand =
         serde_json::from_str(&text).context("failed to parse agent command JSON")?;
     let response = tokio::task::spawn_blocking(move || Dispatcher::full().dispatch(command))
@@ -258,13 +257,8 @@ async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
     Ok(())
 }
 
-/// Move the app sites released versions kept in
-/// [`LEGACY_CONFIG_DIR`](tetra::agent::modules::reverse_proxy::LEGACY_CONFIG_DIR)
-/// to the module's own
-/// [`DEFAULT_CONFIG_DIR`](tetra::agent::modules::reverse_proxy::DEFAULT_CONFIG_DIR),
-/// where `reverse_proxy.list`, `write`, and `delete` look for them (not
-/// `--caddy-sites-dir`, which only holds Tetra's own sites), and have Caddy
-/// pick them up. Failures are logged.
+// released versions kept app sites in LEGACY_CONFIG_DIR. reverse_proxy looks in
+// DEFAULT_CONFIG_DIR (not `--caddy-sites-dir`, that only holds Tetra's own sites).
 #[cfg(feature = "reverse-proxy")]
 fn migrate_legacy_proxy_sites() {
     use std::path::Path;
@@ -333,27 +327,25 @@ async fn run_daemon(
         public_dir: cli.public_dir,
         ..AuthConfig::system(cli.state_dir)
     };
-    // awaited, so the sites are in place before the dispatcher serves `reverse_proxy`
+    // awaited so the sites are in place before the dispatcher serves `reverse_proxy`
     #[cfg(feature = "reverse-proxy")]
     if let Err(error) = tokio::task::spawn_blocking(migrate_legacy_proxy_sites).await {
         eprintln!("failed to move the reverse_proxy sites: {error}");
     }
     let queue = DispatchQueue::spawn(config.dispatcher(), DEFAULT_QUEUE_CAPACITY);
     let auth = system_auth(config, cli.pam_service, queue.clone())?;
-    // Off the serving path: it waits for systemctl.
+    // off the serving path bc it waits on systemctl
     let resume = auth.clone();
     tokio::task::spawn_blocking(move || resume.resume_handoff());
-    // A network change a previous run left awaiting confirmation: re-arm its
-    // rollback (or do it now, if overdue) even if no network action follows.
+    // a network change a previous run left waiting for confirmation. re-arm its
+    // rollback (or do it now if it's overdue) even if no network action comes in.
     #[cfg(feature = "network")]
     tokio::task::spawn_blocking(tetra::agent::modules::network::recover_pending);
     let audit = auth.audit();
     let shells = ShellServer::system(cli.shell_pam_service);
-    // Web shells a previous run left behind (a crash or restart hangs up
-    // their terminals, which a shell may ignore). Asynchronous, and it
-    // leaves alone the shells this run opens meanwhile. Only the real
-    // daemon: a development listener run on the same host would otherwise
-    // stop `tetra.service`'s live shells.
+    // a crash or restart hangs up old shells' terminals and a shell can just ignore
+    // that. only the real daemon sweeps, a dev listener on the same host would kill
+    // `tetra.service`'s live shells.
     if matches!(listener, Listener::Socket { .. }) {
         let sweep = shells.clone();
         tokio::spawn(async move { sweep.stop_leftover_units().await });
@@ -380,7 +372,7 @@ async fn run_daemon(
     let enrollment_dir = cli.enrollment_dir;
     let select = move |config: &RuntimeConfig| remote::connection_from(config, &enrollment_dir);
     let (sender, settings) = watch::channel(select(&RuntimeConfig::load_or_disabled(&cli.config)));
-    // systemd stops the service with SIGTERM; both signals flush sessions.
+    // systemd stops us with SIGTERM, both signals flush sessions
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .context("failed to install the SIGTERM handler")?;
     let result = tokio::select! {
@@ -411,7 +403,7 @@ async fn agent_connect(cli: AgentConnectCli) -> Result<()> {
             serde_json::from_str(&text).context("failed to parse transport config JSON")
         })
         .transpose()?;
-    // Re-resolved on every reload, so `tetra unenroll` drops the session.
+    // re-resolved on every reload so `tetra unenroll` drops the session
     let resolve = move || -> Result<WebSocketAgentConfig> {
         let enrollment = Enrollment::load(&cli.enrollment_dir)?;
         let host_id = cli

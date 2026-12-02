@@ -1,5 +1,3 @@
-//! `files` module payloads.
-
 use crate::prelude::*;
 
 use super::SelinuxOptions;

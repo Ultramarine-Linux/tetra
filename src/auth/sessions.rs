@@ -1,16 +1,3 @@
-//! Session tokens.
-//!
-//! A token is issued only after full authentication (password plus TOTP when
-//! enrolled, a passkey, or the setup code) and is bound to the local client
-//! type it was issued to: a dashboard token is useless on the OOBE's
-//! connection and vice versa. Only the SHA-256 hash of a token is kept.
-//!
-//! Sessions survive a Tetra restart through `/var/lib/tetra/auth/sessions.json`.
-//! The file is rewritten when a session is issued or revoked; `last_seen`
-//! changes stay in memory and are written by [`SessionStore::flush`], which
-//! the daemon calls periodically, so requests never wait on disk. Issuing and
-//! flushing also drop expired sessions, so abandoned tokens do not pile up.
-
 use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -23,15 +10,12 @@ use crate::prelude::*;
 
 use super::store::{self, Extra, Header, Record, Tolerant};
 
-/// Prefix that makes tokens easy to recognize in logs and secret scanners.
+// makes tokens easy to spot in logs and for secret scanners
 const TOKEN_PREFIX: &str = "tts_";
 const TOKEN_BYTES: usize = 32;
 const PUBLIC_ID_CHARS: usize = 16;
-/// Live sessions per account; a new one ends the least recently used.
 const MAX_SESSIONS_PER_USER: usize = 32;
 
-/// Which local client a connection (and so a token) belongs to, from the
-/// peer's credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientKind {
@@ -42,9 +26,7 @@ pub enum ClientKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionKind {
-    /// A logged-in host account.
     User,
-    /// The first-boot setup session, limited to OOBE operations.
     Setup,
 }
 
@@ -58,21 +40,15 @@ pub enum AuthMethod {
     SetupCode,
 }
 
-/// Lifetimes, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionPolicy {
-    /// Absolute lifetime of a user session.
     pub lifetime: i64,
-    /// A session unused for this long expires.
     pub idle: i64,
-    /// Absolute lifetime of a setup session.
     pub setup_lifetime: i64,
 }
 
-/// A stored session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
-    /// Public identifier, safe to show and to pass to `session.revoke`.
     pub id: String,
     token_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,22 +58,19 @@ pub struct Session {
     pub client: ClientKind,
     pub kind: SessionKind,
     pub method: AuthMethod,
-    /// The user's session epoch at issue time. Bumping the epoch (second
-    /// factor reset, admin revoke) invalidates every older session.
+    // bumping the user's epoch (2fa reset, admin revoke) kills every older session
     #[serde(default)]
     pub epoch: u64,
     pub created_at: i64,
     pub expires_at: i64,
     pub last_seen: i64,
-    /// Accounts `users.create` made in this setup session: the only ones it
-    /// may set the password or SSH keys of.
+    // the only accounts this setup session may set the password or SSH keys of
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub created_accounts: Vec<String>,
     #[serde(flatten)]
     extra: Extra,
 }
 
-/// What to issue a session for.
 #[derive(Debug, Clone)]
 pub struct NewSession {
     pub uid: Option<u32>,
@@ -110,10 +83,8 @@ pub struct NewSession {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionError {
-    /// Unknown, revoked or malformed token.
     Invalid,
     Expired,
-    /// The token belongs to the other local client.
     WrongClient,
 }
 
@@ -121,8 +92,6 @@ pub enum SessionError {
 struct SessionsFile {
     #[serde(flatten)]
     header: Header,
-    /// Sessions with a client, kind or method this build does not know
-    /// (issued by a newer build) are kept as they are, but never accepted.
     #[serde(default)]
     sessions: Vec<Tolerant<Session>>,
     #[serde(flatten)]
@@ -131,27 +100,23 @@ struct SessionsFile {
 
 struct State {
     sessions: HashMap<String, Session>,
-    /// Sessions from a newer build, written back unchanged until they expire.
+    // sessions from a newer build. written back unchanged until they expire, never
+    // accepted
     opaque: Vec<Value>,
     extra: Extra,
     dirty: bool,
-    /// Generation of the latest snapshot taken.
     generation: u64,
 }
 
-/// The file as it was when [`SessionStore::snapshot`] took it.
 struct Snapshot {
     generation: u64,
     file: SessionsFile,
 }
 
-/// All live sessions.
 pub struct SessionStore {
     path: PathBuf,
     policy: SessionPolicy,
     state: Mutex<State>,
-    /// Held while writing the file. Holds the generation last written, so an
-    /// older snapshot that lost the race to it is not written over it.
     written: Mutex<u64>,
 }
 
@@ -174,7 +139,6 @@ impl Record for SessionsFile {
     }
 }
 
-/// Hash a token for lookup and storage.
 #[must_use]
 fn hash_token(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
@@ -189,10 +153,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 impl SessionStore {
-    /// Load sessions from `path`, dropping any that have expired.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn load(path: PathBuf, policy: SessionPolicy, now: i64) -> Result<Self> {
         let file = store::read::<SessionsFile>(&path)?.unwrap_or_default();
         let mut sessions = HashMap::new();
@@ -230,10 +190,6 @@ impl SessionStore {
         &self.policy
     }
 
-    /// Issue a new session and return its token. The token is never stored.
-    ///
-    /// # Errors
-    /// Fails when the session file cannot be written.
     pub fn issue(&self, new: NewSession, now: i64) -> Result<(String, Session)> {
         let mut bytes = [0_u8; TOKEN_BYTES];
         rand::fill(&mut bytes);
@@ -280,10 +236,6 @@ impl SessionStore {
         Ok((token, session))
     }
 
-    /// Look up `token` for `client` and record the use.
-    ///
-    /// # Errors
-    /// Returns why the token is not usable.
     pub fn validate(
         &self,
         token: &str,
@@ -296,12 +248,6 @@ impl SessionStore {
         self.checked(&mut self.lock(), &hash_token(token), client, true, now)
     }
 
-    /// Look up the live session with the public `id` for `client`, without a
-    /// token: for work a session started that outlives its request (a web
-    /// shell). With `touch`, record a use, as [`Self::validate`] does.
-    ///
-    /// # Errors
-    /// Returns why the session is not usable.
     pub fn by_id(
         &self,
         id: &str,
@@ -321,8 +267,6 @@ impl SessionStore {
         session
     }
 
-    /// The session stored under `hash`, if it belongs to `client` and is
-    /// still live. An expired one is removed. With `touch`, record a use.
     fn checked(
         &self,
         state: &mut State,
@@ -348,11 +292,6 @@ impl SessionStore {
         Ok(session.clone())
     }
 
-    /// Revoke every session matching `select`, returning how many were
-    /// revoked.
-    ///
-    /// # Errors
-    /// Fails when the session file cannot be written.
     pub fn revoke<F: Fn(&Session) -> bool>(&self, select: F) -> Result<usize> {
         let mut state = self.lock();
         let before = state.sessions.len();
@@ -366,10 +305,6 @@ impl SessionStore {
         Ok(revoked)
     }
 
-    /// Record that the session `id` created the account `name`.
-    ///
-    /// # Errors
-    /// Fails when the session is gone or the session file cannot be written.
     pub fn add_created_account(&self, id: &str, name: &str) -> Result<()> {
         let mut state = self.lock();
         let session = state
@@ -389,7 +324,6 @@ impl SessionStore {
         self.write(snapshot)
     }
 
-    /// Live sessions matching `select`, oldest first.
     #[must_use]
     pub fn list<F: Fn(&Session) -> bool>(&self, select: F, now: i64) -> Vec<Session> {
         let mut sessions: Vec<_> = self
@@ -403,11 +337,8 @@ impl SessionStore {
         sessions
     }
 
-    /// Drop sessions that have expired by `now`, then write pending
-    /// `last_seen` updates and expiries, if any.
-    ///
-    /// # Errors
-    /// Fails when the session file cannot be written.
+    // `last_seen` only changes in memory and the daemon flushes it periodically so
+    // requests never wait on disk
     pub fn flush(&self, now: i64) -> Result<()> {
         let mut state = self.lock();
         self.prune(&mut state, now);
@@ -428,10 +359,8 @@ impl SessionStore {
         }
     }
 
-    /// Take the next generation's file, to [`write`](Self::write) once the
-    /// state lock is released so requests do not wait on the fsync. Pending
-    /// changes count as written from here, `write` marks them pending again
-    /// if it fails.
+    // write the snapshot after dropping the state lock so requests don't wait on
+    // the fsync. a failed write marks it dirty again
     fn snapshot(state: &mut State) -> Snapshot {
         let mut sessions: Vec<_> = state.sessions.values().cloned().collect();
         sessions.sort_by_key(|session| session.created_at);
@@ -452,10 +381,9 @@ impl SessionStore {
         }
     }
 
-    /// Write `snapshot`, unless a newer one was written already: that one
-    /// holds every change this one does.
     fn write(&self, mut snapshot: Snapshot) -> Result<()> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        // a newer snapshot already won the race and has everything this one has
         if *written >= snapshot.generation {
             return Ok(());
         }
@@ -475,8 +403,7 @@ impl SessionStore {
     }
 }
 
-/// Whether a session this build cannot read has passed its `expires_at`.
-/// One without a readable `expires_at` is kept for the build that wrote it.
+// one without a readable `expires_at` is kept for the build that wrote it
 fn opaque_expired(session: &Value, now: i64) -> bool {
     session
         .get("expires_at")
@@ -544,7 +471,6 @@ mod tests {
         let sessions = store(dir.path());
         let policy = SessionPolicy::default();
         let (token, _) = sessions.issue(new_user(ClientKind::Dashboard), 0).unwrap();
-        // Used often enough to stay fresh, until the absolute lifetime ends.
         let mut now = 0;
         while now + policy.idle / 2 < policy.lifetime {
             now += policy.idle / 2;
@@ -676,7 +602,6 @@ mod tests {
         assert_eq!(written.len(), 3);
         assert!(written.contains(&future("current", 1000)));
         assert!(written.contains(&serde_json::json!({"id": "odd", "kind": {"new": true}})));
-        // Expired ones go, like any other session.
         assert!(!written.contains(&future("old", 50)));
         sessions.flush(1000).unwrap();
         let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -720,7 +645,6 @@ mod tests {
             sessions.by_id(&session.id, ClientKind::Oobe, false, 1),
             Err(SessionError::WrongClient)
         );
-        // Looking without touching does not keep the session alive.
         sessions
             .by_id(&session.id, ClientKind::Dashboard, false, idle - 1)
             .unwrap();

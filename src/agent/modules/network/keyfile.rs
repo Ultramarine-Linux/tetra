@@ -1,21 +1,3 @@
-//! Validation and rendering of `network.configure` requests into
-//! NetworkManager keyfiles.
-//!
-//! Everything a caller sends is checked here before any file is written: the
-//! interface and profile names, each family's method, every address, prefix,
-//! gateway, and DNS server, and that the result still leaves the host with at
-//! least one routable address. Rendering is a pure function of the validated
-//! request, so it is unit tested without touching the host.
-//!
-//! An optional `wired_8021x` section becomes the keyfile's `[802-1x]`
-//! section. Its passwords are stored in the keyfile (which is `0600`, like
-//! NetworkManager's own), and [`render_redacted`] gives the copy that is
-//! returned to callers. Certificate and key paths must name regular files
-//! in a certificate store ([`PKI_DIR`]), since NetworkManager reads them as
-//! root, and not files Tetra stores for another profile ([`CertRoots`]).
-//! Validation replaces each such path with the resolved one it checked, so
-//! the keyfile names exactly that file.
-
 use std::{
     collections::HashSet,
     fmt::{Display, Write as _},
@@ -33,57 +15,40 @@ use crate::types::{
     NetworkConfigureRequest, Phase2Method, Wired8021x, is_pem,
 };
 
-/// Upper bound on addresses per family, to keep payloads reasonable.
 const MAX_ADDRESSES: usize = 32;
-/// Upper bound on DNS servers per family.
 const MAX_DNS_SERVERS: usize = 8;
-/// Linux `IFNAMSIZ` minus the trailing NUL.
-const MAX_INTERFACE_LEN: usize = 15;
+const IFNAMSIZ: usize = 16;
+const MAX_INTERFACE_LEN: usize = IFNAMSIZ - 1;
 const MAX_NAME_LEN: usize = 64;
-/// Upper bound on 802.1X identities and passwords.
 const MAX_8021X_VALUE_LEN: usize = 256;
-/// Upper bound on one PEM certificate (chain) or key.
 const MAX_PEM_BYTES: usize = 64 * 1024;
-/// The host's certificate store: 802.1X certificate and key paths must be
-/// under it ([`CertRoots`]).
+const NM_SETTING_SECRET_FLAG_NOT_REQUIRED: u32 = 4;
 pub(super) const PKI_DIR: &str = "/etc/pki";
 pub(super) const REDACTED: &str = "<redacted>";
 
-/// An address family as it appears in a `network.configure` payload.
 trait Family: Copy + Display + Eq + Hash {
     const LABEL: &'static str;
     const MAX_PREFIX: u8;
 
     fn ip(self) -> IpAddr;
 
-    /// Family-specific checks on a manually assigned address.
     fn check_host(self, _prefix_length: u8) -> Result<()> {
         Ok(())
     }
 }
 
-/// A family's `method` as it appears in a `network.configure` payload.
 trait Method: Copy {
-    /// The NetworkManager `method=` value.
     fn keyword(self) -> &'static str;
     fn is_manual(self) -> bool;
-    /// Whether the method obtains routable addresses on its own.
     fn is_dynamic(self) -> bool;
-    /// Whether static DNS servers make sense with this method.
     fn allows_dns(self) -> bool;
 }
 
-/// Where a profile's 802.1X certificate and key paths may point.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CertRoots<'a> {
-    /// The host's certificate store ([`PKI_DIR`]).
     pub pki: &'a Path,
-    /// Where Tetra stores PEM contents, one directory per profile
-    /// ([`super::certs::CERTS_DIR`], inside `pki` except in tests). Each
-    /// directory is pruned to what its own profile names, so a path in it
-    /// is only accepted for that profile.
+    // each dir is pruned to what its own profile names, so a path in it is only ok for that profile
     pub tetra: &'a Path,
-    /// The profile being validated, which names its directory in `tetra`.
     pub profile: &'a str,
 }
 
@@ -96,7 +61,7 @@ impl Family for Ipv4Addr {
     }
 
     fn check_host(self, prefix_length: u8) -> Result<()> {
-        // /31 and /32 have no network or broadcast address (RFC 3021).
+        // /31 and /32 have no network or broadcast address (RFC 3021)
         if prefix_length <= 30 {
             let host_bits = u32::MAX
                 .checked_shr(u32::from(prefix_length))
@@ -166,14 +131,12 @@ impl Method for Ipv6Method {
     }
 }
 
-/// The connection profile name for a request: `name`, or the interface.
 #[must_use]
 pub(super) fn connection_name(request: &NetworkConfigureRequest) -> &str {
     request.name.as_deref().unwrap_or(&request.interface)
 }
 
 impl CertRoots<'_> {
-    /// Whether `real` (a resolved path) is a file this profile may use.
     fn allow(&self, real: &Path) -> bool {
         let under = |root: &Path| fs::canonicalize(root).is_ok_and(|root| real.starts_with(root));
         if under(self.tetra) {
@@ -184,14 +147,8 @@ impl CertRoots<'_> {
     }
 }
 
-/// Validate a `network.configure` request without changing the host.
-/// 802.1X certificate and key paths must be regular files `cert_roots`
-/// allows, and are replaced with their resolved paths (no symlinks, `.` or
-/// `//`), so the keyfile names the very file checked, by the path
-/// [`super::certs::prune`] looks for.
-///
-/// # Errors
-/// Errs with a message naming the offending field.
+// cert and key paths get swapped for their resolved paths (no symlinks, `.` or `//`) so
+// the keyfile names the exact file that was checked, by the path `certs::prune` looks for
 pub(super) fn validate(
     request: &mut NetworkConfigureRequest,
     cert_roots: &CertRoots<'_>,
@@ -215,8 +172,7 @@ pub(super) fn validate(
     Ok(())
 }
 
-/// 1 to `max` letters, digits, `-`, `_` and `.`, not starting with `-` or
-/// `.` nor containing `..`: safe as an argument, file name and keyfile value.
+// safe as an argument, a file name, and a keyfile value
 fn is_plain_name(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.len())
         && value
@@ -242,8 +198,7 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// A string value written to the keyfile: one line, no control characters.
-/// Errors name the field, never the value (it may be a password).
+// errors name the field, never the value (it could be a password)
 fn validate_8021x_value(section: &str, field: &str, value: &str) -> Result<()> {
     ensure!(
         (1..=MAX_8021X_VALUE_LEN).contains(&value.len()) && !value.chars().any(char::is_control),
@@ -252,12 +207,9 @@ fn validate_8021x_value(section: &str, field: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// A certificate or key: PEM contents, or the absolute path of a regular
-/// file `cert_roots` allows. NetworkManager reads it as root, so a path may
-/// not name just any host file (another service's private key, say), nor a
-/// FIFO or device it would block on; symlinks are followed before checking.
-/// Returns the resolved path of a path, `None` for PEM contents. Errors
-/// never show the value (it may be a private key).
+// NetworkManager reads these as root, so a path can't name just any host file (another
+// service's private key, say) or a FIFO or device it would block on. symlinks get
+// resolved before checking. errors never show the value bc it could be a private key
 fn validate_8021x_file(
     section: &str,
     field: &str,
@@ -298,7 +250,6 @@ fn validate_8021x_file(
     Ok(real)
 }
 
-/// `domain_suffix_match`: a DNS name, matched case-insensitively.
 fn validate_domain(section: &str, domain: &str) -> Result<()> {
     let valid = (1..=253).contains(&domain.len())
         && domain.split('.').all(|label| {
@@ -314,9 +265,6 @@ fn validate_domain(section: &str, domain: &str) -> Result<()> {
     Ok(())
 }
 
-/// Validate 802.1X settings; `section` names them in errors. Certificate
-/// and key paths must be files `cert_roots` allows, and are replaced with
-/// their resolved paths ([`validate`]).
 pub(super) fn validate_8021x(
     section: &str,
     wired: &mut Wired8021x,
@@ -345,7 +293,7 @@ pub(super) fn validate_8021x(
     }
     if let Some(domain) = &wired.domain_suffix_match {
         validate_domain(section, domain)?;
-        // Only these methods check the server's certificate.
+        // only these methods check the server's cert
         ensure!(
             matches!(
                 wired.eap,
@@ -359,7 +307,7 @@ pub(super) fn validate_8021x(
         tunneled || (wired.phase2.is_none() && wired.anonymous_identity.is_none()),
         "{section}.phase2 and anonymous_identity are only used with peap and ttls"
     );
-    // Inside PEAP only EAP methods run; pap, chap and mschap are TTLS's.
+    // inside PEAP only EAP methods run, pap/chap/mschap are TTLS's
     ensure!(
         wired.eap != EapMethod::Peap
             || matches!(
@@ -392,8 +340,6 @@ pub(super) fn validate_8021x(
     Ok(())
 }
 
-/// Validate one family's section, returning whether it gives the host a
-/// routable address.
 fn validate_family<M: Method, A: Family>(config: &IpConfig<M, A>) -> Result<bool> {
     let label = A::LABEL;
     let method = config.method.keyword();
@@ -472,7 +418,6 @@ fn validate_family<M: Method, A: Family>(config: &IpConfig<M, A>) -> Result<bool
                 .any(|a| AddressScope::of(a.address.ip()).is_routable())))
 }
 
-/// Whether `address` can be an interface's address or a gateway.
 fn is_unicast(address: IpAddr) -> bool {
     !matches!(
         AddressScope::of(address),
@@ -492,13 +437,11 @@ fn ensure_unique<A: Family>(
     Ok(())
 }
 
-/// Render a validated request into keyfile contents.
 #[must_use]
 pub(super) fn render(request: &NetworkConfigureRequest, uuid: &str) -> String {
     render_keyfile(request, uuid, false)
 }
 
-/// [`render`] with 802.1X passwords replaced, for responses.
 #[must_use]
 pub(super) fn render_redacted(request: &NetworkConfigureRequest, uuid: &str) -> String {
     render_keyfile(request, uuid, true)
@@ -506,7 +449,7 @@ pub(super) fn render_redacted(request: &NetworkConfigureRequest, uuid: &str) -> 
 
 fn render_keyfile(request: &NetworkConfigureRequest, uuid: &str, redact: bool) -> String {
     let mut out = String::new();
-    // Writing to a `String` cannot fail.
+    // writing to a `String` can't fail
     let _ok: std::fmt::Result = (|| {
         render_connection(
             &mut out,
@@ -527,8 +470,6 @@ fn render_keyfile(request: &NetworkConfigureRequest, uuid: &str, redact: bool) -
     out
 }
 
-/// The header and `[connection]` section of a profile `network.<action>`
-/// writes, with the blank line after it.
 pub(super) fn render_connection(
     out: &mut String,
     action: &str,
@@ -547,7 +488,6 @@ pub(super) fn render_connection(
     writeln!(out)
 }
 
-/// The `[ipv4]` and `[ipv6]` sections, which end the profile.
 pub(super) fn render_ip(
     out: &mut String,
     ipv4: &Ipv4Config,
@@ -579,9 +519,8 @@ const fn phase2_keyword(method: Phase2Method) -> &'static str {
     }
 }
 
-/// Escape a string for a keyfile (`GKeyFile`) value: backslashes, and
-/// leading whitespace, which `GKeyFile` would otherwise strip. Control
-/// characters were rejected by validation.
+// leading whitespace has to be escaped bc GKeyFile strips it
+// otherwise. control characters were already rejected by validation
 pub(super) fn keyfile_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut leading = true;
@@ -610,8 +549,7 @@ pub(super) fn render_8021x(out: &mut String, wired: &Wired8021x, redact: bool) -
     if let Some(anonymous) = &wired.anonymous_identity {
         writeln!(out, "anonymous-identity={}", keyfile_value(anonymous))?;
     }
-    // PEM contents have been stored as files by now (see `certs`); only
-    // paths are written.
+    // PEM contents were already stored as files by now (see `certs`), only paths get written
     for (key, value) in [
         ("ca-cert", &wired.ca_cert),
         ("client-cert", &wired.client_cert),
@@ -623,8 +561,8 @@ pub(super) fn render_8021x(out: &mut String, wired: &Wired8021x, redact: bool) -
     }
     if let Some(domain) = &wired.domain_suffix_match {
         writeln!(out, "domain-suffix-match={}", domain.to_ascii_lowercase())?;
-        // Matching a name is only meaningful for a certificate checked
-        // against some CA: without `ca_cert`, the system's.
+        // matching a name only means something for a cert checked
+        // against some CA (without `ca_cert`, the system's)
         if wired.ca_cert.is_none() {
             writeln!(out, "system-ca-certs=true")?;
         }
@@ -632,16 +570,18 @@ pub(super) fn render_8021x(out: &mut String, wired: &Wired8021x, redact: bool) -
     if let Some(password) = &wired.private_key_password {
         writeln!(out, "private-key-password={}", secret(password))?;
     } else if wired.eap == EapMethod::Tls {
-        // An unencrypted key: otherwise NetworkManager asks for its
-        // password and the activation fails (`NM_SETTING_SECRET_FLAG_NOT_REQUIRED`).
-        writeln!(out, "private-key-password-flags=4")?;
+        // unencrypted key. otherwise NetworkManager asks for its password and activation fails
+        writeln!(
+            out,
+            "private-key-password-flags={NM_SETTING_SECRET_FLAG_NOT_REQUIRED}"
+        )?;
     }
     if let Some(password) = &wired.password {
         writeln!(out, "password={}", secret(password))?;
     }
     if matches!(wired.eap, EapMethod::Peap | EapMethod::Ttls) {
         let phase2 = wired.phase2.unwrap_or(Phase2Method::Mschapv2);
-        // TTLS runs EAP inner methods through `phase2-autheap`.
+        // TTLS runs EAP inner methods through `phase2-autheap`
         let key = match (wired.eap, phase2) {
             (EapMethod::Ttls, Phase2Method::Gtc | Phase2Method::Md5) => "phase2-autheap",
             _ => "phase2-auth",
@@ -676,8 +616,6 @@ fn render_family<M: Method, A: Family>(
     Ok(())
 }
 
-/// The `uuid` of an existing keyfile's `[connection]` section, so rewriting
-/// a profile keeps its identity.
 #[must_use]
 pub(super) fn existing_uuid(contents: &[u8]) -> Option<String> {
     let contents = std::str::from_utf8(contents).ok()?;
@@ -704,7 +642,6 @@ fn is_uuid(value: &str) -> bool {
         })
 }
 
-/// A random (version 4) UUID for a new profile.
 #[must_use]
 pub(super) fn new_uuid() -> String {
     let mut bytes = [0_u8; 16];
@@ -734,7 +671,6 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    /// Roots no path is under.
     fn no_roots() -> CertRoots<'static> {
         CertRoots {
             pki: Path::new("/nonexistent"),
@@ -743,7 +679,6 @@ mod tests {
         }
     }
 
-    /// `store` as the host's certificate store.
     fn roots(store: &Path) -> CertRoots<'_> {
         CertRoots {
             pki: store,
@@ -770,8 +705,6 @@ mod tests {
              type=ethernet\ninterface-name={interface}\nautoconnect=true\n\n[ethernet]\n\n"
         )
     }
-
-    // IPv4-only.
 
     #[test]
     fn ipv4_auto_only() {
@@ -823,8 +756,6 @@ mod tests {
         );
     }
 
-    // IPv6-only.
-
     #[test]
     fn ipv6_auto_only() {
         let keyfile = rendered(json!({
@@ -852,7 +783,7 @@ mod tests {
 
     #[test]
     fn ipv6_manual_only_with_link_local_gateway() {
-        // The usual IPv6-only VPS shape: one /64, gateway fe80::1.
+        // the usual IPv6-only VPS shape: one /64, gateway fe80::1
         let keyfile = rendered(json!({
             "interface": "eth0",
             "ipv4": { "method": "disabled" },
@@ -882,8 +813,6 @@ mod tests {
             }
         }));
     }
-
-    // Dual-stack.
 
     #[test]
     fn dual_stack_auto_is_the_default() {
@@ -959,8 +888,6 @@ mod tests {
         }
     }
 
-    // Rejections.
-
     #[test]
     fn rejects_configs_without_a_routable_family() {
         for (v4, v6) in [("disabled", "disabled"), ("disabled", "link-local")] {
@@ -971,7 +898,7 @@ mod tests {
             }));
             assert!(error.contains("routable"), "{error}");
         }
-        // Manual IPv6 with only a link-local address is not routable either.
+        // manual IPv6 with only a link-local address isn't routable either
         let error = rejection(json!({
             "interface": "eth0",
             "ipv4": { "method": "disabled" },
@@ -1089,7 +1016,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_fields_and_legacy_shape() {
-        // The OOBE's earlier single-address shape must not be silently ignored.
+        // the OOBE's older single-address shape must not get silently ignored
         let error = rejection(json!({
             "interface": "eth0",
             "ipv4": { "method": "manual", "address": "192.0.2.10", "prefix_length": 24 }
@@ -1117,9 +1044,6 @@ mod tests {
         }
     }
 
-    // Wired 802.1X.
-
-    /// A certificate store holding `radius-ca.pem`.
     fn store() -> (tempfile::TempDir, String) {
         let store = tempfile::tempdir().unwrap();
         let ca = store.path().join("radius-ca.pem");
@@ -1188,7 +1112,6 @@ mod tests {
             "wired_8021x": { "eap": "ttls", "identity": "bob", "password": "x", "phase2": "pap" }
         }));
         assert!(keyfile.contains("phase2-auth=pap\n"));
-        // EAP inner methods go in `phase2-autheap`, for TTLS.
         let keyfile = rendered(json!({
             "interface": "eth0",
             "wired_8021x": { "eap": "ttls", "identity": "bob", "password": "x", "phase2": "gtc" }
@@ -1231,7 +1154,6 @@ mod tests {
             }
         }));
         assert!(keyfile.contains("domain-suffix-match=radius.example.com\nsystem-ca-certs=true\n"));
-        // With a CA of its own, that CA is the one the server is checked against.
         let keyfile = render(
             &request(json!({
                 "interface": "eth0",
@@ -1289,8 +1211,8 @@ mod tests {
 
     #[test]
     fn stored_certificates_only_serve_their_own_profile() {
-        // Tetra's store, inside the host's, with a file for `eth0` and one
-        // for `eth1`, which pruning `eth1`'s directory would delete.
+        // Tetra's store inside the host's, with a file for `eth0` and
+        // one for `eth1` (which pruning `eth1`'s dir would delete)
         let (store, ca) = store();
         let tetra = store.path().join("tetra");
         for profile in ["eth0", "eth1"] {
@@ -1322,7 +1244,6 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("another profile's directory"), "{error}");
-        // Nor through a symlink, or a file directly in Tetra's store.
         let alias = store.path().join("alias.pem");
         std::os::unix::fs::symlink(tetra.join("eth1/ca-cert.pem"), &alias).unwrap();
         check(&alias).unwrap_err();
@@ -1332,9 +1253,8 @@ mod tests {
 
     #[test]
     fn certificate_paths_are_rendered_as_the_file_checked() {
-        // Pruning keeps only the stored files a keyfile names by their real
-        // path, so `eth0`'s own file reached another way must be rendered
-        // by that path, or pruning would delete it.
+        // pruning only keeps stored files a keyfile names by their real path, so `eth0`'s own
+        // file reached another way has to be rendered by that path or pruning would delete it
         let (store, _) = store();
         let tetra = store.path().join("tetra");
         fs::create_dir_all(tetra.join("eth0")).unwrap();
@@ -1371,19 +1291,19 @@ mod tests {
     #[test]
     fn wired_8021x_rejects_incomplete_or_unsafe_settings() {
         for wired in [
-            // Password methods need a password.
+            // password methods need a password
             json!({ "eap": "peap", "identity": "bob" }),
-            // TLS needs a certificate and key.
+            // TLS needs a cert and key
             json!({ "eap": "tls", "identity": "bob", "client_cert": "/c.pem" }),
             json!({ "eap": "tls", "identity": "bob", "client_cert": "/c.pem", "private_key": "/k", "password": "x" }),
-            // Inner methods only for tunneled EAP.
+            // inner methods only for tunneled EAP
             json!({ "eap": "md5", "identity": "bob", "password": "x", "phase2": "pap" }),
-            // PEAP runs only EAP methods inside.
+            // PEAP only runs EAP methods inside
             json!({ "eap": "peap", "identity": "bob", "password": "x", "phase2": "pap" }),
             json!({ "eap": "peap", "identity": "bob", "password": "x", "phase2": "mschap" }),
-            // Certificates only for TLS.
+            // certs only for TLS
             json!({ "eap": "pwd", "identity": "bob", "password": "x", "client_cert": "/c.pem" }),
-            // Keyfile injection.
+            // keyfile injection
             json!({ "eap": "peap", "identity": "bob\n[connection]\nautoconnect=false", "password": "x" }),
             json!({ "eap": "peap", "identity": "bob", "password": "x\ny=z" }),
             json!({ "eap": "peap", "identity": "bob", "password": "x", "ca_cert": "relative.pem" }),
@@ -1399,7 +1319,6 @@ mod tests {
         ] {
             let error = rejection(json!({ "interface": "eth0", "wired_8021x": wired }));
             assert!(!error.contains("y=z"), "{error}");
-            // Nor any certificate or key contents.
             assert!(
                 !error.contains("no end") && !error.contains("AAAA"),
                 "{error}"

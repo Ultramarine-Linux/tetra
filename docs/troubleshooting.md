@@ -1,14 +1,13 @@
-# Troubleshooting
+# troubleshooting
 
-This guide covers common issues when running, developing, and deploying Tetra.
+common problems running, developing, and deploying Tetra
 
-## Build issues
+## build issues
 
 ### `cargo build` fails with missing OpenSSL / rustls errors
 
-Tetra uses `tokio-tungstenite` with `rustls-tls-native-roots`. Ensure you have
-system CA certificates available and Rust is up to date (edition 2024 is
-required).
+Tetra uses `tokio-tungstenite` with `rustls-tls-native-roots`. make sure you
+have system CA certificates and an up to date Rust (it needs edition 2024)
 
 ```sh
 # On Fedora / Ultramarine. pam-devel and clang-devel are needed to generate
@@ -19,23 +18,23 @@ sudo dnf install openssl-devel pam-devel clang-devel ca-certificates
 rustup update
 ```
 
-### Module not found when building with `--no-default-features`
+### module not found when building with `--no-default-features`
 
-The `settings` module is always compiled, but everything else is feature-gated.
-If you disable defaults, include the features you need explicitly:
+the `settings` module is always compiled, everything else is feature-gated.
+if you turn off defaults, list the features you need explicitly:
 
 ```sh
 cargo build --no-default-features --features recipes,quadlets
 ```
 
-See `Cargo.toml` for the full feature list.
+`Cargo.toml` has the full feature list
 
-## Identity and TLS
+## identity and TLS
 
 ### `agent-connect` fails with TLS certificate verification errors
 
-Check that the transport config points to valid PEM files and that the server CA
-is trusted:
+check that the transport config points at valid PEM files and that the server
+CA is trusted:
 
 ```json
 {
@@ -46,55 +45,55 @@ is trusted:
 }
 ```
 
-Common causes:
-- `control_plane_url` is not `wss://`. Tetra refuses `ws://` and any other
-  scheme, and also refuses a config without all three TLS paths.
-- Files are missing or have incorrect permissions.
-- The `server_ca_path` does not match the CA that signed the server certificate.
-- The hostname in `control_plane_url` does not match the certificate SAN.
+usual suspects:
+- `control_plane_url` isn't `wss://`. Tetra refuses `ws://` and any other
+  scheme, and also refuses a config without all three TLS paths
+- files are missing or have the wrong permissions
+- `server_ca_path` doesn't match the CA that signed the server certificate
+- the hostname in `control_plane_url` doesn't match the certificate SAN
 
-### Leftover files in `/etc/tetra` from the old `tetra enroll`
+### leftover files in `/etc/tetra` from the old `tetra enroll`
 
-Hosts enrolled before outbound enrollment may still have these files from the
-old inbound flow:
+hosts enrolled before outbound enrollment might still have these from the old
+inbound flow:
 
 - `/etc/tetra/enrollment.json`
 - `/etc/tetra/enrollment.env`
 - `/etc/tetra/tetra.key`
 - `/etc/tetra/tetra.crt`
 
-Tetra no longer reads these inbound enrollment files, and the development
-`agent-ws-serve` listener does not use them. The current outbound enrollment
-lives in `/var/lib/tetra/remote`. They can be deleted:
+Tetra doesn't read them anymore and the dev `agent-ws-serve` listener doesn't
+use them either. outbound enrollment lives in `/var/lib/tetra/remote`. just
+delete them:
 
 ```sh
 sudo rm -f /etc/tetra/enrollment.json /etc/tetra/enrollment.env \
   /etc/tetra/tetra.key /etc/tetra/tetra.crt
 ```
 
-Keep `/etc/tetra/tetra.json`, which is the runtime config. A host enrolled the
-old way has no outbound enrollment, so run `tetra enroll` again if it should be
-remotely controlled.
+keep `/etc/tetra/tetra.json`, that's the runtime config. a host enrolled the
+old way has no outbound enrollment, so run `tetra enroll` again if it should
+be remotely controlled
 
 ### `unrecognized subcommand 'agent-ws-serve'`
 
-The TCP listener is development-only and is compiled only with the
-`dev-listener` feature. Build with `cargo build --features dev-listener`.
-Release builds intentionally leave it out; local clients use the Unix socket
-at `/run/tetra/tetra.sock`.
+the TCP listener is dev-only and only compiled with the `dev-listener`
+feature. build with `cargo build --features dev-listener`. release builds
+leave it out on purpose, local clients use the Unix socket at
+`/run/tetra/tetra.sock`
 
 ### `agent-ws-serve` refuses to bind to a non-loopback address
 
-That is intentional: the development listener always refuses non-loopback
-binds, even if a TLS certificate is available. Use `127.0.0.1:7780` (the
-default) or `[::1]:7780`. It is not a remote transport; production clients use
-the Unix socket and outbound remote control uses mTLS WSS.
+that's on purpose. the dev listener always refuses non-loopback binds, even
+if a TLS certificate is available. use `127.0.0.1:7780` (the default) or
+`[::1]:7780`. it's not a remote transport: production clients use the Unix
+socket and outbound remote control uses mTLS WSS
 
-### Host identity is not generated
+### host identity is not generated
 
-The host Ed25519 identity is auto-generated on first start and persisted under
+the host Ed25519 identity is generated on first start and stored under
 `/var/lib/tetra/identity` by default. Tetra runs as root and keeps
-`/var/lib/tetra` root-only (`0700`); ensure the directory is writable by root:
+`/var/lib/tetra` root-only (`0700`), so make sure root can write to it:
 
 ```sh
 sudo mkdir -p /var/lib/tetra/identity
@@ -103,54 +102,53 @@ sudo chmod 0700 /var/lib/tetra
 ```
 
 `--identity-dir` (on `agent-serve` and `agent-ws-serve`) overrides the default
-path. The `TETRA_IDENTITY_DIR` environment variable is not read.
+path. the `TETRA_IDENTITY_DIR` env var is NOT read
 
-## Development TCP listener
+## development TCP listener
 
-These notes apply only to `agent-ws-serve` built with `--features
-dev-listener`. It runs the same session protocol and `AuthService` as the Unix
-socket, including per-request authorization.
+this only applies to `agent-ws-serve` built with `--features dev-listener`.
+it runs the same session protocol and `AuthService` as the Unix socket,
+per-request authorization included
 
-### A connection is treated as the wrong client
+### a connection is treated as the wrong client
 
-TCP has no peer credentials, so the `--client` option is applied to every
-connection. It accepts `dashboard` or `oobe`, and defaults to `dashboard`.
-Restart with `--client oobe` to exercise the OOBE flow. This is not an
-identity check: any local process that reaches the port gets the configured
-client identity, which is why the listener must remain loopback-only and
-unshipped.
+TCP has no peer credentials, so `--client` applies to every connection. it
+takes `dashboard` or `oobe` and defaults to `dashboard`. restart with
+`--client oobe` to test the OOBE flow. this isn't an identity check: any
+local process that reaches the port gets the configured client identity,
+which is why the listener has to stay loopback-only and unshipped
 
 ### `auth.password` fails on the development listener
 
-The development listener uses the same PAM service as `agent-serve` (by
-default `ultramarine-dashboard`), account eligibility rules, rate limits,
-TOTP/passkey setup, and session state. Configure the host's PAM stack and run
-Tetra with the same privileges and state directory as the daemon. Successful
-login returns a Tetra session token; send that token on every later request.
+the dev listener uses the same PAM service as `agent-serve` (default
+`ultramarine-dashboard`), account eligibility rules, rate limits,
+TOTP/passkey setup, and session state. set up the host's PAM stack and run
+Tetra with the same privileges and state directory as the daemon. a
+successful login returns a Tetra session token, send it on every later request
 
-## Recipe rendering
+## recipe rendering
 
 ### `render` fails with "failed to read `<templates-dir>/...`"
 
-Template paths in the recipe are relative to `--templates-dir`, and every
-resource's template is read up front, even one whose `condition` is false.
-Symlinks below the templates directory are not followed. Verify that the
-template file exists under that directory:
+template paths in the recipe are relative to `--templates-dir`, and every
+resource's template gets read up front, even one whose `condition` is false.
+symlinks below the templates directory aren't followed. check that the
+template file actually exists under that directory:
 
 ```sh
 ls "${TEMPLATES_DIR}/containers/my-app.container.tera"
 ```
 
-### Rendered filenames contain literal `{{ ... }}`
+### rendered filenames contain literal `{{ ... }}`
 
-Filename fields are rendered through Tera. If you see raw template syntax in the
-output, the parameter key is missing from the context. Ensure:
-- The parameter is declared in `parameters`.
-- A value, default, or `generate` strategy is provided.
+filename fields go through Tera. if you see raw template syntax in the output,
+the parameter key is missing from the context. make sure:
+- the parameter is declared in `parameters`
+- it has a value, default, or `generate` strategy
 
 ### `choice` parameter fails validation
 
-A `choice` parameter must define at least one option:
+a `choice` parameter needs at least one option:
 
 ```yaml
 parameters:
@@ -161,16 +159,16 @@ parameters:
       - http
 ```
 
-### Recipe validation rejects duplicate keys
+### recipe validation rejects duplicate keys
 
-Parameter `key` values must be unique within a recipe. Check for accidental
-duplicates, including parameters that differ only in `label`.
+parameter `key` values have to be unique within a recipe. look for accidental
+duplicates, including parameters that only differ in `label`
 
 ## SELinux
 
-### Files created by Tetra are not labeled correctly
+### files created by Tetra are not labeled correctly
 
-Modules that manage paths accept a shared `selinux` payload. Ensure the
+modules that manage paths take a shared `selinux` payload. make sure the
 controller includes it when calling actions that create or modify files:
 
 ```json
@@ -189,59 +187,58 @@ controller includes it when calling actions that create or modify files:
 }
 ```
 
-If `selinux` is omitted, the module will not relabel paths automatically. You
-can run `restorecon` manually afterward.
+without `selinux` the module won't relabel paths. you can run `restorecon`
+by hand afterward
 
 ### `semanage` is not available
 
-The `selinux` module depends on `policycoreutils-python-utils` (or the
-platform-equivalent package providing `semanage` and `restorecon`).
+the `selinux` module needs `policycoreutils-python-utils` (or whatever your
+platform calls the package that provides `semanage` and `restorecon`)
 
 ```sh
 sudo dnf install policycoreutils-python-utils
 ```
 
-## Queue and backpressure
+## queue and backpressure
 
-### Dashboard receives `queue_full`
+### dashboard receives `queue_full`
 
-The bounded dispatch queue has a default capacity of 64 commands, and runs
-them one at a time. If the host is processing a slow mutation (e.g. an image
-pull during `systemctl start`), new commands are rejected until space frees
-up. The local socket answers `queue_full`; the outbound WSS session sends an
-`error` frame (`Tetra command queue is full; retry after backoff`).
+the bounded dispatch queue holds 64 commands by default and runs them one at a
+time. if the host is busy with a slow mutation (like an image pull during
+`systemctl start`), new commands get rejected until there's room. the local
+socket answers `queue_full` and the outbound WSS session sends an `error`
+frame (`Tetra command queue is full; retry after backoff`)
 
-Recommended responses:
-- Retry with exponential backoff.
-- Avoid flooding the agent with parallel mutating requests; the queue
-  intentionally serializes host mutations.
+what to do:
+- retry with exponential backoff
+- don't flood the agent with parallel mutating requests. the queue serializes
+  host mutations on purpose
 
-### An action fails after 15 minutes with "failed to run"
+### an action fails after 15 minutes with "failed to run"
 
-Every host command a module runs is killed, with its process group, after 15
-minutes (`COMMAND_TIMEOUT`), so a hung `systemctl`, `podman` or `virsh` cannot
-block the queue forever. Check the unit or tool on the host
-(`systemctl status`, `journalctl -u`) and retry.
+every host command a module runs gets killed (with its process group) after
+15 minutes (`COMMAND_TIMEOUT`), so a hung `systemctl`, `podman` or `virsh`
+can't block the queue forever. check the unit or tool on the host
+(`systemctl status`, `journalctl -u`) and retry
 
-### Commands time out but still execute
+### commands time out but still execute
 
-The queue worker sends the response through a oneshot channel. If the caller
-times out or disconnects before receiving the response, the command still ran.
-Use command IDs for idempotency and reconciliation rather than relying solely on
- the transport response.
+the queue worker sends the response through a oneshot channel. if the caller
+times out or disconnects before getting the response, the command still ran.
+use command IDs for idempotency and reconciliation instead of trusting only
+the transport response
 
-## Network changes
+## network changes
 
-### A network change was rolled back, or `network.confirm` fails
+### a network change was rolled back, or `network.confirm` fails
 
-A `network.configure` or `network.connect_wifi` change that cut the host off
+a `network.configure` or `network.connect_wifi` change that cut the host off
 needs `network.confirm` within 60 seconds (see `network` in
 [agent-protocol.md](agent-protocol.md)). Tetra arms that rollback as a
 NetworkManager checkpoint, so NetworkManager rolls back even if Tetra is
-stopped or restarting. `confirm` fails with "already rolled back" when it
-arrives after that; `network.pending` (which survives Tetra restarts) shows
-the token and the seconds left. To see checkpoints and the record Tetra
-keeps:
+stopped or restarting. `confirm` fails with "already rolled back" if it shows
+up after that. `network.pending` (which survives Tetra restarts) shows the
+token and the seconds left. to see checkpoints and the record Tetra keeps:
 
 ```sh
 busctl --json=short get-property org.freedesktop.NetworkManager \
@@ -250,9 +247,8 @@ sudo cat /var/lib/tetra/network/pending.json
 journalctl -u NetworkManager | grep -i checkpoint
 ```
 
-To keep a change by hand (for instance with Tetra down), destroy the
-checkpoint and remove the record, or Tetra rolls the change back when it
-starts:
+to keep a change by hand (say, with Tetra down), destroy the checkpoint and
+remove the record, otherwise Tetra rolls the change back when it starts:
 
 ```sh
 sudo busctl call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
@@ -262,60 +258,58 @@ sudo rm /var/lib/tetra/network/pending.json
 
 ### "no NetworkManager checkpoint" in the journal
 
-Tetra could not create a checkpoint: NetworkManager's D-Bus API is
+Tetra couldn't create a checkpoint. either NetworkManager's D-Bus API is
 unreachable (`busctl` missing, D-Bus down) or too old, or another checkpoint
 (Cockpit's, or a stale one) already covers the device, which NetworkManager
-refuses. Tetra then rolls back by itself, which a Tetra restart inside the
-window delays until Tetra is back. List checkpoints as above; one left by
-another tool rolls back or expires on its own.
+refuses. Tetra then rolls back by itself, and a Tetra restart inside the
+window delays that until Tetra is back. list checkpoints like above. one left
+by another tool rolls back or expires on its own
 
-## Web shell
+## web shell
 
 ### `shell.open` fails with `internal`, or the terminal closes right away
 
-The journal of `tetra.service` has the reason (`failed to start a web
-shell`), and the shell's own unit has the rest:
+the `tetra.service` journal has the reason (`failed to start a web shell`)
+and the shell's own unit has the rest:
 
 ```sh
 journalctl -u tetra.service -g "web shell"
 journalctl -t systemd -g tetra-shell     # or: journalctl -u 'tetra-shell-*'
 ```
 
-- `/etc/pam.d/tetra-shell` is missing: PAM then falls back to
-  `/etc/pam.d/other`, which denies, and the unit fails with "PAM failed".
-  Install `pam/tetra-shell` there, or point `agent-serve
-  --shell-pam-service` (`TETRA_SHELL_PAM_SERVICE`) at another service such
-  as `login`.
+- `/etc/pam.d/tetra-shell` is missing: PAM falls back to `/etc/pam.d/other`,
+  which denies, and the unit fails with "PAM failed". install
+  `pam/tetra-shell` there, or point `agent-serve --shell-pam-service`
+  (`TETRA_SHELL_PAM_SERVICE`) at another service like `login`
 - `/run/nologin` exists (during boot or shutdown): `pam_nologin` refuses
-  every user but root, and web shells are never root's.
-- The account's login shell is not an absolute path, or the account may no
-  longer log in (locked, expired): Tetra refuses before starting anything.
+  everyone but root, and web shells are never root's
+- the account's login shell isn't an absolute path, or the account can't log
+  in anymore (locked, expired): Tetra refuses before starting anything
 
-Shells that are running show up as `tetra-shell-<uid>-<random>.service`
+running shells show up as `tetra-shell-<uid>-<random>.service`
 (`systemctl list-units 'tetra-shell-*'`) and as logind sessions
 (`loginctl`). `systemctl stop` on the unit ends one. Tetra stops a shell's
-unit whenever the shell ends, and at startup stops the `tetra-shell-*`
-units a previous run left (journal: `stopping … leftover web shell
-unit(s)`).
+unit whenever the shell ends, and on startup stops any `tetra-shell-*` units
+a previous run left behind (journal: `stopping … leftover web shell unit(s)`)
 
-## Logging and debugging
+## logging and debugging
 
-### Where Tetra logs
+### where Tetra logs
 
-Tetra writes its messages to stderr, which systemd sends to the journal:
+Tetra writes to stderr, which systemd sends to the journal:
 
 ```sh
 journalctl -u tetra.service
 ```
 
-There is no log level to raise; `RUST_LOG` is not read. Module actions,
-access changes and grant changes are also in the action log
-(`admin.actions`, or `/var/lib/tetra/audit/actions.jsonl`).
+there's no log level to raise, `RUST_LOG` isn't read. module actions, access
+changes and grant changes are also in the action log (`admin.actions`, or
+`/var/lib/tetra/audit/actions.jsonl`)
 
-### Dry-run before applying mutations
+### dry-run before applying mutations
 
-Most module actions support `dry_run: true`. Use it to preview changes without
-modifying host state:
+most module actions support `dry_run: true`. use it to preview changes without
+touching host state:
 
 ```json
 {
@@ -332,23 +326,23 @@ modifying host state:
 }
 ```
 
-### One-shot local dispatch
+### one-shot local dispatch
 
-The `agent-dispatch` CLI is the fastest way to test a module in isolation:
+`agent-dispatch` is the fastest way to test a module by itself:
 
 ```sh
 echo '{"id":"cmd-1","module":"settings","action":"get_system","payload":{}}' \
   | cargo run -- agent-dispatch
 ```
 
-Or write the command to a file:
+or put the command in a file:
 
 ```sh
 cargo run -- agent-dispatch examples/settings.command.json
 ```
 
-## Getting more help
+## getting more help
 
-- Review the [agent protocol reference](agent-protocol.md) for frame shapes and action contracts.
-- Review the [architecture overview](architecture.md) for how components interact.
-- Check `examples/` for sample command envelopes and transport configs.
+- the [agent protocol reference](agent-protocol.md) has frame shapes and action contracts
+- the [architecture overview](architecture.md) covers how the pieces fit together
+- `examples/` has sample command envelopes and transport configs

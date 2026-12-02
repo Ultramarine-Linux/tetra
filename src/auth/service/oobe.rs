@@ -1,5 +1,3 @@
-//! Setup and the handoff to the dashboard: `setup.*`.
-
 use itertools::Itertools;
 use serde_json::json;
 
@@ -20,22 +18,14 @@ use super::{
     json_value, require_client, session_json,
 };
 
-/// The setup-code throttle bucket shared by every `remote_addr` that is not
-/// an IP address.
 const UNPARSEABLE_ADDRESS: &str = "unparseable";
-/// Transient unit that finishes the handoff.
 const HANDOFF_UNIT: &str = "tetra-setup-handoff";
 
-/// How the setup handoff went: `setup.complete`'s `handoff`. Failures do
-/// not undo setup completion.
 #[derive(Debug, Clone, Serialize)]
 pub struct Handoff {
-    /// The dashboard's start job was queued (`systemctl --no-block start`).
     pub dashboard_started: bool,
     pub dashboard_error: Option<String>,
-    /// The transient timer that stops the OOBE was started.
     pub oobe_stop_scheduled: bool,
-    /// Why the OOBE could not be stopped, or its stop scheduled.
     pub oobe_error: Option<String>,
 }
 
@@ -43,15 +33,11 @@ pub struct Handoff {
 #[serde(deny_unknown_fields)]
 pub(super) struct RedeemParams {
     code: String,
-    /// The browser's address as the OOBE saw it, for logs and the
-    /// per-address throttle.
     #[serde(default)]
     remote_addr: Option<String>,
 }
 
 impl AuthService {
-    // --- Setup -----------------------------------------------------------
-
     pub(super) fn admin_exists(&self) -> Result<bool> {
         let candidates = self.inner.accounts.local_accounts()?.into_iter();
         for local in candidates.filter(|local| self.inner.policy.check_local(local).is_ok()) {
@@ -67,8 +53,8 @@ impl AuthService {
 
     pub(super) fn setup_status(&self, client: ClientKind, token: Option<&str>) -> ApiResult {
         let mut status = json_value(&self.hello_facts());
-        // Callers allowed to drive setup also learn whether an administrator
-        // already exists, so the OOBE can skip creating one.
+        // callers allowed to drive setup also learn whether an admin already
+        // exists, so the OOBE can skip making one
         if let Some(token) = token {
             let caller = self.authenticate(client, Some(token))?;
             if caller.require_setup_or_admin().is_ok() {
@@ -80,7 +66,7 @@ impl AuthService {
 
     pub(super) fn setup_redeem(&self, client: ClientKind, p: &RedeemParams) -> ApiResult {
         require_client(client, ClientKind::Oobe)?;
-        // Logged with every attempt; escaped, as the OOBE passes it through.
+        // escaped bc the OOBE just passes it through and it ends up in the logs
         let from = p.remote_addr.as_deref().map_or_else(
             || "an unknown address".to_owned(),
             |addr| {
@@ -91,20 +77,20 @@ impl AuthService {
                     .to_string()
             },
         );
-        // The per-address throttle only applies when the OOBE says who is
-        // asking; otherwise every browser would share one bucket. Addresses
-        // are grouped like login ceremonies (any port, IPv6 by /64), and
-        // text that is not an address shares one bucket, so it can neither
-        // dodge the throttle nor fill its table.
+        // the per-address throttle only applies when the OOBE says who's
+        // asking, otherwise every browser would share one bucket. addresses
+        // are grouped like login ceremonies (any port, IPv6 by /64), and text
+        // that isn't an address shares one bucket so it can't dodge the
+        // throttle or fill its table
         let throttle_key = p.remote_addr.as_deref().map(|addr| {
             pending::source_owner(Some(addr)).unwrap_or_else(|| UNPARSEABLE_ADDRESS.to_owned())
         });
         let now = self.now();
-        // Unsealed before taking the throttle lock: the first use runs
-        // `systemd-creds` (the TPM), which must not stall other addresses.
+        // unsealed before taking the throttle lock bc the first use runs
+        // `systemd-creds` (the TPM) and that shouldn't stall other addresses
         let key = self.key()?;
-        // Held until the outcome is recorded, so concurrent attempts from one
-        // address are checked one after another.
+        // held until the outcome is recorded so concurrent attempts from one
+        // address get checked one after another
         let mut throttle = self.inner.redeem_throttle.lock();
         if let Some(key) = &throttle_key
             && let Err(retry_after) = throttle.check(key, now)
@@ -163,17 +149,16 @@ impl AuthService {
         }))
     }
 
-    /// Write the setup marker, then hand over to the dashboard: start it,
-    /// and stop the OOBE [`HANDOFF_SECONDS`] later from a transient timer,
-    /// so this response (with the dashboard's URL) reaches the OOBE first.
+    // the OOBE gets stopped `HANDOFF_SECONDS` later from a transient timer so
+    // this response (with the dashboard's URL) reaches it first
     pub(super) fn setup_complete(&self, caller: &Caller) -> ApiResult {
         caller.require_setup_or_admin()?;
         let by = caller.user().ok().map(|(_, name)| name.to_owned());
         self.finish_setup(by.as_deref())?;
-        // Setup is complete now, so the handoff must run whatever happens
-        // here. A failure only leaves setup sessions in the session file:
-        // they stop working anyway, as `authenticate` refuses them once
-        // the completion marker exists.
+        // setup is complete now, so the handoff has to run no matter what
+        // happens here. a failure only leaves setup sessions in the session
+        // file, and those stop working anyway since `authenticate` refuses
+        // them once the completion marker exists
         if let Err(error) = self
             .inner
             .sessions
@@ -190,19 +175,15 @@ impl AuthService {
         }))
     }
 
-    /// The dashboard's URL from the access configuration, if there is one.
     fn dashboard_url(&self) -> Option<String> {
         self.access()?.origin_string().ok()
     }
 
-    /// Start the dashboard and stop the OOBE: after [`HANDOFF_SECONDS`]
-    /// through a transient timer when `delayed`, right away otherwise.
-    /// Failures are reported, not returned: setup is already complete.
-    ///
-    /// The dashboard is started with `--no-block`: the first start of its
-    /// Quadlet may pull the image, which can take minutes.
     fn start_handoff(&self, delayed: bool) -> Handoff {
         let host = &self.inner.host;
+        // `--no-block` bc the first start of its Quadlet may pull the image,
+        // which can take minutes. failures get reported, not returned, since
+        // setup is already complete
         let dashboard_error = error_text(host.systemctl(&["--no-block", "start", DASHBOARD_UNIT]));
         if let Some(error) = &dashboard_error {
             eprintln!("setup handoff: failed to start the dashboard: {error}");
@@ -223,8 +204,6 @@ impl AuthService {
         }
     }
 
-    /// Run `tetra setup finish-handoff` from a transient timer in
-    /// [`HANDOFF_SECONDS`], with this service's state and Caddy directories.
     fn schedule_finish_handoff(&self) -> Result<()> {
         let config = &self.inner.config;
         let on_active = format!("--on-active={HANDOFF_SECONDS}");
@@ -250,24 +229,17 @@ impl AuthService {
         )
     }
 
-    /// The end of the handoff, run by the transient timer
-    /// (`tetra setup finish-handoff`): stop and disable the OOBE and the
-    /// setup-code unit (either may not be installed), and then remove the
-    /// OOBE's Caddy site. The site is what [`Self::resume_handoff`] retries
-    /// on, so it stays when stopping a unit failed.
-    ///
-    /// # Errors
-    /// Fails before setup has completed, or when a step fails (the other
-    /// unit is still stopped).
+    // the OOBE's Caddy site is what `resume_handoff` retries on, so it only
+    // gets removed once both units are stopped
     pub fn finish_handoff(&self) -> Result<Value> {
         ensure!(
             self.inner.setup.is_complete(),
             "setup has not completed; the OOBE is still needed"
         );
         let mut errors = Vec::new();
-        // One unit at a time: systemctl refuses a whole call naming a unit
-        // that is not installed, and a host without one still needs the
-        // other stopped.
+        // one unit at a time bc systemctl refuses the whole call if any unit
+        // isn't installed, and a host without one still needs the other
+        // stopped
         for unit in [OOBE_UNIT, SETUP_CODE_UNIT] {
             match error_text(self.inner.host.systemctl(&["disable", "--now", unit])) {
                 Some(error) if is_missing_unit(&error) => {
@@ -289,10 +261,9 @@ impl AuthService {
         Ok(json!({ "oobe_stopped": true, "setup_site_removed": site_removed }))
     }
 
-    /// Run at startup: finish a handoff that setup completed but its timer
-    /// did not (a transient timer does not survive a reboot, and starting it
-    /// may have failed), which the OOBE's Caddy site still being there shows.
-    /// Failures are logged.
+    // finishes a handoff whose timer didn't (transient timers don't survive a
+    // reboot, and starting one may have failed). the OOBE's Caddy site still
+    // being there is how we know
     #[cfg_attr(not(feature = "reverse-proxy"), allow(clippy::missing_const_for_fn))]
     pub fn resume_handoff(&self) {
         #[cfg(feature = "reverse-proxy")]
@@ -310,7 +281,6 @@ impl AuthService {
         }
     }
 
-    /// Write the setup marker once an eligible administrator exists.
     fn finish_setup(&self, by: Option<&str>) -> Result<(), ApiError> {
         if self.inner.setup.is_complete() {
             return Err(ApiError::new(
@@ -334,29 +304,18 @@ impl AuthService {
         Ok(())
     }
 
-    /// Complete setup from the root console (`tetra setup complete`), with the
-    /// same checks as the `setup.complete` operation. Setup sessions held by a
-    /// running daemon stop working on their next request, because every
-    /// request re-checks the completion marker; this process does not rewrite
-    /// the daemon's session file.
-    ///
-    /// # Errors
-    /// Fails when setup has already completed, no eligible administrator
-    /// exists, or the marker cannot be written.
+    // setup sessions held by a running daemon stop working on their next
+    // request (every request re-checks the completion marker), so this
+    // process doesn't touch the daemon's session file
     pub fn complete_setup_from_console(&self) -> Result<Handoff> {
         self.finish_setup(Some("console"))
             .map_err(|error| anyhow::anyhow!(error.message))?;
         Ok(self.start_handoff(false))
     }
 
-    /// Generate (if needed) and publish the setup code for the console, and
-    /// write the OOBE's Caddy site. Returns `None` once setup has completed;
-    /// the site is then left alone, as it marks an unfinished handoff
-    /// ([`Self::finish_handoff`] removes it).
-    ///
-    /// # Errors
-    /// Fails when the code cannot be stored or published. A Caddy failure is
-    /// only logged: the console must still show the code.
+    // once setup is done the OOBE's site is left alone, since it marks an
+    // unfinished handoff (`finish_handoff` removes it). a Caddy failure only
+    // gets logged bc the console still has to show the code
     pub fn publish_setup_code(&self) -> Result<Option<String>> {
         let key = self.key()?;
         let code = self.inner.setup.ensure_code(&key, self.now())?;
@@ -364,7 +323,7 @@ impl AuthService {
             Some(code) => self.inner.setup.publish(code)?,
             None => self.inner.setup.unpublish()?,
         }
-        // `--no-block`: at boot this runs before Caddy starts.
+        // `--no-block` bc at boot this runs before Caddy starts
         #[cfg(feature = "reverse-proxy")]
         if code.is_some()
             && let Err(error) = self.sync_setup_site(true, true)
@@ -374,9 +333,6 @@ impl AuthService {
         Ok(code)
     }
 
-    /// Write (during setup) or remove (after it) the OOBE's Caddy site and
-    /// reload Caddy if it changed, without waiting for the reload when
-    /// `no_block`. Returns whether the site changed.
     #[cfg(feature = "reverse-proxy")]
     fn sync_setup_site(&self, setup: bool, no_block: bool) -> Result<bool> {
         use crate::agent::modules::reverse_proxy::{remove_setup_site, write_setup_site};
@@ -395,9 +351,8 @@ impl AuthService {
         Ok(changed)
     }
 
-    /// SHA-256 fingerprint of Caddy's internal CA root, as `AA:BB:...`, for
-    /// the console to show next to the OOBE's address. `None` until Caddy has
-    /// created its CA (on its first start with a `tls internal` site).
+    // `None` until Caddy has created its CA (first start with a `tls internal`
+    // site)
     #[must_use]
     pub fn internal_ca_fingerprint(&self) -> Option<String> {
         use rustls::pki_types::{CertificateDer, pem::PemObject as _};
@@ -407,15 +362,12 @@ impl AuthService {
     }
 }
 
-/// Whether a failed `systemctl` call's error says the unit is not installed
-/// ("Unit file … does not exist", "Unit … not found", "Unit … not loaded").
 fn is_missing_unit(error: &str) -> bool {
     ["does not exist", "not found", "not loaded"]
         .iter()
         .any(|phrase| error.contains(phrase))
 }
 
-/// `AA:BB:...` SHA-256 fingerprint of a DER certificate.
 fn fingerprint(der: &[u8]) -> String {
     use sha2::{Digest as _, Sha256};
     Sha256::digest(der)

@@ -1,20 +1,3 @@
-//! libvirt virtual machine inspection and lifecycle via `virsh`.
-//!
-//! This module wraps the `virsh` CLI for domain (VM) management plus
-//! `journalctl` for the `libvirtd` service log. Read actions (`list`,
-//! `status`, `logs`) run unconditionally; lifecycle actions (`start`, `stop`,
-//! `restart`, `create`, `delete`) honor the shared `dry_run` flag.
-//!
-//! A couple of protocol-to-CLI mappings are non-obvious:
-//! - `stop` maps to `virsh shutdown` (graceful guest shutdown), and `restart`
-//!   maps to `virsh reboot`, rather than hard power operations.
-//! - `create` maps to `virsh define`, which registers a *persistent* domain
-//!   from an XML file. We avoid `virsh create` because that builds a transient
-//!   domain that disappears on shutdown.
-//!
-//! `list` and `status` additionally parse virsh's text output into stable
-//! `domains` / `domain` JSON fields so callers do not have to.
-
 use serde_json::json;
 
 use crate::agent::host_command::HostCommand;
@@ -24,8 +7,6 @@ use crate::types::NamedPayload;
 use crate::types::{VirtualMachineCreateRequest, VirtualMachineLogsRequest};
 use crate::{actions, module_impl};
 
-/// Marker type for the `virtual_machines` module. Stateless; all behavior lives
-/// in the [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct VirtualMachinesModule;
 
@@ -52,8 +33,6 @@ const INFO: ModuleInfo = ModuleInfo {
 module_impl!(VirtualMachinesModule, INFO, Action);
 
 actions!(Action [payload user action] => {
-    // `list --all` includes powered-off domains, not just running ones.
-    // `list` is a read and therefore never dry-run.
     List => {
         let result = HostCommand::new("virsh")
             .args(["list", "--all"])
@@ -68,8 +47,6 @@ actions!(Action [payload user action] => {
             .run()?;
         Ok(result.into_json_with("domain", parse_virsh_dominfo))
     },
-    // Logs come from the libvirtd unit journal, not `virsh`, since
-    // virsh itself does not expose host-side daemon logs.
     Logs: VirtualMachineLogsRequest => {
         Ok(HostCommand::new("journalctl")
             .args([
@@ -85,21 +62,16 @@ actions!(Action [payload user action] => {
     },
     Start: NamedPayload => domain_verb(action, user, "start", &payload),
 
-    // `stop` uses `shutdown` for a graceful guest-initiated shutdown
-    // rather than `destroy` (hard power-off).
     Stop: NamedPayload => domain_verb(action, user, "shutdown", &payload),
-    // `restart` uses `reboot`, the guest-graceful equivalent.
     Restart: NamedPayload => domain_verb(action, user, "reboot", &payload),
-    // `create` maps to `define`: register a persistent domain from the
-    // given XML file. See the module docs for why we avoid `virsh create`.
+    // `define`, not `create`, bc `virsh create` makes a transient domain that vanishes on shutdown
     Create: VirtualMachineCreateRequest  => Ok(HostCommand::new("virsh")
         .args(["define", positional("xml_path", &payload.xml_path)?])
         .for_action(&INFO, action, user)
         .dry_run(payload.dry_run)
         .run()?
         .into_json()),
-    // `delete` maps to `undefine`: remove the domain registration. It
-    // does not delete disk images by default.
+    // undefine leaves the disk images alone
     Delete: NamedPayload => domain_verb(action, user, "undefine", &payload),
 });
 
@@ -117,14 +89,6 @@ fn domain_verb(
         .into_json())
 }
 
-/// Parses `virsh list --all` output into domain objects.
-///
-/// The table has a header row, a `---` separator, then one row per domain in
-/// the form `Id Name State`. `skip_while` + `skip(1)` jumps past the separator;
-/// from there each row's first two whitespace fields are id and name, and the
-/// remaining fields (state can be multiple words, e.g. "shut off") are rejoined
-/// as the state. An id of `-` means the domain is not running, so we emit `null`
-/// for `id` in that case to keep the field typed as a number-or-null for callers.
 fn parse_virsh_list(stdout: &str) -> Vec<Value> {
     stdout
         .lines()
@@ -147,13 +111,6 @@ fn parse_virsh_list(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Parses `virsh dominfo` output into a flat JSON object.
-///
-/// `dominfo` emits `Key: Value` lines (e.g. `Name: vm1`, `CPU(s): 2`). We
-/// lower-case keys and replace spaces with underscores so `CPU(s)` becomes
-/// `cpu(s)`, giving callers stable, case-insensitive field names without having
-/// to know virsh's exact capitalization. Lines without a colon (blank lines,
-/// section headers) are skipped.
 fn parse_virsh_dominfo(stdout: &str) -> Value {
     let mut object = serde_json::Map::new();
     for line in stdout.lines() {

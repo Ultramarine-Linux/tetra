@@ -1,10 +1,3 @@
-//! Runtime gate for the outbound control-plane connection (`remote.enabled`).
-//!
-//! The desired connection lives in a [`watch`] channel: `None` means remote
-//! control is off. [`supervise`] runs the connection only while the channel
-//! holds `Some`, and drops it (closing the socket) as soon as the value
-//! changes, so disabling remote control at runtime cuts any live session.
-
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -21,9 +14,6 @@ use super::{
 };
 use crate::{auth::audit::AuditLog, enrollment::store::Enrollment};
 
-/// Run the outbound connection whenever `settings` holds one, sharing `queue`
-/// with the local transports and recording remote actions in `audit`. Returns
-/// when the sender is dropped.
 pub async fn supervise(
     settings: watch::Receiver<Option<WebSocketAgentConfig>>,
     queue: DispatchQueue,
@@ -35,7 +25,6 @@ pub async fn supervise(
     .await;
 }
 
-/// [`supervise`] with the connection future supplied by the caller.
 async fn supervise_with<T, F, Fut>(mut settings: watch::Receiver<Option<T>>, mut connect: F)
 where
     T: Clone + Send + Sync,
@@ -51,7 +40,7 @@ where
                     Ok(()) => eprintln!("remote control session ended"),
                     Err(error) => eprintln!("remote control session failed: {error:?}"),
                 },
-                // Dropping the connection future closes the socket.
+                // dropping the connection future closes the socket
                 _ = settings.changed() => {
                     eprintln!("remote control settings changed; dropping the current session");
                     continue;
@@ -66,12 +55,8 @@ where
     }
 }
 
-/// Re-read the runtime config on every `SIGHUP` and publish the connection it
-/// describes. Publishes only when the result differs, so a reload that leaves
-/// the remote settings alone keeps the live session.
-///
-/// The caller must install `hangup` before slow startup work, so an early signal is buffered rather
-/// than terminating the process.
+// the caller has to install hangup before slow startup work so an early
+// SIGHUP gets buffered instead of killing the process
 pub async fn reload_on_hangup<F>(
     hangup: Signal,
     path: PathBuf,
@@ -110,11 +95,6 @@ async fn reload_on_events<F>(
     }
 }
 
-/// The connection the daemon should run.
-///
-/// Built from `config` and the enrollment in `enrollment_dir`; a remote
-/// section that is enabled but incomplete, or an unreadable enrollment, is
-/// logged and treated as disabled.
 #[must_use]
 pub fn connection_from(
     config: &RuntimeConfig,
@@ -170,7 +150,6 @@ mod tests {
             "host-01"
         );
 
-        // An unchanged reload does not disrupt the connection.
         reload_on_events(path.clone(), sender.clone(), select, stream::iter([(), ()])).await;
         assert!(!settings.has_changed().unwrap());
 
@@ -187,7 +166,6 @@ mod tests {
         assert!(settings.borrow().is_none());
     }
 
-    /// A fake connection that stays open until dropped, reporting when it is.
     struct Connection {
         dropped: Option<oneshot::Sender<()>>,
     }
@@ -202,8 +180,6 @@ mod tests {
 
     type Opened = tokio::sync::mpsc::UnboundedSender<(u32, oneshot::Receiver<()>)>;
 
-    /// Each call opens a fake connection that stays up until its future is
-    /// dropped.
     fn fake_connect(opened: Opened) -> impl FnMut(u32) -> BoxFuture<'static, Result<()>> {
         move |id| {
             let (dropped, on_drop) = oneshot::channel();
@@ -243,7 +219,6 @@ mod tests {
         let (sender, settings) = watch::channel(None);
         let task = tokio::spawn(supervise_with(settings, fake_connect(opened)));
 
-        // Off -> on: a session opens.
         sender.send(Some(1)).unwrap();
         let (id, dropped) = timeout(Duration::from_secs(1), connections.recv())
             .await
@@ -251,7 +226,6 @@ mod tests {
             .unwrap();
         assert_eq!(id, 1);
 
-        // On -> off: the live session is dropped and nothing reconnects.
         sender.send(None).unwrap();
         timeout(Duration::from_secs(1), dropped)
             .await
@@ -260,7 +234,6 @@ mod tests {
         tokio::task::yield_now().await;
         connections.try_recv().unwrap_err();
 
-        // Off -> on again.
         sender.send(Some(2)).unwrap();
         let (id, _dropped) = timeout(Duration::from_secs(1), connections.recv())
             .await

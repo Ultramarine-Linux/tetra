@@ -1,32 +1,3 @@
-//! Local user and group management.
-//!
-//! Wraps the classic shadow-utils CLIs (`useradd`, `usermod`, `userdel`) for
-//! account lifecycle, and reads `/etc/passwd` and `/etc/group` directly for
-//! listing. Mutating actions honor the shared `dry_run` flag.
-//!
-//! A few conventions worth knowing:
-//! - `useradd` and `usermod` use *different* flag names for the home directory
-//!   (`--home-dir` vs `--home`); the arg-building code below mirrors that
-//!   difference on purpose.
-//! - `set_password` never sees a plaintext password. The caller supplies a
-//!   pre-hashed value (`$y$…`, `$6$…`, …) which is fed to
-//!   `chpasswd --encrypted` on stdin, matching how `/etc/shadow` stores it.
-//!   Not on the command line, where any local user could read it, and not in
-//!   the reported command or errors, which end up in the action log.
-//! - `create`/`update` deliberately omit flags the caller did not set, so
-//!   shadow-utils defaults apply for anything left unspecified.
-//! - `add_admin` adds a user to `ultramarine-admin`, the group that makes an
-//!   account a Tetra administrator. The setup session may only use it while
-//!   no administrator exists (checked by the auth service).
-//! - `set_authorized_keys` replaces `~name/.ssh/authorized_keys`. The user
-//!   owns their home directory, so every step below it is done relative to
-//!   directory handles opened with `O_NOFOLLOW`, and the file is renamed into
-//!   place: a symlink planted at `.ssh` or `authorized_keys` makes the action
-//!   fail or is replaced, never followed.
-//! - Account and group names are validated ([`validate_name`]) when the
-//!   payload is parsed (`AccountName`), before they reach a command line,
-//!   so a name such as `--help` cannot be read as an option.
-
 use std::{
     io::Write as _,
     os::fd::{AsFd, OwnedFd},
@@ -45,23 +16,16 @@ use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::prelude::*;
 use crate::{actions, module_impl};
 
-/// Group whose members are Tetra administrators (with `wheel`).
 pub const ADMIN_GROUP: &str = "ultramarine-admin";
-/// Most keys `set_authorized_keys` accepts.
 const MAX_KEYS: usize = 100;
-/// Longest accepted key line (large RSA keys with options fit easily).
 const MAX_KEY_LEN: usize = 16 * 1024;
 const AUTHORIZED_KEYS: &str = "authorized_keys";
-/// Longest accepted account or group name (the `utmp` limit).
 const MAX_NAME_LEN: usize = 32;
 
-/// An account or group name, checked by [`validate_name`] as it is parsed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 struct AccountName(String);
 
-/// Marker type for the users module. Stateless; all behavior lives in the
-/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct UsersModule;
 
@@ -113,8 +77,7 @@ actions!(Action [payload user action] => {
         dry_run: bool,
     } => {
         let mut args = Vec::new();
-        // `useradd` spells the home flag `--home-dir` (unlike
-        // `usermod`'s `--home` below).
+        // useradd spells it `--home-dir`, usermod spells it `--home`. thanks shadow-utils
         if payload.system {
             args.push("--system".to_owned());
         }
@@ -170,6 +133,7 @@ actions!(Action [payload user action] => {
         dry_run: bool,
     } => {
         validate_password_hash(&payload.password_hash)?;
+        // hash goes over stdin, never argv where any local user could read it
         let line = format!("{}:{}\n", payload.name, payload.password_hash);
         let display = format!("chpasswd --encrypted <<< '{}:<password hash>'", payload.name);
         let result = HostCommand::new("chpasswd")
@@ -181,7 +145,6 @@ actions!(Action [payload user action] => {
     },
     SetAuthorizedKeys {
         name: AccountName,
-        /// OpenSSH public key lines; an empty list clears the file.
         keys: Vec<String>,
         #[serde(default)]
         dry_run: bool,
@@ -194,7 +157,7 @@ actions!(Action [payload user action] => {
         if !payload.dry_run {
             write_authorized_keys(&account.dir, account.uid, account.gid, contents.as_bytes())?;
         }
-        // Default labels (ssh_home_t), so sshd may read the file.
+        // default labels (ssh_home_t) so sshd can read it
         let selinux = crate::agent::selinux::restorecon(
             &account.dir.join(".ssh"),
             &["-R"],
@@ -250,11 +213,6 @@ impl std::fmt::Display for AccountName {
     }
 }
 
-/// Accept only portable account and group names: 1 to [`MAX_NAME_LEN`]
-/// characters from `A-Z a-z 0-9 _ . -`, not starting with `-` or `.`, not
-/// all digits (which `id` would read as a UID), with an optional trailing
-/// `$` for machine accounts. Every name passed to shadow-utils goes through
-/// this, so it can never be taken for an option.
 fn validate_name(name: &str) -> Result<()> {
     let base = name.strip_suffix('$').unwrap_or(name);
     ensure!(
@@ -270,9 +228,6 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Accept a `crypt(3)` hash as `/etc/shadow` stores it (or a locked `!…`):
-/// printable ASCII without spaces or `:`, so it stays one field of one
-/// `chpasswd` line.
 fn validate_password_hash(hash: &str) -> Result<()> {
     ensure!(
         !hash.is_empty()
@@ -284,7 +239,6 @@ fn validate_password_hash(hash: &str) -> Result<()> {
     Ok(())
 }
 
-/// Validate key lines and join them into an `authorized_keys` file.
 fn authorized_keys(keys: &[String]) -> Result<String> {
     ensure!(
         keys.len() <= MAX_KEYS,
@@ -297,7 +251,7 @@ fn authorized_keys(keys: &[String]) -> Result<String> {
             !key.is_empty() && key.len() <= MAX_KEY_LEN,
             "keys must be 1 to {MAX_KEY_LEN} characters"
         );
-        // One line each: a newline would add a second, unvalidated entry.
+        // a newline would sneak in a second, unvalidated key
         ensure!(
             !key.chars().any(char::is_control),
             "keys must be single lines without control characters"
@@ -317,12 +271,6 @@ fn authorized_keys(keys: &[String]) -> Result<String> {
     Ok(contents)
 }
 
-/// Replace `<home>/.ssh/authorized_keys` with `contents`, owned by
-/// `uid:gid`, mode `0600`, in a `0700` `.ssh` directory.
-///
-/// `home` itself is resolved normally (it comes from the account database
-/// and may be under a symlink such as bootc's `/home -> /var/home`); `.ssh`
-/// and the file are not followed if they are symlinks.
 fn write_authorized_keys(home: &Path, uid: Uid, gid: Gid, contents: &[u8]) -> Result<PathBuf> {
     let directory = OFlag::O_DIRECTORY | OFlag::O_RDONLY | OFlag::O_CLOEXEC;
     let home_fd = openat(AT_FDCWD, home, directory, Mode::empty())
@@ -367,7 +315,7 @@ fn write_new_file(dir: &OwnedFd, name: &str, uid: Uid, gid: Gid, contents: &[u8]
     )
     .context("failed to create the new `authorized_keys`")?;
     fchown(&fd, Some(uid), Some(gid)).context("failed to chown `authorized_keys`")?;
-    // The umask may have narrowed the mode; set it explicitly.
+    // the umask might've narrowed the mode
     fchmod(&fd, Mode::from_bits_truncate(0o600)).context("failed to chmod `authorized_keys`")?;
     let mut file = fs::File::from(fd);
     file.write_all(contents)?;
@@ -375,18 +323,10 @@ fn write_new_file(dir: &OwnedFd, name: &str, uid: Uid, gid: Gid, contents: &[u8]
     Ok(())
 }
 
-/// Small helper to read a host file with a context-bearing error. Used for
-/// `/etc/passwd` and `/etc/group`.
 fn read_file(path: &str) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("failed to read `{path}`"))
 }
 
-/// Parses `/etc/passwd` into user objects.
-///
-/// The passwd format is `name:passwd:uid:gid:gecos:home:shell` (7 fields). We
-/// intentionally skip field 1 (`passwd`), which is `x` under shadow passwords
-/// and never useful to the control plane. The `>= 7` guard drops malformed or
-/// comment lines rather than panicking.
 fn parse_passwd(contents: &str) -> Vec<Value> {
     contents
         .lines()
@@ -406,12 +346,6 @@ fn parse_passwd(contents: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Parses `/etc/group` into group objects.
-///
-/// The group format is `name:passwd:gid:members` (4 fields), where `members`
-/// is a comma-separated list. The `passwd` field (index 1) is skipped. Empty
-/// member strings are filtered out so a trailing comma does not yield a bogus
-/// empty member.
 fn parse_group(contents: &str) -> Vec<Value> {
     contents
         .lines()
@@ -482,7 +416,6 @@ mod tests {
         assert_eq!(response["dry_run"], true);
         assert!(!response.to_string().contains(hash));
 
-        // The hash cannot add a field or a line for another account.
         for bad in ["", "$y$x:0", "$y$x\nroot:$y$y", "$y$ x", "$y$\tx"] {
             let error = SetPassword {
                 name: account("alice"),
@@ -614,7 +547,6 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&home.path().join(".ssh")), 0o700);
 
-        // Replacing keeps the directory and leaves no temporary files.
         fs::set_permissions(
             home.path().join(".ssh"),
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
@@ -632,13 +564,11 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let (uid, gid) = (Uid::current(), Gid::current());
 
-        // `.ssh` pointing elsewhere: refused.
         std::os::unix::fs::symlink(outside.path(), home.path().join(".ssh")).unwrap();
         write_authorized_keys(home.path(), uid, gid, b"key\n").unwrap_err();
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
         fs::remove_file(home.path().join(".ssh")).unwrap();
 
-        // `authorized_keys` pointing elsewhere: the link is replaced.
         let target = outside.path().join("victim");
         fs::write(&target, "untouched").unwrap();
         fs::create_dir_all(home.path().join(".ssh")).unwrap();

@@ -1,6 +1,3 @@
-//! How the dashboard is reached: `access.*`, with its Caddy site, DNS-01
-//! credentials and the dashboard's `ORIGIN`.
-
 use crate::{auth::access::AccessConfig, prelude::*};
 
 use super::AuthService;
@@ -46,20 +43,16 @@ mod caddy {
     }
 }
 
-/// What `access.set` did, for its result.
 struct AppliedAccess {
     config: AccessConfig,
-    /// The dashboard's URL.
     origin: String,
     dashboard_site: Value,
     caddy: Value,
     dashboard_env: Value,
 }
 
-/// The dashboard's environment file as `access.set` will write it.
 struct DashboardEnv {
     contents: String,
     origin: String,
-    /// The current file's metadata, whose mode and owner are kept.
     existing: Option<fs::Metadata>,
 }

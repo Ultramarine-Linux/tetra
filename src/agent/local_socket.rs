@@ -1,16 +1,3 @@
-//! Local Unix socket transport for clients on the same host (the dashboard
-//! container and the server OOBE).
-//!
-//! This is the only listener `tetra.service` runs: production installs do not
-//! listen on the network. Each connection is identified by its peer
-//! credentials ([`super::peer`]) and then speaks the session protocol in
-//! [`super::local_protocol`]: every request carries a Tetra-issued session
-//! token.
-//!
-//! The socket is normally created by systemd (`tetra.socket`) as
-//! `root:tetra 0660`, and handed over through socket activation. When Tetra is
-//! started outside systemd it binds the path itself.
-
 use std::{
     env,
     fs::{self, Permissions},
@@ -30,27 +17,18 @@ use tokio::net::UnixListener;
 
 use super::{local_protocol::LocalServer, peer::PeerPolicy};
 
-/// Default socket path. Matches `ListenStream=` in `systemd/tetra.socket`.
+// has to match ListenStream= in systemd/tetra.socket
 pub const DEFAULT_SOCKET_PATH: &str = "/run/tetra/tetra.sock";
-/// First file descriptor passed by systemd socket activation
-/// (`SD_LISTEN_FDS_START`).
 const LISTEN_FDS_START: i32 = 3;
-/// Mode for a socket Tetra binds itself: owner and group only.
 const SOCKET_MODE: u32 = 0o660;
-/// Most local connections open at once. Bounds the tasks (and descriptors)
-/// any number of idle or stuck clients can pin; the dashboard and the OOBE
-/// need a handful.
 pub(crate) const MAX_CONNECTIONS: usize = 64;
 
-/// A listening socket [`accept_loop`] takes connections from.
 pub(crate) trait Listener: Sync {
     type Connection;
 
     fn accept(&self) -> impl Future<Output = io::Result<Self::Connection>> + Send;
 }
 
-/// Return the systemd-activated listener if one was passed to this process,
-/// otherwise bind `path`.
 pub fn listener(path: &Path) -> Result<UnixListener> {
     let count = activated_fd_count(
         env::var("LISTEN_PID").ok().as_deref(),
@@ -60,10 +38,9 @@ pub fn listener(path: &Path) -> Result<UnixListener> {
     if count == 0 {
         return bind(path);
     }
-    // SAFETY: `activated_fd_count` verified that systemd passed exactly one
-    // descriptor to this process (LISTEN_PID matches our pid), and by the
-    // sd_listen_fds(3) protocol it is open at fd 3. `listener` is called once
-    // at startup, so ownership of the descriptor is taken exactly once.
+    // SAFETY: activated_fd_count checked that systemd passed us exactly one fd
+    // (LISTEN_PID matches), and sd_listen_fds(3) puts it at fd 3. this only runs
+    // once at startup, so we take ownership exactly once
     let fd = unsafe { OwnedFd::from_raw_fd(LISTEN_FDS_START) };
     let socket = Socket::from(fd);
     ensure!(
@@ -73,9 +50,9 @@ pub fn listener(path: &Path) -> Result<UnixListener> {
         "socket-activated descriptor is not a listening Unix stream socket"
     );
     socket.set_nonblocking(true)?;
-    // sd_listen_fds(3) would set this; without it every child (systemctl,
-    // podman under `runuser`, ...) inherits the listener and could accept()
-    // dashboard connections.
+    // sd_listen_fds(3) would set this. without it every child (systemctl, podman
+    // under runuser, ...) inherits the listener and could accept() dashboard
+    // connections
     socket.set_cloexec(true)?;
     let listener = UnixListener::from_std(std::os::unix::net::UnixListener::from(OwnedFd::from(
         socket,
@@ -84,8 +61,6 @@ pub fn listener(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-/// Parse the socket activation environment. Returns 0 when this process was
-/// not socket-activated.
 fn activated_fd_count(
     listen_pid: Option<&str>,
     listen_fds: Option<&str>,
@@ -94,7 +69,7 @@ fn activated_fd_count(
     let (Some(listen_pid), Some(listen_fds)) = (listen_pid, listen_fds) else {
         return Ok(0);
     };
-    // The variables are inherited by children; only the named pid owns the fds.
+    // children inherit these, only the named pid owns the fds
     if listen_pid.trim().parse::<u32>().ok() != Some(pid) {
         return Ok(0);
     }
@@ -108,8 +83,6 @@ fn activated_fd_count(
     Ok(count)
 }
 
-/// Bind `path` for runs outside systemd, replacing a stale socket left by a
-/// previous run. Refuses to remove anything that is not a socket.
 fn bind(path: &Path) -> Result<UnixListener> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(path)
@@ -132,9 +105,8 @@ fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-/// Whether a failed `accept()` is transient. Running out of descriptors or
-/// memory, or a client giving up mid-handshake, must not take the whole
-/// daemon (and the remote session) down.
+// running out of fds or memory, or a client bailing mid-handshake, can't
+// take the whole daemon (and the remote session) down
 pub(crate) fn transient_accept_error(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),
@@ -158,9 +130,6 @@ impl Listener for UnixListener {
     }
 }
 
-/// Accept connections from `listener` forever, at most [`MAX_CONNECTIONS`]
-/// open at once, and run the future `handle` makes for each on a task of its
-/// own. `label` names a client in logs.
 pub(crate) async fn accept_loop<L, H, F>(label: &str, listener: &L, mut handle: H) -> Result<()>
 where
     L: Listener,
@@ -190,8 +159,6 @@ where
     }
 }
 
-/// Accept local clients forever, identifying each by its peer credentials
-/// under `peers` and running the session protocol on the connection.
 pub async fn serve(listener: UnixListener, server: LocalServer, peers: PeerPolicy) -> Result<()> {
     accept_loop("a local client", &listener, |(stream, _)| {
         let cred = stream.peer_cred().ok();
@@ -343,7 +310,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("run/tetra.sock");
         drop(bind(&path).unwrap());
-        // The first listener left its socket file behind, like a crashed run.
         let _listener = bind(&path).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, SOCKET_MODE);

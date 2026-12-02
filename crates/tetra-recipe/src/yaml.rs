@@ -1,17 +1,9 @@
-//! YAML parsing for recipes, values files, and kube documents.
-//!
-//! Everything goes through these options, so a catalog's checks and the
-//! host parse the same text the same way.
-
 use anyhow::Result;
 use serde::de::DeserializeOwned;
 
-/// `serde-saphyr`'s defaults, with YAML 1.2 booleans.
-///
-/// The defaults make duplicate keys an error, apply merge keys, and budget
-/// alias expansion. Only `true` and `false` are booleans, so `no`, `on` and
-/// `y` stay strings when the target is untyped (parameter defaults and
-/// values are `serde_json::Value`).
+// serde-saphyr's defaults (dupe keys error, merge keys, alias expansion budget)
+// but with YAML 1.2 booleans, so `no`, `on` and `y` stay strings when the target
+// is untyped (parameter defaults and values are `serde_json::Value`)
 #[must_use]
 pub fn options() -> serde_saphyr::Options {
     serde_saphyr::options! {
@@ -19,13 +11,10 @@ pub fn options() -> serde_saphyr::Options {
     }
 }
 
-/// Deserialize one YAML document.
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T> {
     Ok(serde_saphyr::from_str_with_options(text, options())?)
 }
 
-/// Deserialize every document of a YAML stream. Empty documents are
-/// skipped.
 pub fn from_str_multiple<T: DeserializeOwned>(text: &str) -> Result<Vec<T>> {
     Ok(serde_saphyr::from_multiple_with_options(text, options())?)
 }

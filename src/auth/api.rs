@@ -1,20 +1,13 @@
-//! Request and response shapes of the local socket API. Documented in
-//! `docs/auth-protocol.md`.
-
 use serde::de::DeserializeOwned;
 
 use crate::prelude::*;
 
-/// Version announced in the `hello` frame. Bump on incompatible changes.
+// bump this on incompatible changes
 pub const PROTOCOL_VERSION: &str = "2026-10-session-v1";
 
-/// One operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
-    /// Echoed in the response, so requests can be pipelined.
     pub id: String,
-    /// Session token. Required for every operation except the `auth.*`
-    /// login operations and `setup.status`/`setup.redeem`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     pub op: String,
@@ -22,7 +15,6 @@ pub struct Request {
     pub params: Value,
 }
 
-/// The answer to one [`Request`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Response {
     pub id: String,
@@ -53,44 +45,26 @@ impl Response {
     }
 }
 
-/// Stable, machine-readable error codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
-    /// Malformed parameters.
     BadRequest,
     UnknownOperation,
-    /// Missing, expired or revoked token.
     Unauthenticated,
-    /// Authenticated, but not allowed.
     Forbidden,
-    /// Wrong password, code or passkey, unknown or ineligible account, or a
-    /// locked account. Deliberately not more specific.
+    // covers wrong secrets, ineligible accounts and lockouts, deliberately vague
     InvalidCredentials,
-    /// The password is right but expired; change it on the console or over
-    /// SSH.
     PasswordExpired,
-    /// Retry after `retry_after` seconds.
     RateLimited,
-    /// The server is in IP mode (or has no access configuration), so
-    /// WebAuthn cannot work.
     PasskeysUnavailable,
-    /// The token or operation belongs to the other local client.
     WrongClient,
-    /// Setup has already completed.
     SetupComplete,
-    /// Setup cannot complete yet (for example, no eligible administrator).
     SetupIncomplete,
     NotFound,
     Conflict,
-    /// The module action ran and failed; `message` has its error.
     ActionFailed,
-    /// Tetra's command queue is full; retry after backoff.
     QueueFull,
-    /// The operation changes how the user logs in and the session is older
-    /// than the re-authentication window: log in again, then retry.
     ReauthRequired,
-    /// Too many of something are open (web shells); close one first.
     LimitReached,
     Internal,
 }
@@ -143,8 +117,8 @@ impl ApiError {
     }
 }
 
-/// Internal errors are logged in full and reported generically, so host
-/// details do not leak to clients.
+// log the full error and send a generic one so host details don't leak to
+// clients
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         eprintln!("internal error handling a request: {error:#}");
@@ -154,10 +128,6 @@ impl From<anyhow::Error> for ApiError {
 
 pub type ApiResult = Result<Value, ApiError>;
 
-/// Parse operation parameters, treating missing parameters as `{}`.
-///
-/// # Errors
-/// Returns `bad_request` when the parameters do not match `T`.
 pub fn params<T: DeserializeOwned>(params: &Value) -> Result<T, ApiError> {
     let empty = Value::Object(serde_json::Map::new());
     let params = if params.is_null() { &empty } else { params };

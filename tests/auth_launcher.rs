@@ -1,13 +1,9 @@
-//! The launcher: per-entry visibility, administrator-only changes, the access
-//! check for apps and the public page.
-
 mod common;
 
 use common::{Dashboard, Host, Oobe, call, fails, host, login, ok};
 use serde_json::{Value, json};
 use tetra::auth::{AuthService, accounts::ShadowState, api::ErrorCode, testing::TestHost};
 
-/// `common::host` plus `bob` (in `media`) and `carol` (no groups).
 fn launcher_host() -> Host {
     let host = host();
     host.accounts.add("bob", 1002, &["media"]);
@@ -63,7 +59,6 @@ async fn can_access(service: &AuthService, uid: u32, id: &str) -> bool {
     result["allowed"].as_bool().unwrap()
 }
 
-/// Entries named after who can see them.
 async fn sample_entries(host: &TestHost, admin: &str) -> [String; 4] {
     [
         add(
@@ -118,7 +113,7 @@ async fn each_user_lists_only_the_entries_shared_with_them() {
     assert_eq!(names(&host.service, &bob).await, ["Everyone", "Media"]);
     assert_eq!(names(&host.service, &carol).await, ["Everyone"]);
 
-    // Non-administrators get only what they need to open an app.
+    // non-administrators get only what they need to open an app
     let listed = ok(
         &host.service,
         Dashboard,
@@ -146,7 +141,7 @@ async fn each_user_lists_only_the_entries_shared_with_them() {
     assert_eq!(full["entries"][1]["visibility"], json!({"kind": "admins"}));
     assert_eq!(full["entries"][1]["public"], false);
 
-    // Group membership is read on every request.
+    // group membership is read on every request
     host.accounts
         .update("carol", |account| account.groups.push("media".into()));
     assert_eq!(names(&host.service, &carol).await, ["Everyone", "Media"]);
@@ -181,7 +176,7 @@ async fn get_hides_entries_the_caller_cannot_see() {
     )
     .await;
 
-    // A hidden entry answers exactly like a missing one.
+    // a hidden entry answers exactly like a missing one
     let error = |id: &str| {
         let service = host.service.clone();
         let carol = carol.clone();
@@ -412,7 +407,7 @@ async fn can_access_follows_the_same_visibility() {
     assert!(!can_access(&host.service, carol, &media).await);
     assert!(!can_access(&host.service, carol, "no-such-entry").await);
 
-    // Accounts that cannot log in get into nothing.
+    // accounts that cannot log in get into nothing
     assert!(!can_access(&host.service, 4242, &everyone).await);
     host.accounts
         .update("carol", |account| account.shadow = ShadowState::Locked);
@@ -420,7 +415,6 @@ async fn can_access_follows_the_same_visibility() {
     host.accounts.add("ultramarine-apps", 1500, &[]);
     assert!(!can_access(&host.service, 1500, &everyone).await);
 
-    // Only the dashboard asks.
     fails(
         &host.service,
         Oobe,
@@ -495,10 +489,9 @@ async fn the_public_page_is_off_by_default_and_lists_only_public_entries() {
     assert!(html.contains("https://photos.example.com/"));
     assert!(!html.contains("Private"));
     assert!(!html.contains("private.example.com"));
-    // No visibility, ids or other details.
     assert!(!html.contains("admins"));
 
-    // Regenerated when entries change, and after a restart.
+    // regenerated when entries change, and after a restart
     let id = add(
         &host.service,
         &admin,

@@ -1,37 +1,3 @@
-//! Authorization: who may run which module action.
-//!
-//! Every action maps to a [`Requirement`] in [`requirement`]. Permissions are
-//! grouped by dashboard [`Page`] with a `view` and a `manage` [`Level`];
-//! `manage` implies `view`.
-//!
-//! - Administrators (`ultramarine-admin` or `wheel`) may run everything.
-//! - Other users get `launcher: view` by default (the apps they can open),
-//!   plus whatever an administrator granted them, stored per UID in
-//!   `/var/lib/tetra/auth/grants.json`. `system_services` (systemd units and
-//!   their journal) is administrator-only unless granted.
-//! - Actions that are root-equivalent are [`AdminOnly`] and can
-//!   never be granted: managing users, reading or writing files (the files
-//!   module runs as root on any path), changing settings and
-//!   SELinux, mounting or configuring storage, and anything that manages
-//!   rootful systemd units, containers or VMs. App management stays
-//!   admin-only even though apps now run rootless under `ultramarine-apps`:
-//!   its payloads read recipes from host paths and relabel paths as root
-//!   (`selinux`), and every app shares the account, so one app's units could
-//!   read another's secrets.
-//! - Actions missing from the table are admin-only, so a new action is never
-//!   accidentally open. A test checks that every action of every compiled
-//!   module is listed.
-//! - The setup session may only use the operations [`Op::setup_allowed`] lists
-//!   and run the module actions in [`SETUP_ALLOWED`], each named
-//!   individually; actions in [`SETUP_ONLY_WITHOUT_ADMIN`] only while no
-//!   eligible administrator exists, and actions in
-//!   [`SETUP_OWN_ACCOUNTS_ONLY`] only on accounts the session created.
-//! - Every signed-in user may open their own web shell (`shell.open`, as
-//!   [`Authenticated`]); it runs as that user, never as root.
-//!   The setup session may not.
-//! - Remote controllers (the outbound mTLS control plane) may run everything;
-//!   their actions are recorded in the audit log.
-
 use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::json;
@@ -48,13 +14,10 @@ use Page::{
 };
 use Requirement::{AdminOnly, Authenticated};
 
-/// A dashboard page that permissions are grouped by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Page {
-    /// The apps a user can open (`launcher.*` operations).
     Launcher,
-    /// Systemd units and their logs. Earlier builds called it `services`.
     #[serde(alias = "services")]
     SystemServices,
     Apps,
@@ -77,13 +40,11 @@ pub enum Level {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requirement {
-    /// Any logged-in user (metadata such as `capabilities`).
     Authenticated,
     Page(Page, Level),
     AdminOnly,
 }
 
-/// `(module, action, requirement)` for every module action.
 const TABLE: &[(&str, &str, Requirement)] = &[
     ("settings", "get_system", Authenticated),
     ("settings", "set_hostname", AdminOnly),
@@ -94,23 +55,19 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("power", "poweroff", AdminOnly),
     ("updates", "get_policy", page(Settings, View)),
     ("updates", "set_policy", AdminOnly),
-    // The launcher is a session operation (`launcher.*`), not a module, but
-    // it is authorized through this table too. Which entries a user sees is
-    // decided per entry (`src/auth/launcher.rs`).
+    // the launcher is a session op, not a module, but it goes through this
+    // table too. which entries a user actually sees is decided per entry in
+    // `src/auth/launcher.rs`
     ("launcher", "list", page(Launcher, View)),
     ("launcher", "get", page(Launcher, View)),
     ("launcher", "set", AdminOnly),
     ("launcher", "remove", AdminOnly),
     ("launcher", "public_get", AdminOnly),
     ("launcher", "public_set", AdminOnly),
-    // The web shell (`shell.ticket`, then `shell.open`) is an operation, not
-    // a module. It runs the user's own login shell as that user, never as
-    // root (elevation is `sudo` inside it), so every signed-in user may open
-    // one. Listed so it can become a page grant later; the setup session
-    // never gets one.
+    // the web shell runs the user's own login shell as them, never as root
+    // (elevating is `sudo` inside it), so anyone signed in gets one. it's
+    // listed here so it can become a page grant later
     ("shell", "open", Authenticated),
-    // System units and their journal: viewing can be granted, managing them
-    // is admin-only.
     ("services", "list", page(SystemServices, View)),
     ("services", "status", page(SystemServices, View)),
     ("services", "logs", page(SystemServices, View)),
@@ -122,23 +79,27 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("services", "disable", AdminOnly),
     ("apps", "list", page(Apps, View)),
     ("apps", "get", page(Apps, View)),
+    // apps run rootless under `ultramarine-apps` but managing them stays
+    // admin-only. the payloads read recipes from host paths and relabel paths
+    // as root, and every app shares the account so one app's units could read
+    // another's secrets
     ("apps", "create", AdminOnly),
     ("apps", "update", AdminOnly),
     ("apps", "remove", AdminOnly),
     ("quadlets", "list", page(Apps, View)),
-    // Unit files hold app secrets (`Environment=MYSQL_PASSWORD=...`).
+    // unit files hold app secrets (`Environment=MYSQL_PASSWORD=...`)
     ("quadlets", "read", AdminOnly),
     ("quadlets", "validate", page(Apps, View)),
     ("quadlets", "list_files", page(Apps, View)),
     ("quadlets", "write", AdminOnly),
     ("quadlets", "delete", AdminOnly),
     ("quadlets", "install", AdminOnly),
-    // `render` and `context` read recipes and templates from any path as
-    // root (and `render` can write rendered files anywhere); the inline forms
-    // take their input in the payload.
+    // `render` and `context` read recipes and templates from any path as root
+    // (and `render` can write anywhere). the inline forms take their input in
+    // the payload instead
     ("recipes", "render", AdminOnly),
     // Tera loops nest, so an inline template can pin the serial dispatch
-    // queue (or exhaust memory) for everyone.
+    // queue (or eat all the memory) for everyone
     ("recipes", "render_inline", AdminOnly),
     ("recipes", "context", AdminOnly),
     ("recipes", "context_inline", page(Apps, View)),
@@ -155,14 +116,13 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("storage", "list", page(Storage, View)),
     ("storage", "status", page(Storage, View)),
     ("storage", "zfs", page(Storage, View)),
-    // Mounting and configuring storage is root-equivalent.
     ("storage", "mount", AdminOnly),
     ("storage", "unmount", AdminOnly),
     ("storage", "configure", AdminOnly),
     ("samba", "list_shares", page(Sharing, View)),
     ("samba", "get_config", page(Sharing, View)),
-    // The whole smb.conf/exports file is root-equivalent (`root preexec`,
-    // `no_root_squash`), and so is its nested `selinux` relabel.
+    // the whole smb.conf/exports file is root-equivalent (`root preexec`,
+    // `no_root_squash`) and so is its nested `selinux` relabel
     ("samba", "set_config", AdminOnly),
     ("samba", "reload", page(Sharing, Manage)),
     ("samba", "enable", AdminOnly),
@@ -177,9 +137,9 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("network", "status", page(Network, View)),
     ("network", "dns", page(Network, View)),
     ("network", "routes", page(Network, View)),
-    // Network configuration is administrator-only: a bad change can cut the
-    // dashboard off. `configure` applies a change that rolls back unless
-    // `confirm` follows; the setup session may use that pair as well.
+    // a bad network change can cut the dashboard off, so it's admin-only.
+    // `configure` rolls back unless `confirm` follows, which is why setup gets
+    // that pair
     ("network", "get_config", AdminOnly),
     ("network", "set_config", AdminOnly),
     ("network", "reload", AdminOnly),
@@ -193,8 +153,8 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("reverse_proxy", "write", page(Network, Manage)),
     ("reverse_proxy", "delete", page(Network, Manage)),
     ("reverse_proxy", "reload", page(Network, Manage)),
-    // Remote access exposes the dashboard beyond the local network and
-    // handles credentials; even its status comes from root-only tools.
+    // remote access exposes the dashboard past the LAN and handles
+    // credentials. even its status comes from root-only tools
     ("remote_access", "status", AdminOnly),
     ("remote_access", "tailscale_up", AdminOnly),
     ("remote_access", "tailscale_disable", AdminOnly),
@@ -217,7 +177,7 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("users", "set_password", AdminOnly),
     ("users", "set_authorized_keys", AdminOnly),
     ("users", "add_admin", AdminOnly),
-    // Reads any path as root (`/etc/shadow`, the store key): root-equivalent.
+    // reads any path as root (`/etc/shadow`, the store key)
     ("files", "read", AdminOnly),
     ("files", "write", AdminOnly),
     ("virtual_machines", "list", page(VirtualMachines, View)),
@@ -230,13 +190,8 @@ const TABLE: &[(&str, &str, Requirement)] = &[
     ("virtual_machines", "delete", AdminOnly),
 ];
 
-/// The module actions the setup session may run: what the OOBE needs, each
-/// named individually (never a whole module).
-///
-/// No `services.*`, no raw network
-/// configuration (`network.get_config`/`set_config`), no user deletion and no
-/// `users.update` (which can change group memberships, and with them who is
-/// an administrator). Extend this list deliberately as the OOBE grows.
+// each action is named on its own, never a whole module. no `users.update`
+// bc it can change group memberships, and with that who's an admin
 pub const SETUP_ALLOWED: &[(&str, &str)] = &[
     ("agent", "capabilities"),
     ("settings", "set_hostname"),
@@ -264,58 +219,70 @@ pub const SETUP_ALLOWED: &[(&str, &str)] = &[
     ("remote_access", "cloudflared_disable"),
 ];
 
-/// Setup actions that are refused once an eligible administrator exists, so
-/// the setup code cannot be used to make more administrators (for example on
-/// a host installed with one by Readymade).
+// so the setup code can't mint more admins (e.g. on a host Readymade already
+// installed with one)
 pub const SETUP_ONLY_WITHOUT_ADMIN: &[(&str, &str)] = &[("users", "add_admin")];
 
-/// Setup actions limited to accounts the same setup session created.
-///
-/// The `name` must be an account `users.create` made in that session, and
-/// never `root`, so the setup code cannot take over an existing account (for
-/// example an administrator Readymade created) or, before an administrator
-/// exists, make one of root, a service account or the installer's user.
+// limited to accounts `users.create` made in the same setup session, and
+// never root, so the setup code can't take over an existing account or turn
+// root, a service account or the installer's user into an admin
 pub const SETUP_OWN_ACCOUNTS_ONLY: &[(&str, &str)] = &[
     ("users", "set_password"),
     ("users", "set_authorized_keys"),
     ("users", "add_admin"),
 ];
 
-/// Payload fields that need more than the action itself: each entry is the
-/// module (`*` for any), the field, the values that need nothing extra, and
-/// what any other value needs. Most are administrator-only (and remote
-/// controllers') because they point an action at arbitrary host paths; the
-/// setup session and granted users always get the defaults. A field may
-/// still be sent with an allowed value, since documented payloads do.
-const RESTRICTED_FIELDS: &[(&str, &str, &[&str], Requirement)] = &[
-    ("reverse_proxy", "config_dir", &[], AdminOnly),
-    ("quadlets", "base_dir", &[], AdminOnly),
-    ("quadlets", "files_base_dir", &[], AdminOnly),
-    ("apps", "base_dir", &[], AdminOnly),
-    ("apps", "files_base_dir", &[], AdminOnly),
-    // A new account sharing another's home could replace that account's SSH
-    // keys with `set_authorized_keys`.
-    ("users", "home", &[], AdminOnly),
-    // The sharing modules read and replace `path` as root; any other path
-    // would turn the Sharing page into `files.read`/`files.write`.
-    ("samba", "path", &[SAMBA_CONFIG_PATH], AdminOnly),
-    ("nfs", "path", &[EXPORTS_PATH], AdminOnly),
-    // Running a read as root (or as both) shows the host's view: rootful
-    // containers with their environment, every VM. The signed-in user's own
-    // view and the apps account's (where user apps run) are fine.
-    ("*", "run_as", &["user", "apps"], AdminOnly),
-    // Apps keep secrets in their containers' environment.
-    ("podman", "show_env", &["false"], AdminOnly),
-    // System scope holds the rootful system services, which belong to the
-    // system services page, not the apps page.
-    ("apps", "scope", &["apps"], page(SystemServices, View)),
-    ("quadlets", "scope", &["apps"], page(SystemServices, View)),
+const ANY_MODULE: &str = "*";
+
+struct RestrictedField {
+    module: &'static str,
+    field: &'static str,
+    allowed_values: &'static [&'static str],
+    otherwise_needs: Requirement,
+}
+
+const fn restricted(
+    module: &'static str,
+    field: &'static str,
+    allowed_values: &'static [&'static str],
+    otherwise_needs: Requirement,
+) -> RestrictedField {
+    RestrictedField {
+        module,
+        field,
+        allowed_values,
+        otherwise_needs,
+    }
+}
+
+// most of these point an action at arbitrary host paths. a field can still be
+// sent with an allowed value bc the documented payloads do
+const RESTRICTED_FIELDS: &[RestrictedField] = &[
+    restricted("reverse_proxy", "config_dir", &[], AdminOnly),
+    restricted("quadlets", "base_dir", &[], AdminOnly),
+    restricted("quadlets", "files_base_dir", &[], AdminOnly),
+    restricted("apps", "base_dir", &[], AdminOnly),
+    restricted("apps", "files_base_dir", &[], AdminOnly),
+    // a new account sharing someone else's home could swap their SSH keys
+    // with `set_authorized_keys`
+    restricted("users", "home", &[], AdminOnly),
+    // the sharing modules read and replace `path` as root, so any other path
+    // would turn the Sharing page into `files.read`/`files.write`
+    restricted("samba", "path", &[SAMBA_CONFIG_PATH], AdminOnly),
+    restricted("nfs", "path", &[EXPORTS_PATH], AdminOnly),
+    // root (or both) shows the host's view: rootful containers with their
+    // env, every VM. the user's own view and the apps account's are fine
+    restricted(ANY_MODULE, "run_as", &["user", "apps"], AdminOnly),
+    // apps keep secrets in their containers' env
+    restricted("podman", "show_env", &["false"], AdminOnly),
+    // system scope is the rootful system services, which belong to that page
+    // and not the apps page
+    restricted("apps", "scope", &["apps"], page(SystemServices, View)),
+    restricted("quadlets", "scope", &["apps"], page(SystemServices, View)),
 ];
 
-/// A user's effective non-admin permissions: the default plus grants.
 pub type Permissions = BTreeMap<Page, Level>;
 
-/// Who is asking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Principal {
     User {
@@ -328,12 +295,10 @@ pub enum Principal {
     RemoteController,
 }
 
-/// One user's grants as stored: page names as written, so pages and levels
-/// from a newer build survive a rewrite. Only the entries this build
-/// understands grant anything ([`known_permissions`]).
+// keyed by the page name as written, so pages and levels from a newer build
+// survive a rewrite
 type StoredGrants = BTreeMap<String, Tolerant<Level>>;
 
-/// Stored grants, keyed by UID.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct GrantsFile {
     #[serde(flatten)]
@@ -344,17 +309,13 @@ struct GrantsFile {
     extra: Extra,
 }
 
-/// `grants.json`.
 #[derive(Debug, Clone)]
 pub struct GrantStore {
     path: PathBuf,
-    /// The grants last read: they are checked on every request of a user
-    /// who is not an administrator.
     cache: Cached<BTreeMap<u32, Permissions>>,
 }
 
 impl Page {
-    /// The page's name on the wire and in `grants.json`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -372,7 +333,6 @@ impl Page {
         }
     }
 
-    /// Name shown in the dashboard's grant editor.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -406,7 +366,6 @@ impl Page {
 }
 
 impl Level {
-    /// The level's name on the wire and in `grants.json`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -432,31 +391,28 @@ const fn page(page: Page, level: Level) -> Requirement {
     Requirement::Page(page, level)
 }
 
-/// The restricted fields set in a `module` payload, with what each needs.
 fn restricted_fields<'a>(
     module: &'a str,
     payload: &'a Value,
 ) -> impl Iterator<Item = (&'static str, Requirement)> + 'a {
-    // A string, or another JSON value written out (`false`).
-    let allowed = |value: &Value, allowed: &[&str]| {
-        allowed.iter().any(|allowed| {
+    // allowed values are strings, or other JSON written out as one (`false`)
+    let is_allowed = |value: &Value, allowed_values: &[&str]| {
+        allowed_values.iter().any(|allowed| {
             value.as_str() == Some(*allowed)
                 || serde_json::from_str::<Value>(allowed).is_ok_and(|allowed| allowed == *value)
         })
     };
     RESTRICTED_FIELDS
         .iter()
-        .filter(move |(m, field, values, _)| {
-            (*m == module || *m == "*")
+        .filter(move |restricted| {
+            (restricted.module == module || restricted.module == ANY_MODULE)
                 && payload
-                    .get(field)
-                    .is_some_and(|value| !allowed(value, values))
+                    .get(restricted.field)
+                    .is_some_and(|value| !is_allowed(value, restricted.allowed_values))
         })
-        .map(|(_, field, _, requirement)| (*field, *requirement))
+        .map(|restricted| (restricted.field, restricted.otherwise_needs))
 }
 
-/// The first restricted field in a `module` payload that `principal` may not
-/// set, with what it needs.
 #[must_use]
 pub fn unmet_field(
     principal: &Principal,
@@ -466,7 +422,6 @@ pub fn unmet_field(
     restricted_fields(module, payload).find(|(_, requirement)| !principal.meets(*requirement))
 }
 
-/// The first administrator-only field set in a `module` payload, if any.
 #[must_use]
 pub fn admin_only_field(module: &str, payload: &Value) -> Option<&'static str> {
     restricted_fields(module, payload)
@@ -474,19 +429,19 @@ pub fn admin_only_field(module: &str, payload: &Value) -> Option<&'static str> {
         .map(|(field, _)| field)
 }
 
-/// The requirement for `module.action`.
 #[must_use]
 pub fn requirement(module: &str, action: &str) -> Requirement {
     if matches!(action, "capabilities" | "plan") {
         return Authenticated;
     }
+    // anything missing from the table is admin-only so a new action is never
+    // accidentally open
     TABLE
         .iter()
         .find(|(m, a, _)| *m == module && *a == action)
         .map_or(AdminOnly, |(_, _, requirement)| *requirement)
 }
 
-/// Whether `level` on `page` can be granted: some action needs exactly it.
 #[must_use]
 pub fn grantable(page: Page, level: Level) -> bool {
     TABLE
@@ -494,14 +449,12 @@ pub fn grantable(page: Page, level: Level) -> bool {
         .any(|(_, _, requirement)| *requirement == Requirement::Page(page, level))
 }
 
-/// Permissions every non-admin has.
 #[must_use]
 fn default_permissions() -> Permissions {
     BTreeMap::from([(Launcher, View)])
 }
 
 impl Principal {
-    /// Whether this principal may run `module.action`.
     #[must_use]
     pub fn allows(&self, module: &str, action: &str) -> bool {
         match self {
@@ -510,8 +463,6 @@ impl Principal {
         }
     }
 
-    /// Whether this principal meets `requirement`. The setup session meets
-    /// only [`Authenticated`]; its actions come from [`SETUP_ALLOWED`].
     #[must_use]
     fn meets(&self, requirement: Requirement) -> bool {
         match self {
@@ -533,8 +484,6 @@ impl Principal {
     }
 }
 
-/// The page a stored key names, if this build knows it (earlier names
-/// included).
 fn parse_page(key: &str) -> Option<Page> {
     match key {
         "services" => Some(SystemServices),
@@ -542,8 +491,6 @@ fn parse_page(key: &str) -> Option<Page> {
     }
 }
 
-/// The pages and levels of `stored` that this build knows. Unknown entries
-/// grant nothing.
 #[must_use]
 fn known_permissions(stored: &StoredGrants) -> Permissions {
     let mut permissions = Permissions::new();
@@ -574,23 +521,14 @@ impl GrantStore {
         }
     }
 
-    /// Grants for `uid` (without the defaults).
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn get(&self, uid: u32) -> Result<Permissions> {
         Ok(self.grants()?.get(&uid).cloned().unwrap_or_default())
     }
 
-    /// Every stored grant.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn all(&self) -> Result<BTreeMap<u32, Permissions>> {
         Ok(self.grants()?.as_ref().clone())
     }
 
-    /// Every stored grant, from the cache while the file is unchanged.
     fn grants(&self) -> Result<Arc<BTreeMap<u32, Permissions>>> {
         self.cache.get((), &self.path, || {
             Ok(store::read::<GrantsFile>(&self.path)?
@@ -603,14 +541,10 @@ impl GrantStore {
         })
     }
 
-    /// Default permissions merged with `uid`'s grants.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn effective(&self, uid: u32) -> Result<Permissions> {
         let mut permissions = default_permissions();
-        // A stored grant that is no longer grantable (an action became
-        // admin-only in a later release) is ignored.
+        // a grant that isn't grantable anymore (an action went admin-only in a
+        // later release) gets ignored
         for (page, level) in self
             .get(uid)?
             .into_iter()
@@ -622,10 +556,6 @@ impl GrantStore {
         Ok(permissions)
     }
 
-    /// Replace `uid`'s grants. `None` for a page removes its grant.
-    ///
-    /// # Errors
-    /// Fails when a grant is not grantable or the file cannot be written.
     pub fn set(&self, uid: u32, changes: &BTreeMap<Page, Option<Level>>) -> Result<Permissions> {
         for (page, level) in changes {
             if let Some(level) = level {
@@ -641,7 +571,7 @@ impl GrantStore {
         let mut file = store::read::<GrantsFile>(&self.path)?.unwrap_or_default();
         let grants = file.grants.entry(uid).or_default();
         for (page, level) in changes {
-            // Also drops the page's entries under earlier names.
+            // also drops the page's entries under earlier names
             grants.retain(|key, _| parse_page(key) != Some(*page));
             if let Some(level) = level {
                 grants.insert(page.as_str().to_owned(), Tolerant::Known(*level));
@@ -657,7 +587,6 @@ impl GrantStore {
     }
 }
 
-/// The permission catalog for the dashboard's grant editor.
 #[must_use]
 pub fn catalog() -> Value {
     let pages: Vec<Value> = Page::ALL
@@ -760,7 +689,7 @@ mod tests {
             );
         }
         for page in Page::ALL {
-            // The files module reads any path as root.
+            // the files module reads any path as root
             let expected = page != Page::Files;
             assert_eq!(grantable(page, View), expected, "{page:?} view");
         }
@@ -855,7 +784,7 @@ mod tests {
             if *module == "agent" {
                 continue;
             }
-            // Modules compiled out by features cannot be checked.
+            // modules compiled out by features can't be checked
             if let Some(info) = modules.iter().find(|info| info.name == *module) {
                 assert!(
                     info.actions.contains(action),
@@ -961,7 +890,7 @@ mod tests {
     fn grants_that_are_no_longer_grantable_are_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grants.json");
-        // Written by a release in which `files.read` needed `files: view`.
+        // written by a release where `files.read` needed `files: view`
         fs::write(
             &path,
             r#"{"schema": 1, "compat": 1, "grants": {"1000": {"files": "view", "storage": "view"}}}"#,
@@ -1030,7 +959,6 @@ mod tests {
             grants.effective(1000).unwrap().get(&SystemServices),
             Some(&View)
         );
-        // Changing the page replaces the entry under its old name.
         grants
             .set(1000, &BTreeMap::from([(SystemServices, None)]))
             .unwrap();
@@ -1077,7 +1005,6 @@ mod tests {
                     Some("scope")
                 );
             }
-            // A grant does not lift the administrator-only fields.
             let path = json!({ "base_dir": "/etc" });
             assert_eq!(
                 unmet_field(&system, module, &path).map(|f| f.0),

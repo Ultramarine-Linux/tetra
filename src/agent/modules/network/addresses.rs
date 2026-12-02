@@ -1,25 +1,15 @@
-//! Address scope classification for `interfaces`, `status`, and safe apply.
-//!
-//! The kernel's own `scope` field (`global`/`link`/`host`) reports a ULA
-//! (`fd00::/8`) or an RFC 1918 address as `global`, which is not what an
-//! administrator deciding "can I still reach this host remotely?" needs. This
-//! module classifies addresses by prefix instead.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::prelude::*;
 
-/// Where an address is reachable from.
+// the kernel's own `scope` field reports ULA and RFC 1918 addresses as `global`, which is useless
+// when you're asking "can i still reach this box remotely", so this goes by prefix instead
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum AddressScope {
-    /// Publicly routable unicast.
     Global,
-    /// IPv4 private-use (RFC 1918) or shared (RFC 6598, CGNAT) space.
     Private,
-    /// IPv6 unique local address (`fc00::/7`).
     Ula,
-    /// `169.254.0.0/16` or `fe80::/10`; never routed off the link.
     LinkLocal,
     Loopback,
     Multicast,
@@ -27,7 +17,6 @@ pub(super) enum AddressScope {
 }
 
 impl AddressScope {
-    /// Classify `address` by prefix.
     #[must_use]
     pub(super) fn of(address: IpAddr) -> Self {
         match address {
@@ -71,16 +60,13 @@ impl AddressScope {
         }
     }
 
-    /// Whether an address of this scope can be reached from beyond the local
-    /// link. Private IPv4 and ULA count: a remote administrator may well be
-    /// reaching the host over a LAN or VPN.
+    // private IPv4 and ULA count bc a remote admin might well be coming in over a LAN or VPN
     #[must_use]
     pub(super) const fn is_routable(self) -> bool {
         matches!(self, Self::Global | Self::Private | Self::Ula)
     }
 }
 
-/// One address assigned to an interface, as reported by `ip -json addr show`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct InterfaceAddress {
     pub interface: String,
@@ -90,8 +76,6 @@ pub(super) struct InterfaceAddress {
     pub scope: AddressScope,
 }
 
-/// Flatten `ip -json addr show` output into classified addresses. Entries
-/// that do not parse are skipped rather than failing the whole listing.
 #[must_use]
 pub(super) fn parse_ip_addr_json(data: &Value) -> Vec<InterfaceAddress> {
     let Some(links) = data.as_array() else {

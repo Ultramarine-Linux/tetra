@@ -1,40 +1,29 @@
-//! The operations of the local socket API, named once.
-
 use serde::Serializer;
 
 use crate::prelude::*;
 
-/// Declares [`Op`] from one `Variant => ("module", "action")` line per
-/// operation, so its wire name, module and action can't drift apart.
 macro_rules! operations {
     ($($op:ident => ($module:literal, $action:literal),)*) => {
-        /// A socket operation, `module.action` on the wire.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(crate) enum Op {
             $($op,)*
         }
 
         impl Op {
-            /// Every operation, in declaration order.
             pub(crate) const ALL: &[Self] = &[$(Self::$op,)*];
 
-            /// The operation's name on the wire.
             pub(crate) const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$op => concat!($module, ".", $action),)*
                 }
             }
 
-            /// The part of the name before the dot, as recorded in the
-            /// action log.
             pub(crate) const fn module(self) -> &'static str {
                 match self {
                     $(Self::$op => $module,)*
                 }
             }
 
-            /// The part of the name after the dot, as recorded in the
-            /// action log.
             pub(crate) const fn action(self) -> &'static str {
                 match self {
                     $(Self::$op => $action,)*
@@ -44,8 +33,8 @@ macro_rules! operations {
     };
 }
 
-// `ALL` is in this order, and the setup session's `operations` list follows
-// it, so moving a setup operation changes that list
+// setup's `operations` list follows the order of `ALL`, so moving a setup op
+// here changes that list too
 operations! {
     SessionInfo => ("session", "info"),
     SessionLogout => ("session", "logout"),
@@ -87,13 +76,10 @@ operations! {
 }
 
 impl Op {
-    /// The operation named `name`, if there is one.
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|op| op.as_str() == name)
     }
 
-    /// Operations that change the host or who may do what, recorded in the
-    /// action log (with the request's id) whether they succeed or fail.
     pub(crate) const fn audited(self) -> bool {
         matches!(
             self,
@@ -107,12 +93,6 @@ impl Op {
         )
     }
 
-    /// The operations (other than login and `setup.redeem`) the setup
-    /// session may use.
-    ///
-    /// `access.set` and `setup.complete` are operations rather than module
-    /// actions because Tetra itself owns the dashboard's Caddy site, its
-    /// credentials and the handoff to the dashboard.
     pub(crate) const fn setup_allowed(self) -> bool {
         matches!(
             self,
@@ -126,9 +106,6 @@ impl Op {
         )
     }
 
-    /// Operations that take no session token: the logins, the setup code,
-    /// the reverse proxy's access check, and `shell.open` (which takes a
-    /// ticket instead).
     pub(crate) const fn unauthenticated(self) -> bool {
         matches!(
             self,

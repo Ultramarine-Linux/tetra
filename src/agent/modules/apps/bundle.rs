@@ -1,6 +1,3 @@
-//! The on-disk side of an app: the directories it spans, its bundle, and
-//! installing or removing a render.
-
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value as JsonValue;
@@ -55,18 +52,14 @@ impl AppDirs {
         }
     }
 
-    /// The Quadlet scan directory the app units install into.
     pub(super) fn base_dir(&self) -> &Path {
         &self.base_dir
     }
 
-    /// The companion-file data root the bundles live under.
     pub(super) fn files_root(&self) -> &Path {
         &self.files_root
     }
 
-    /// Add the apps installed here to `apps`, and the names of bundles that
-    /// cannot be read to `invalid`.
     pub(super) fn list(&self, apps: &mut Vec<AppSummary>, invalid: &mut Vec<String>) -> Result<()> {
         for (name, kind) in self.files.read_dir(&self.files_root)?.unwrap_or_default() {
             let name = name.to_string_lossy().into_owned();
@@ -91,8 +84,6 @@ impl AppDirs {
         Ok(())
     }
 
-    /// Whether each of `units` is still in the scan directory, so drift (a
-    /// unit deleted behind the agent's back) is visible to the dashboard.
     pub(super) fn unit_states(&self, units: &[String]) -> Result<Vec<Value>> {
         units
             .iter()
@@ -104,8 +95,6 @@ impl AppDirs {
             .collect()
     }
 
-    /// Resolve both roots for a request, honoring its directory overrides,
-    /// for reading.
     pub(super) fn resolve(location: &QuadletLocation) -> Result<Self> {
         let scope = location.scope;
         let base_dir = location.quadlet_dir();
@@ -119,8 +108,6 @@ impl AppDirs {
         })
     }
 
-    /// The same roots, for writes: files go to the scope's owner (see
-    /// [`Owner::for_apps`](Owner::for_apps)).
     pub(super) fn owned(self, scope: AppScope, dry_run: bool) -> Result<Self> {
         let owner = scope_owner(scope, dry_run, &[&self.base_dir, &self.files_root])?;
         Ok(Self {
@@ -130,8 +117,6 @@ impl AppDirs {
         })
     }
 
-    /// Address an app's bundle directory inside the data root. `safe_join`
-    /// keeps names with traversal components from escaping the root.
     pub(super) fn bundle(&self, name: &str) -> Result<AppBundle> {
         Ok(AppBundle {
             scope: self.scope,
@@ -142,8 +127,6 @@ impl AppDirs {
         })
     }
 
-    /// Address an installed app's bundle and read its manifest, refusing a
-    /// manifest that names a different app or scope than the request.
     pub(super) fn load(&self, name: &str) -> Result<(AppBundle, AppManifest)> {
         validate_app_name(name)?;
         let bundle = self.bundle(name)?;
@@ -156,9 +139,8 @@ impl AppDirs {
     }
 }
 
-/// App names become directory and file names, so keep them to a single safe
-/// path component. This is stricter than `safe_join` (which only rejects
-/// traversal) because the name also shows up in systemd unit names.
+// stricter than safe_join (which only rejects traversal)
+// bc the name also ends up in systemd unit names
 pub(super) fn validate_app_unit_filename(filename: &str) -> Result<()> {
     let path = Path::new(filename);
     ensure!(
@@ -206,17 +188,14 @@ fn validate_manifest_paths(manifest: &AppManifest) -> Result<()> {
 }
 
 impl AppBundle {
-    /// Scan directory the app's Quadlet units are installed into.
     pub(super) fn base_dir(&self) -> &Path {
         &self.base_dir
     }
 
-    /// The per-app bundle directory.
     pub(super) fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// The bundle's companion files, without its manifest.
     pub(super) fn companion_files(&self) -> Result<Vec<ManagedFile>> {
         Ok(list_companion_files(&self.files, &self.dir)?
             .into_iter()
@@ -228,29 +207,20 @@ impl AppBundle {
         self.files.exists(&self.dir)
     }
 
-    /// Recipes that declare a `bundle_dir` parameter (typically for bind
-    /// mounts) receive the real bundle directory unless the caller supplied
-    /// one. Values for undeclared parameters are dropped by the renderer, so
-    /// injecting unconditionally is safe for recipes without the parameter.
+    // undeclared params get dropped by the renderer, so injecting this for every recipe is fine
     pub(super) fn inject_dir(&self, values: &mut BTreeMap<String, JsonValue>) {
         values
             .entry(BUNDLE_DIR.to_owned())
             .or_insert_with(|| JsonValue::String(self.dir.display().to_string()));
     }
 
-    /// Read and parse `<dir>/app.json`.
-    ///
-    /// In apps scope the manifest is in the apps account's home, so whoever
-    /// runs as that account (any app's container, on a breakout) can write
-    /// it: every field of it is untrusted. Unit and companion names are kept
-    /// to plain names below their directories, and everything they name is
-    /// reached through the scope's [`Tree`]. An on-disk recipe source is
-    /// refused there outright: its paths would be read as root (a FIFO hangs
-    /// the dispatch worker; `templates_dir: /etc` copies root's files into
-    /// the account's units). No release writes one in apps scope —
-    /// manifests store inline snapshots — so only system scope, whose
-    /// manifests root owns, still accepts the `file` source of older
-    /// releases.
+    // in apps scope this file lives in the apps account's home, so anything running as that
+    // account (any app's container after a breakout) can write it and every field is untrusted.
+    //
+    // an on-disk recipe source is refused there outright bc its paths would get
+    // read as root (a FIFO hangs the dispatch worker, `templates_dir: /etc`
+    // copies root's files into the account's units). no release writes one in
+    // apps scope. only old system scope manifests, which root owns, still use it.
     pub(super) fn manifest(&self) -> Result<AppManifest> {
         let path = self.dir.join(APP_MANIFEST);
         let text = self
@@ -278,25 +248,18 @@ impl AppBundle {
         Ok(manifest)
     }
 
-    /// Serialize the manifest into the bundle. Skipped on dry runs; returns
-    /// the target path either way so previews show where it would land.
     pub(super) fn write_manifest(&self, manifest: &AppManifest, dry_run: bool) -> Result<PathBuf> {
         let path = self.dir.join(APP_MANIFEST);
         if !dry_run {
             let contents =
                 serde_json::to_vec_pretty(manifest).context("failed to serialize app manifest")?;
-            // Holds the app's values, secrets included.
             self.files.write(&path, &contents, PRIVATE_MODE)?;
         }
         Ok(path)
     }
 
-    /// Install a render: Quadlet resources into the scan directory, `file`
-    /// resources into the bundle directory. When `previous` is given
-    /// (update), units and companions the new render no longer produces are
-    /// deleted. Directories are created up front so permission/disk failures
-    /// surface before any file is written; Quadlet validation likewise
-    /// happens before the first write.
+    // dirs get created and units validated up front so permission
+    // or disk failures show up before anything is written
     pub(super) fn install(
         &self,
         resources: &[RenderedResource],
@@ -317,9 +280,8 @@ impl AppBundle {
             validate_quadlet(&unit.filename, &unit.contents)?;
         }
 
-        // App units live in a shared Quadlet scan directory. Never overwrite a
-        // unit that is not recorded in this app's manifest; otherwise one app
-        // could silently take ownership of another app's service.
+        // the scan dir is shared, so never overwrite a unit this app's manifest doesn't
+        // list. otherwise one app could quietly take over another app's service
         let mut companion_names = HashSet::new();
         for companion in &companions {
             ensure!(
@@ -376,7 +338,7 @@ impl AppBundle {
         }
 
         for unit in units {
-            // Units can carry secrets (`Environment=MYSQL_PASSWORD=...`).
+            // units can carry secrets (`Environment=MYSQL_PASSWORD=...`), hence the mode
             if !dry_run {
                 let path = safe_join(&self.base_dir, &unit.filename)?;
                 self.units
@@ -385,7 +347,7 @@ impl AppBundle {
             outcome.units.push(unit.filename.clone());
         }
         for companion in companions {
-            // Containers read companions through bind mounts.
+            // containers read companions through bind mounts
             if !dry_run {
                 let path = safe_join(&self.dir, &companion.filename)?;
                 self.files
@@ -396,8 +358,6 @@ impl AppBundle {
         Ok(outcome)
     }
 
-    /// Delete the app's Quadlet units from the scan directory, returning the
-    /// affected paths (deleted, or that would be on a dry run).
     pub(super) fn delete_units(&self, units: &[String], dry_run: bool) -> Result<Vec<PathBuf>> {
         units
             .iter()
@@ -405,7 +365,6 @@ impl AppBundle {
             .collect()
     }
 
-    /// Remove the bundle directory and everything in it.
     pub(super) fn remove_bundle(&self, dry_run: bool) -> Result<()> {
         if !dry_run {
             self.files.remove_dir_all(&self.dir)?;
@@ -413,7 +372,6 @@ impl AppBundle {
         Ok(())
     }
 
-    /// One-line summary of the installed app for the `list` action.
     pub(super) fn summary(&self, manifest: AppManifest) -> AppSummary {
         let services = manifest.services();
         let AppManifest {
@@ -440,8 +398,6 @@ impl AppBundle {
     }
 }
 
-/// Remove `relative` under `base` in `tree` unless `dry_run`; a missing
-/// file is not an error. Returns its path.
 fn remove_under(tree: &Tree, base: &Path, relative: &str, dry_run: bool) -> Result<PathBuf> {
     let path = safe_join(base, relative)?;
     if !dry_run {

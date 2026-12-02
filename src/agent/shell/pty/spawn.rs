@@ -1,5 +1,3 @@
-//! Spawning a login shell on a fresh pty through `systemd-run`.
-
 use std::{
     io,
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
@@ -30,10 +28,6 @@ impl SystemdRun {
         }
     }
 
-    /// systemd-run's arguments for `request`.
-    ///
-    /// # Errors
-    /// Refuses root and shells that are not absolute paths.
     pub fn arguments(&self, request: &ShellRequest<'_>) -> Result<Vec<String>> {
         let grant = request.grant;
         ensure!(grant.uid != 0, "refusing to start a web shell as root");
@@ -59,12 +53,11 @@ impl SystemdRun {
             "--expand-environment=no".into(),
             format!("--unit={}", request.unit),
             format!("--description=Tetra web shell of {}", grant.username),
-            // Numeric, so the account cannot be swapped by name in between.
-            // Groups (primary and supplementary) come from the account.
+            // numeric so the account can't be swapped by name in between
             format!("--uid={}", grant.uid),
             "--property".into(),
             format!("PAMName={}", self.pam_service),
-            // `~` is the user's home; `-` starts in `/` if it is missing.
+            // ~ is the user's home, the - starts in / if it's missing
             "--property".into(),
             "WorkingDirectory=-~".into(),
             "--property".into(),
@@ -93,9 +86,6 @@ impl PtySpawner for SystemdRun {
     }
 }
 
-/// Run `program` on a new PTY of `size`, as the leader of a new session
-/// with the PTY as its controlling terminal and stdio, and an empty
-/// environment apart from `PATH`, `TERM` and `LANG`.
 pub(super) fn start(
     program: &Path,
     arguments: &[String],
@@ -114,9 +104,9 @@ pub(super) fn start(
         .stdout(Stdio::from(terminal.try_clone()?))
         .stderr(Stdio::from(terminal))
         .kill_on_drop(true);
-    // SAFETY: the closure runs in the forked child before exec and only
-    // makes async-signal-safe system calls (setsid, ioctl) on its own
-    // stdin, which std has already pointed at the terminal.
+    // SAFETY: the closure runs in the forked child before exec and only makes
+    // async-signal-safe calls (setsid, ioctl) on its own stdin, which std
+    // already pointed at the terminal
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() < 0 {
@@ -131,8 +121,8 @@ pub(super) fn start(
     let child = command
         .spawn()
         .with_context(|| format!("failed to start `{}`", program.display()))?;
-    // The command holds Tetra's copies of the terminal: drop them, so the
-    // master sees a hangup once the child and its children are gone.
+    // drop tetra's copies of the terminal so the master sees a hangup once the
+    // child and its kids are gone
     drop(command);
     let master = Arc::new(master);
     Ok((
@@ -142,33 +132,29 @@ pub(super) fn start(
     ))
 }
 
-/// A new PTY pair of `size`: the master (non-blocking) and the terminal.
-/// Both are close-on-exec, so no other child inherits them.
 pub(super) fn open_pty(size: WindowSize) -> Result<(OwnedFd, OwnedFd)> {
     let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
-    // SAFETY: posix_openpt only opens /dev/ptmx; the result is checked.
+    // SAFETY: posix_openpt only opens /dev/ptmx and the result gets checked
     let master = unsafe { libc::posix_openpt(flags | libc::O_NONBLOCK) };
     let master = owned(master).context("failed to open a PTY")?;
-    // SAFETY: `master` is an open PTY master owned by this function.
+    // SAFETY: master is an open pty master owned by this function
     if unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
         return Err(io::Error::last_os_error()).context("failed to unlock the PTY");
     }
-    // TIOCGPTPEER opens the matching terminal without a path lookup.
-    // SAFETY: `master` is an open PTY master; the ioctl takes open flags
-    // and returns a new descriptor, which is checked.
+    // TIOCGPTPEER opens the matching terminal without a path lookup
+    // SAFETY: master is an open pty master. the ioctl takes open flags and
+    // returns a new fd, which gets checked
     let terminal = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTPEER, flags) };
     let terminal = owned(terminal).context("failed to open the PTY's terminal")?;
     set_size(master.as_fd().as_raw_fd(), size)?;
     Ok((master, terminal))
 }
 
-/// Take ownership of a descriptor a system call returned.
 fn owned(fd: RawFd) -> io::Result<OwnedFd> {
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: a non-negative return value is a new descriptor nothing else
-    // owns.
+    // SAFETY: a non-negative return is a new fd nothing else owns
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
@@ -179,7 +165,7 @@ fn set_size(fd: RawFd, size: WindowSize) -> Result<()> {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    // SAFETY: `fd` is an open PTY descriptor and `winsize` outlives the call.
+    // SAFETY: fd is an open pty fd and winsize outlives the call
     if unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &raw const winsize) } < 0 {
         return Err(io::Error::last_os_error()).context("failed to resize the PTY");
     }
@@ -194,8 +180,8 @@ impl Resize for MasterResizer {
 
 impl PtyMaster {
     pub(super) fn new(master: Arc<OwnedFd>) -> io::Result<Self> {
-        // SAFETY: the `Arc` keeps the descriptor open, and refers to the same
-        // descriptor, for as long as the `AsyncFd` holds it.
+        // SAFETY: the Arc keeps the fd open, and points at the same fd, for as long
+        // as the AsyncFd holds it
         unsafe { AsyncFd::register(master) }
             .map(Self)
             .map_err(|error| error.into_parts().1)

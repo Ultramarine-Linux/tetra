@@ -1,8 +1,3 @@
-//! Web shell tickets: `shell.ticket`, redeeming a ticket for `shell.open`,
-//! and the session checks a running shell makes, with the fakes of
-//! `tetra::auth::testing`. The shell stream itself is tested in
-//! `src/agent/shell.rs`.
-
 mod common;
 
 use common::{Dashboard, Oobe, call, fails, host, login, ok, setup_token};
@@ -50,7 +45,6 @@ async fn a_ticket_opens_the_users_own_shell_once() {
     .await;
     assert_eq!(grant.session_id, session["session"]["id"].as_str().unwrap());
 
-    // Single use.
     assert_eq!(
         redeem(&host.service, ticket_id(&issued)),
         Err(ErrorCode::InvalidCredentials)
@@ -59,7 +53,7 @@ async fn a_ticket_opens_the_users_own_shell_once() {
         redeem(&host.service, "made-up"),
         Err(ErrorCode::InvalidCredentials)
     );
-    // Administrators get their own shell too, never someone else's.
+    // administrators get their own shell too, never someone else's
     let admin = login(&host.service, "admin").await;
     let grant = redeem(
         &host.service,
@@ -116,7 +110,6 @@ async fn tickets_die_with_their_session() {
         Err(ErrorCode::Unauthenticated)
     );
 
-    // An idle session expires, and its tickets with it.
     let token = login(&host.service, "alice").await;
     host.clock.advance(SessionPolicy::default().idle - 1);
     let issued = ticket(&host.service, &token).await;
@@ -128,7 +121,7 @@ async fn tickets_die_with_their_session() {
 async fn tickets_are_bound_to_the_account() {
     let host = host();
 
-    // Renamed: the session (and its ticket) belonged to `alice`.
+    // renamed: the session (and its ticket) belonged to `alice`
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
     host.accounts
@@ -140,7 +133,6 @@ async fn tickets_are_bound_to_the_account() {
     host.accounts
         .update("mallory", |account| account.name = "alice".into());
 
-    // Locked.
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
     host.accounts.update("alice", |account| {
@@ -155,7 +147,6 @@ async fn tickets_are_bound_to_the_account() {
 #[tokio::test]
 async fn only_the_dashboards_user_sessions_get_tickets() {
     let host = host();
-    // The setup session never gets a shell.
     let setup = setup_token(&host).await;
     fails(
         &host.service,
@@ -185,7 +176,7 @@ async fn only_the_dashboards_user_sessions_get_tickets() {
     )
     .await;
 
-    // Tickets are redeemed on the dashboard's connections only.
+    // tickets are redeemed on the dashboard's connections only
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
     assert_eq!(
@@ -195,7 +186,7 @@ async fn only_the_dashboards_user_sessions_get_tickets() {
             .code,
         ErrorCode::WrongClient
     );
-    // `shell.open` is not a request/response operation.
+    // `shell.open` is not a request/response operation
     let response = call(
         &host.service,
         Dashboard,
@@ -272,7 +263,6 @@ async fn shells_are_recorded_in_the_action_log() {
     assert_eq!(entry["module"], "shell");
     assert_eq!(entry["action"], "open");
     assert_eq!(entry["username"], "alice");
-    // A client-chosen id stays one JSON string on one line.
     assert_eq!(entry["command_id"], "req\n{\"forged\":1}");
     assert_eq!(actions["actions"].as_array().unwrap().len(), 1);
 }

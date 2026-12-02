@@ -1,6 +1,3 @@
-//! Passkey registration and login against a software authenticator, and the
-//! access configuration that decides whether passkeys are available.
-
 mod common;
 
 use common::{Dashboard, fails, host, login, ok};
@@ -12,7 +9,7 @@ use webauthn_rs::prelude::{Base64UrlSafeData, Url, Uuid};
 const ORIGIN: &str = "https://server.example.com";
 
 fn authenticator() -> WebauthnAuthenticator<SoftPasskey> {
-    // `true`: report user verification, which Tetra requires.
+    // `true`: report user verification, which Tetra requires
     WebauthnAuthenticator::new(SoftPasskey::new(true))
 }
 
@@ -91,11 +88,10 @@ async fn passkey_login(
     }
 }
 
-/// Usernameless login with conditional mediation, as the dashboard's
-/// autofill does. The software authenticator cannot pick a discoverable
-/// credential itself or return a user handle, so the test plays the browser:
-/// it points the authenticator at the user's stored credential and adds the
-/// handle (which the assertion signature does not cover).
+// usernameless login with conditional mediation, as the dashboard's autofill does. the
+// software authenticator cannot pick a discoverable credential itself or return a user
+// handle, so the test plays the browser: it points the authenticator at the user's stored
+// credential and adds the handle (which the assertion signature does not cover).
 async fn discoverable_login(
     host: &tetra::auth::testing::TestHost,
     token: &str,
@@ -234,8 +230,8 @@ async fn access_set_writes_the_dashboard_site_and_needs_an_admin() {
     let contents = std::fs::read_to_string(&site).unwrap();
     assert!(contents.contains("server.example.com {"), "{contents}");
     assert!(contents.contains("reverse_proxy 127.0.0.1:3972"));
-    // The launcher's public page is routed even while it is disabled; Tetra
-    // only writes the file once an administrator turns it on.
+    // the launcher's public page is routed even while it is disabled. Tetra only writes
+    // the file once an administrator turns it on
     assert!(contents.contains("handle_path /public/*"), "{contents}");
 
     ok(
@@ -278,7 +274,7 @@ async fn a_passkey_alone_logs_in() {
     assert_eq!(session["status"], "authenticated");
     assert_eq!(session["session"]["method"], "passkey");
     assert_eq!(session["user"]["username"], "alice");
-    // The account stack ran even though no password was used.
+    // the account stack ran even though no password was used
     assert!(host.passwords.calls().contains(&"account:alice".to_owned()));
 
     let list = ok(
@@ -315,7 +311,7 @@ async fn passkey_logins_check_account_state() {
         .update("alice", |account| account.shell = "/bin/bash".into());
     host.accounts
         .update("alice", |account| account.shadow = ShadowState::Locked);
-    // A locked account is not even offered its credentials.
+    // a locked account is not even offered its credentials
     assert_eq!(
         passkey_login(&host.service, Some("alice"), &mut key)
             .await
@@ -399,7 +395,6 @@ async fn usernameless_and_unknown_users_get_a_discoverable_challenge() {
             .is_none_or(Vec::is_empty)
     );
     assert!(begin["options"].get("mediation").is_none_or(Value::is_null));
-    // Conditional mediation (autofill UI) is kept only on request.
     let conditional = ok(
         &host.service,
         Dashboard,
@@ -409,7 +404,7 @@ async fn usernameless_and_unknown_users_get_a_discoverable_challenge() {
     )
     .await;
     assert_eq!(conditional["options"]["mediation"], "conditional");
-    // `discoverable_login_is_the_primary_path` completes such a challenge.
+    // `discoverable_login_is_the_primary_path` completes such a challenge
 }
 
 #[tokio::test]
@@ -434,19 +429,18 @@ async fn passkey_begin_does_not_reveal_which_users_have_passkeys() {
         begin["options"]["publicKey"]["allowCredentials"].clone()
     };
 
-    // A user with a passkey, one without (`admin`) and one that does not
-    // exist all get one credential to try.
+    // a user with a passkey, one without (`admin`) and one that does not exist all get
+    // one credential to try
     for username in ["alice", "admin", "nobody", "root"] {
         let credentials = allowed(host.service.clone(), username).await;
         assert_eq!(credentials.as_array().unwrap().len(), 1, "{username}");
         assert_eq!(credentials[0]["type"], "public-key", "{username}");
     }
-    // Decoys are stable across requests and restarts, and differ per name.
+    // decoys are stable across requests and restarts, and differ per name
     let nobody = allowed(host.service.clone(), "nobody").await;
     assert_eq!(allowed(host.service.clone(), "nobody").await, nobody);
     assert_eq!(allowed(host.restart().unwrap(), "nobody").await, nobody);
     assert_ne!(allowed(host.service.clone(), "admin").await, nobody);
-    // A decoy challenge cannot be completed.
     passkey_login(&host.service, Some("nobody"), &mut authenticator())
         .await
         .unwrap_err();
@@ -494,7 +488,7 @@ async fn registration_asks_for_a_discoverable_credential() {
     .await;
     let selection = &begin["options"]["publicKey"]["authenticatorSelection"];
     assert_eq!(selection["residentKey"], "preferred");
-    // Preferred, not required: keys without room for one still register.
+    // preferred, not required: keys without room for one still register
     assert_ne!(selection["requireResidentKey"], true);
 }
 
@@ -517,7 +511,6 @@ async fn discoverable_login_is_the_primary_path() {
     assert_eq!(session["user"]["username"], "alice");
     assert!(host.passwords.calls().contains(&"account:alice".to_owned()));
 
-    // Username-first still works for keys without a discoverable credential.
     let session = passkey_login(&host.service, Some("alice"), &mut key)
         .await
         .unwrap();
@@ -535,8 +528,8 @@ async fn a_password_lockout_does_not_block_passkey_logins() {
         .await
         .unwrap();
 
-    // Five wrong passwords and pam_faillock locks the password login, even
-    // for the right password.
+    // five wrong passwords and pam_faillock locks the password login, even for the right
+    // password
     for _ in 0..5 {
         fails(
             &host.service,
@@ -559,7 +552,7 @@ async fn a_password_lockout_does_not_block_passkey_logins() {
     )
     .await;
 
-    // The passkey still logs in, by either path; only the account stack ran.
+    // the passkey still logs in, by either path. only the account stack ran
     let session = discoverable_login(&host, &alice, 1000, &mut key)
         .await
         .unwrap();

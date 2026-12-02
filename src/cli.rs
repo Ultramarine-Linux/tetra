@@ -7,19 +7,6 @@ use tetra::{
     enrollment::{self, store::DEFAULT_ENROLLMENT_DIR},
 };
 
-/// Tetra CLI entry point.
-///
-/// The binary has two broad modes, exposed as subcommands:
-///
-/// - **Recipe rendering** (`render`) — pure local tooling that turns a YAML
-///   recipe + Tera templates into container unit and companion files. No agent
-///   backend, no transport.
-/// - **Agent** (`agent-serve`, `agent-dispatch`, `agent-connect`,
-///   `agent-ws-serve`) — the same dispatcher exposed through different
-///   surfaces: the local Unix socket daemon, a one-shot CLI, an outbound WSS
-///   control-plane connection, and (with the `dev-listener` feature) the
-///   daemon serving its session protocol on loopback TCP instead of the
-///   socket.
 #[derive(Debug, Parser)]
 #[command(
     author,
@@ -84,8 +71,6 @@ pub(crate) struct SetupCompleteCli {
     pub paths: ConsolePaths,
 }
 
-/// Where a console setup command finds Tetra's state and Caddy's sites; the
-/// same options as `agent-serve`.
 #[derive(Debug, clap::Args)]
 pub(crate) struct ConsolePaths {
     /// Tetra state directory.
@@ -179,7 +164,6 @@ pub(crate) struct AgentServeCli {
     pub oobe_user: String,
 }
 
-/// Options of the daemon shared by `agent-serve` and `agent-ws-serve`.
 #[derive(Debug, clap::Args)]
 pub(crate) struct DaemonArgs {
     /// Runtime config (`remote.enabled`, ...). Re-read on SIGHUP.
@@ -224,8 +208,6 @@ pub(crate) struct DaemonArgs {
     pub enrollment_dir: PathBuf,
 }
 
-/// `agent-ws-serve`: the daemon on loopback TCP. TCP has no peer
-/// credentials, so every connection is taken to be `--client`.
 #[cfg(feature = "dev-listener")]
 #[derive(Debug, Parser)]
 pub(crate) struct AgentWsServeCli {

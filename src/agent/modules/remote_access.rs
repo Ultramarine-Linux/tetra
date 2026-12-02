@@ -1,32 +1,3 @@
-//! Remote access to the dashboard: Tailscale and Cloudflare Tunnel.
-//!
-//! Both ship disabled (`tailscaled.service`, `cloudflared.service`). These
-//! actions turn them on and off. Credentials reach the services without ever
-//! appearing on a command line, in a unit file or in a log:
-//!
-//! - `tailscale_up` writes the auth key to a new root-only file under
-//!   `/run/tetra` just long enough for `tailscale up --auth-key=file:<path>`,
-//!   and keeps no copy (tailscaled keeps its own node key). If setting up
-//!   fails, it undoes what it set up. By default it then shares Caddy's
-//!   HTTPS port on the tailnet with `tailscale serve`; with `funnel: true`
-//!   (never by default) it publishes it on the internet with
-//!   `tailscale funnel` instead. Both forward raw TCP to Caddy, so the
-//!   dashboard, apps, the public page and forward-auth behave as on the LAN
-//!   once `access.set` uses this node's `*.ts.net` name as the hostname.
-//!   Caddy gets that name's certificate from tailscaled, which a
-//!   `tailscaled.service` drop-in allows for the `caddy` user
-//!   (`TS_PERMIT_CERT_UID`). Without the PROXY protocol, which Caddy is not
-//!   set up for, every forwarded client reaches Caddy from `127.0.0.1`.
-//! - `cloudflared_set_token` seals the tunnel token in Tetra's secret store
-//!   ([`crate::auth::secrets`]) as an encrypted systemd
-//!   credential and installs a `cloudflared.service` drop-in that loads it
-//!   (`LoadCredentialEncrypted=`) and points `TUNNEL_TOKEN_FILE` at it, so
-//!   only the running service sees the plain token.
-//!
-//! `tailscale_disable` and `cloudflared_disable` stop and disable the service
-//! and forget its drop-in (and cloudflared's token), even when the service is
-//! missing.
-
 use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
 
 use serde_json::json;
@@ -44,13 +15,9 @@ use crate::auth::{
     store,
 };
 
-/// The remote access module, with the system's [`Paths`]. See
-/// [`RemoteAccessModule::with_paths`] for others.
 #[derive(Clone, Copy, Debug)]
 pub struct RemoteAccessModule;
 
-/// [`RemoteAccessModule`] with its files at other [`Paths`], such as the
-/// ones an [`AuthConfig`] configures.
 #[derive(Clone, Debug)]
 pub struct RemoteAccessWithPaths(Paths);
 
@@ -79,43 +46,26 @@ const INFO: ModuleInfo = ModuleInfo {
 
 pub const TAILSCALED: &str = "tailscaled.service";
 pub const CLOUDFLARED: &str = "cloudflared.service";
-/// Prefix of the per-call auth key file in [`Paths::run_dir`].
 const TAILSCALE_KEY_FILE: &str = "tailscale-auth-key";
-/// How long `tailscale up`, `serve` and `funnel` may wait (for the node to
-/// come up, or for Serve or Funnel to be enabled in the tailnet) before
-/// failing. Without a limit they wait forever, and the agent runs one
-/// command at a time.
 const TAILSCALE_TIMEOUT: &str = "60s";
-/// The only ports Tailscale Funnel publishes.
 const FUNNEL_PORTS: [u16; 3] = [443, 8443, 10_000];
-/// The `tailscaled.service` drop-in that lets Caddy fetch the node's
-/// `*.ts.net` certificate.
 const TAILSCALED_DROP_IN: &str = "# Managed by Tetra (remote_access.tailscale_up).\n\
      [Service]\n\
      Environment=TS_PERMIT_CERT_UID=caddy\n";
 const MAX_CREDENTIAL_LEN: usize = 4096;
 
-/// Where this module keeps its files.
 #[derive(Debug, Clone)]
 pub struct Paths {
-    /// Sealed credentials (`/var/lib/tetra/secrets`).
     pub secrets: PathBuf,
-    /// Root-only scratch space (`/run/tetra`).
     pub run_dir: PathBuf,
-    /// Unit drop-ins (`/etc/systemd/system`).
     pub systemd_dir: PathBuf,
-    /// The access configuration, for the dashboard's address.
     pub access: PathBuf,
 }
 
-/// A credential in a payload. Its `Debug` output is redacted so it cannot
-/// end up in a log through a `{:?}`.
 #[derive(Clone, Deserialize)]
 #[serde(transparent)]
 pub struct Credential(String);
 
-/// An action and its payload. Not declared with `actions!`, whose handlers
-/// cannot see the module's [`Paths`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
@@ -129,11 +79,8 @@ enum Action {
 #[derive(Debug, Deserialize)]
 struct TailscaleUp {
     auth_key: Credential,
-    /// Share Caddy on the tailnet (`tailscale serve`).
     #[serde(default = "crate::types::default_true")]
     serve: bool,
-    /// Publish Caddy on the internet (`tailscale funnel`). Only when
-    /// explicitly set.
     #[serde(default)]
     funnel: bool,
     #[serde(default)]
@@ -154,7 +101,6 @@ struct Disable {
 }
 
 impl RemoteAccessModule {
-    /// The module with its files at `paths`.
     #[must_use]
     pub const fn with_paths(paths: Paths) -> RemoteAccessWithPaths {
         RemoteAccessWithPaths(paths)
@@ -162,14 +108,12 @@ impl RemoteAccessModule {
 }
 
 impl Default for Paths {
-    /// The paths of [`AuthConfig::system`] in its default state directory.
     fn default() -> Self {
         Self::for_config(&AuthConfig::system(DEFAULT_STATE_DIR.into()))
     }
 }
 
 impl Paths {
-    /// The paths under `config`'s state, run and systemd directories.
     #[must_use]
     pub fn for_config(config: &AuthConfig) -> Self {
         Self {
@@ -184,18 +128,11 @@ impl Paths {
         SecretStore::new(self.secrets.clone())
     }
 
-    /// Tetra's drop-in for `unit`.
     fn drop_in(&self, unit: &str) -> PathBuf {
         drop_in(&self.systemd_dir, unit)
     }
 }
 
-/// Whether Tailscale is set up: `tailscale_up` installed its
-/// `tailscaled.service` drop-in in `systemd_dir`.
-///
-/// Until `tailscale_disable` removes it, Tailscale forwards the dashboard's
-/// port as it was when `tailscale_up` ran, so `access.set` refuses to change
-/// the port.
 #[must_use]
 pub fn tailscale_set_up(systemd_dir: &Path) -> bool {
     drop_in(systemd_dir, TAILSCALED).exists()
@@ -260,10 +197,6 @@ fn validate_credential(what: &str, value: &Credential) -> Result<()> {
     Ok(())
 }
 
-/// The port Caddy serves the dashboard on, which Tailscale forwards as is
-/// so the dashboard's origin is the same on the tailnet. It is read once,
-/// which is why `access.set` refuses to change the port while Tailscale is
-/// set up (see [`tailscale_set_up`]).
 fn caddy_port(access: &Path) -> Result<u16> {
     Ok(AccessConfig::load(access)
         .context("failed to read the dashboard's port")?
@@ -284,7 +217,7 @@ fn tailscale_up(
         !funnel || FUNNEL_PORTS.contains(&port),
         "Tailscale Funnel only publishes ports 443, 8443 and 10000, and the dashboard is on {port}"
     );
-    // What was there before, so a failure only undoes what this call did.
+    // remember what was already there so a failure only undoes what this call did
     let was_running = !dry_run && (unit_enabled(TAILSCALED) || unit_active(TAILSCALED));
     let had_drop_in = paths.drop_in(TAILSCALED).exists();
     let mut commands = Commands::new(dry_run);
@@ -312,7 +245,6 @@ fn tailscale_up(
             },
         );
     }
-    // The name the OOBE should give `access.set`.
     let hostname = if dry_run {
         None
     } else {
@@ -329,12 +261,10 @@ fn tailscale_up(
     }))
 }
 
-/// Where Tailscale forwards `port`: Caddy on the same port.
 fn forward_target(port: u16) -> String {
     format!("tcp://127.0.0.1:{port}")
 }
 
-/// Start tailscaled, log in and forward Caddy's `port`.
 fn bring_up_tailscale(
     paths: &Paths,
     commands: &mut Commands<'_>,
@@ -345,15 +275,14 @@ fn bring_up_tailscale(
     port: u16,
 ) -> Result<()> {
     if new_drop_in {
-        // A running tailscaled only picks up the new environment on restart.
+        // a running tailscaled only picks up the new environment on restart
         commands.run("systemctl", &["enable", TAILSCALED])?;
         commands.run("systemctl", &["restart", TAILSCALED])?;
     } else {
         commands.run("systemctl", &["enable", "--now", TAILSCALED])?;
     }
 
-    // A file of this call's own, so concurrent calls cannot read or delete
-    // each other's key.
+    // unique per call so concurrent calls can't read or delete each other's key
     let key_file = paths.run_dir.join(format!(
         "{TAILSCALE_KEY_FILE}-{}-{:08x}",
         std::process::id(),
@@ -372,14 +301,14 @@ fn bring_up_tailscale(
     }
     up?;
 
-    // Start from a clean serve configuration so turning serve or funnel off
-    // takes effect.
+    // reset first or turning serve/funnel off wouldn't stick
     commands.run("tailscale", &["serve", "reset"])?;
-    // Raw TCP, so Caddy terminates TLS and routes by name as on the LAN.
+    // raw TCP so Caddy terminates TLS and routes by name like on the LAN.
+    // no PROXY protocol though, so every client shows up to Caddy as 127.0.0.1
     let tcp = format!("--tcp={port}");
     let target = forward_target(port);
-    // They have no timeout option, and wait (forever) for Serve or Funnel to
-    // be enabled in the tailnet's policy.
+    // serve and funnel have no timeout option, and they wait forever if the
+    // tailnet policy doesn't allow them
     if funnel || serve {
         let forward = if funnel { "funnel" } else { "serve" };
         commands.run(
@@ -397,8 +326,6 @@ fn bring_up_tailscale(
     Ok(())
 }
 
-/// Create `path` (which must not exist) readable by root only, holding the
-/// key. It is removed again if writing fails.
 fn write_key_file(path: &Path, key: &Credential) -> Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -414,9 +341,6 @@ fn write_key_file(path: &Path, key: &Credential) -> Result<()> {
     Ok(())
 }
 
-/// Undo a failed `tailscale_up`: stop and disable tailscaled unless it was
-/// enabled or running before, and remove the drop-in unless it was there
-/// before. The node may stay logged in when only `tailscale serve` failed.
 fn undo_tailscale_up(
     paths: &Paths,
     was_running: bool,
@@ -440,7 +364,7 @@ fn undo_tailscale_up(
 
 fn tailscale_disable(paths: &Paths, dry_run: bool) -> Result<Value> {
     let mut commands = Commands::new(dry_run);
-    // Fails when tailscaled is not running; nothing to reset then.
+    // fails when tailscaled isn't running, and then there's nothing to reset anyway
     commands.run_ignoring_failure("tailscale", &["serve", "reset"]);
     disable_service(paths, commands, TAILSCALED, || Ok(()))
 }
@@ -461,7 +385,6 @@ fn disable_service(
     Ok(json!({ "enabled": enabled, "dry_run": dry_run, "commands": commands.done }))
 }
 
-/// The `cloudflared.service` drop-in that hands it the sealed token.
 fn cloudflared_drop_in(credential: &Path) -> String {
     format!(
         "# Managed by Tetra (remote_access.cloudflared_set_token).\n\
@@ -474,7 +397,6 @@ fn cloudflared_drop_in(credential: &Path) -> String {
     )
 }
 
-/// Seal the token and install the drop-in. Returns the drop-in's path.
 fn install_cloudflared_token(
     paths: &Paths,
     sealer: &dyn Sealer,
@@ -503,7 +425,7 @@ fn cloudflared_set_token(
     let mut commands = Commands::new(dry_run);
     commands.run("systemctl", &["daemon-reload"])?;
     commands.run("systemctl", &["enable", CLOUDFLARED])?;
-    // Restart, so a new token replaces a running tunnel.
+    // restart, not start, so a new token replaces a running tunnel
     commands.run("systemctl", &["restart", CLOUDFLARED])?;
     Ok(json!({
         "enabled": true,
@@ -550,8 +472,6 @@ fn status() -> Value {
     })
 }
 
-/// Whether `tailscale serve status --json` shows anything served, and
-/// whether any of it is funneled.
 fn serve_state(status: &Value) -> (bool, bool) {
     let non_empty = |key: &str| {
         status
@@ -566,7 +486,6 @@ fn serve_state(status: &Value) -> (bool, bool) {
     (non_empty("TCP") || non_empty("Web") || funnel, funnel)
 }
 
-/// This node's `MagicDNS` name, if tailscaled is up and logged in.
 fn current_tailnet_hostname() -> Option<String> {
     HostCommand::new("tailscale")
         .args(["status", "--json", "--self"])
@@ -576,7 +495,6 @@ fn current_tailnet_hostname() -> Option<String> {
         .and_then(|status: Value| tailnet_hostname(&status))
 }
 
-/// This node's `MagicDNS` name from `tailscale status --json`.
 fn tailnet_hostname(status: &Value) -> Option<String> {
     status["Self"]["DNSName"]
         .as_str()
@@ -621,8 +539,6 @@ mod tests {
         let key = Credential(KEY.into());
         let response = tailscale_up(&paths, &key, true, false, true).unwrap();
         let mut commands = commands(&response);
-        // A file of this call's own: `tailscale-auth-key-<pid>-<random>`.
-        // `up`, `serve` and `funnel` can wait forever; each has a limit.
         let up = commands.remove(3);
         let key_file = up
             .strip_prefix("tailscale up --timeout=60s --auth-key=file:")
@@ -646,7 +562,6 @@ mod tests {
         assert_eq!(response["serve"], true);
         assert_eq!(response["funnel"], false);
         assert!(!response.to_string().contains(KEY));
-        // A dry run writes nothing, and the key is never stored.
         assert!(!paths.secrets.exists());
         assert!(!paths.run_dir.exists());
         assert!(!paths.drop_in(TAILSCALED).exists());
@@ -662,7 +577,6 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        // An existing file (or a planted symlink) is never written through.
         write_key_file(&path, &Credential(KEY.into())).unwrap_err();
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(dir.path().join("target"), &link).unwrap();
@@ -678,7 +592,6 @@ mod tests {
         fs::create_dir_all(paths.access.parent().unwrap()).unwrap();
         fs::write(&paths.access, "not json").unwrap();
         caddy_port(&paths.access).unwrap_err();
-        // Fails before running anything, and so does a preview.
         let key = Credential(KEY.into());
         for dry_run in [false, true] {
             let error = tailscale_up(&paths, &key, true, false, dry_run).unwrap_err();
@@ -700,7 +613,6 @@ mod tests {
             "# Managed by Tetra (remote_access.tailscale_up).\n[Service]\n\
              Environment=TS_PERMIT_CERT_UID=caddy\n"
         );
-        // Once it is in place tailscaled is not restarted again.
         let key = Credential(KEY.into());
         let response = tailscale_up(&paths, &key, true, false, true).unwrap();
         assert_eq!(
@@ -761,7 +673,6 @@ mod tests {
                 commands(&served).last().unwrap(),
                 &format!("timeout 60s tailscale serve --bg --tcp={port} tcp://127.0.0.1:{port}")
             );
-            // Funnel publishes only 443, 8443 and 10000.
             let funneled = tailscale_up(&paths, &key, true, true, true);
             assert_eq!(funneled.is_ok(), funnel_allowed, "{port}");
         }
@@ -802,7 +713,6 @@ mod tests {
             )
         );
         assert!(!unit.contains(TOKEN));
-        // Sealed under the credential name systemd checks it against.
         assert_eq!(
             FakeSealer
                 .unseal(CLOUDFLARED_TOKEN, &fs::read(&credential).unwrap())
@@ -841,7 +751,6 @@ mod tests {
             ]
         );
         assert_eq!(response["enabled"], false);
-        // A dry run leaves the files alone.
         assert!(paths.drop_in(CLOUDFLARED).exists());
     }
 
@@ -902,7 +811,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        // tailscaled was off and the drop-in new: both are undone.
         assert!(install_drop_in(&drop_in, TAILSCALED_DROP_IN, false).unwrap());
         assert_eq!(
             undo(false, false),
@@ -913,7 +821,6 @@ mod tests {
         );
         assert!(!drop_in.exists());
 
-        // Both were there before: neither is touched.
         assert!(install_drop_in(&drop_in, TAILSCALED_DROP_IN, false).unwrap());
         assert_eq!(undo(true, true), Vec::<String>::new());
         assert!(drop_in.exists());
@@ -921,7 +828,7 @@ mod tests {
 
     #[test]
     fn disabling_takes_no_payload() {
-        // Parsed only: handling it would disable the host's services.
+        // parse only, handling it would disable the host's actual services
         for action in ["tailscale_disable", "cloudflared_disable"] {
             let action: Action = parse_action(action, Value::Null).unwrap();
             assert!(matches!(

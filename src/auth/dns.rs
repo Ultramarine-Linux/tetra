@@ -1,26 +1,7 @@
-//! ACME DNS-01 for the dashboard's certificate.
-//!
-//! `access.set` may ask Caddy to prove control of the domain through the DNS
-//! provider instead of HTTP-01 (for servers that are not reachable on port 80,
-//! or for internal names). The providers are the caddy-dns modules built into
-//! terra-caddy; credential keys are named as in each module's Caddy JSON
-//! config (and its Caddyfile subdirectives, which use the same names).
-//!
-//! Credentials never go into the Caddyfile. Tetra seals them in its secret
-//! store ([`super::secrets::DNS_CREDENTIALS`]) and writes the secret ones to
-//! `/etc/caddy/tetra-dns.env` (`root:caddy`, `0640`), which a
-//! `caddy.service` drop-in loads with `EnvironmentFile=`. The site refers to
-//! them as `{env.TETRA_DNS_<KEY>}` runtime placeholders, which the module
-//! resolves when it is provisioned, so the adapted JSON config (and Caddy's
-//! admin API) only ever contains the placeholder. Non-secret settings (a
-//! region, a server URL) are written literally: not every module expands
-//! placeholders in them (caddy-dns/acmedns only does for `password`).
-
 use std::collections::BTreeMap;
 
 use crate::prelude::*;
 
-/// A caddy-dns module shipped in terra-caddy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DnsProvider {
@@ -37,11 +18,9 @@ pub enum DnsProvider {
     Acmedns,
 }
 
-/// One credential key of a provider.
 #[derive(Debug, Clone, Copy)]
 struct Field {
     name: &'static str,
-    /// Passed through the environment file rather than written literally.
     secret: bool,
     optional: bool,
 }
@@ -75,13 +54,10 @@ const ACMEDNS: &[Field] = &[
     secret("password"),
 ];
 
-/// DNS provider credentials, keyed as in the module's Caddy config. Never
-/// printed: `Debug` shows only the keys.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DnsCredentials(pub BTreeMap<String, String>);
 
-/// What Tetra seals: the provider together with its credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredDnsCredentials {
     pub provider: DnsProvider,
@@ -91,13 +67,13 @@ pub struct StoredDnsCredentials {
 const MAX_SECRET_LEN: usize = 4096;
 const MAX_SETTING_LEN: usize = 512;
 
-/// A value in the site's `dns` provider block.
+// secrets go through env placeholders so the adapted JSON config (and Caddy's
+// admin API) never holds them. settings are written literally bc not every
+// caddy-dns module expands placeholders there (acmedns only does for
+// `password`)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DnsValue {
-    /// A secret: Caddy's runtime placeholder for this environment variable
-    /// (see `env_var`), never the credential.
     Env(String),
-    /// A setting, written literally (quoted).
     Literal(String),
 }
 
@@ -126,7 +102,6 @@ const fn optional_setting(name: &'static str) -> Field {
 }
 
 impl DnsProvider {
-    /// The Caddyfile `dns` provider name (`dns.providers.<name>`).
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -144,7 +119,6 @@ impl DnsProvider {
         }
     }
 
-    /// The credential keys this provider accepts.
     #[must_use]
     const fn fields(self) -> &'static [Field] {
         match self {
@@ -167,11 +141,6 @@ impl std::fmt::Debug for DnsCredentials {
     }
 }
 
-/// Check `credentials` against `provider`'s keys and values.
-///
-/// # Errors
-/// Fails on an unknown or missing key, or a value that cannot be passed
-/// safely. Messages name keys, never values.
 pub fn validate(provider: DnsProvider, credentials: &DnsCredentials) -> Result<()> {
     let fields = provider.fields();
     for (key, value) in &credentials.0 {
@@ -180,15 +149,15 @@ pub fn validate(provider: DnsProvider, credentials: &DnsCredentials) -> Result<(
             .find(|field| field.name == key)
             .with_context(|| format!("`{key}` is not a {} credential", provider.name()))?;
         if field.secret {
-            // Passed in a double-quoted environment file value.
             ensure!(
+                // ends up double-quoted in the env file
                 (1..=MAX_SECRET_LEN).contains(&value.len()) && !value.chars().any(char::is_control),
                 "`{key}` must be 1 to {MAX_SECRET_LEN} characters on one line"
             );
         } else {
-            // Written into the Caddyfile as a quoted token.
             ensure!(
                 (1..=MAX_SETTING_LEN).contains(&value.len())
+                    // ends up as a quoted token in the Caddyfile
                     && value.chars().all(|c| {
                         c.is_ascii_alphanumeric()
                             || matches!(c, '.' | '-' | '_' | ':' | '/' | '@' | '+' | '=')
@@ -208,14 +177,11 @@ pub fn validate(provider: DnsProvider, credentials: &DnsCredentials) -> Result<(
     Ok(())
 }
 
-/// The environment variable that carries `key`.
 #[must_use]
 fn env_var(key: &str) -> String {
     format!("TETRA_DNS_{}", key.to_ascii_uppercase())
 }
 
-/// `(key, value)` pairs for the site's `dns` block: an environment variable
-/// for secrets, a literal for settings. Expects validated credentials.
 #[must_use]
 pub fn caddy_fields(
     provider: DnsProvider,
@@ -236,8 +202,6 @@ pub fn caddy_fields(
         .collect()
 }
 
-/// The environment file holding the secret credentials. Expects validated
-/// credentials.
 #[must_use]
 pub fn env_file(provider: DnsProvider, credentials: &DnsCredentials) -> String {
     let mut out = String::from(
@@ -249,7 +213,7 @@ pub fn env_file(provider: DnsProvider, credentials: &DnsCredentials) -> String {
             out.push_str(&env_var(field.name));
             out.push_str("=\"");
             for c in value.chars() {
-                // systemd unescapes these inside double quotes.
+                // systemd unescapes these inside double quotes
                 if matches!(c, '\\' | '"' | '`' | '$') {
                     out.push('\\');
                 }
@@ -304,7 +268,6 @@ mod tests {
             &credentials(json!({"api_token": "x", "zone": "y"})),
         )
         .unwrap_err();
-        // Optional keys may be left out.
         validate(
             DnsProvider::Route53,
             &credentials(json!({"access_key_id": "AKIA1", "secret_access_key": "k"})),

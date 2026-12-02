@@ -1,25 +1,10 @@
-//! Credentials Tetra holds for other services: `/var/lib/tetra/secrets`.
-//!
-//! DNS-01 credentials for Caddy and the Cloudflare Tunnel token are each
-//! sealed with the [`Sealer`] (`systemd-creds encrypt`, bound to the TPM2
-//! when there is one) under their credential name and kept as
-//! `<name>.cred`, root-only. Because the file is an ordinary encrypted
-//! systemd credential, a unit can load it directly with
-//! `LoadCredentialEncrypted=<name>:<path>` without Tetra ever writing the
-//! plain value to disk; Tetra unseals it again when it needs the value itself.
-//!
-//! Values never appear in command lines, unit files or logs.
-
 use crate::prelude::*;
 
 use super::{seal::Sealer, store};
 
-/// Credential name of the DNS-01 credentials for the dashboard's site.
 pub const DNS_CREDENTIALS: &str = "tetra-dns-credentials";
-/// Credential name of the Cloudflare Tunnel token.
 pub const CLOUDFLARED_TOKEN: &str = "tetra-cloudflared-token";
 
-/// Sealed credentials in one directory.
 #[derive(Debug, Clone)]
 pub struct SecretStore {
     dir: PathBuf,
@@ -31,10 +16,6 @@ impl SecretStore {
         Self { dir }
     }
 
-    /// The file holding `name`, whether or not it exists.
-    ///
-    /// # Errors
-    /// Fails when `name` is not a valid credential name.
     pub fn path(&self, name: &str) -> Result<PathBuf> {
         ensure!(
             !name.is_empty()
@@ -47,10 +28,9 @@ impl SecretStore {
         Ok(self.dir.join(format!("{name}.cred")))
     }
 
-    /// Seal `value` under `name`, replacing any previous value.
-    ///
-    /// # Errors
-    /// Fails when the value cannot be sealed or written.
+    // these are plain encrypted systemd credentials, so a unit can load one with
+    // `LoadCredentialEncrypted=<name>:<path>` and the value never hits disk in
+    // the clear
     pub fn put(&self, sealer: &dyn Sealer, name: &str, value: &[u8]) -> Result<PathBuf> {
         let path = self.path(name)?;
         let blob = sealer
@@ -60,10 +40,6 @@ impl SecretStore {
         Ok(path)
     }
 
-    /// Unseal `name`, or `None` when it is not stored.
-    ///
-    /// # Errors
-    /// Fails when the file cannot be read or unsealed.
     pub fn get(&self, sealer: &dyn Sealer, name: &str) -> Result<Option<Vec<u8>>> {
         let path = self.path(name)?;
         let Some(blob) = store::read_optional(&path)? else {
@@ -75,10 +51,6 @@ impl SecretStore {
             .map(Some)
     }
 
-    /// Forget `name`. Missing is fine.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be removed.
     pub fn remove(&self, name: &str) -> Result<()> {
         store::remove(&self.path(name)?)
     }
@@ -114,7 +86,6 @@ mod tests {
                 & 0o777,
             0o700
         );
-        // Sealed under its own name: the blob does not unseal as another one.
         assert_eq!(
             secrets
                 .get(&FakeSealer, CLOUDFLARED_TOKEN)

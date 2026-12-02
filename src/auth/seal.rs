@@ -1,19 +1,3 @@
-//! Encryption at rest for stored secrets (TOTP secrets, the setup code).
-//!
-//! One random 32-byte store key protects every secret. The key itself is
-//! sealed with `systemd-creds` (`--with-key=auto`: bound to the TPM2 when the
-//! machine has one, plus the host key in `/var/lib/systemd`) and kept at
-//! `/var/lib/tetra/auth/store-key.cred`. Tetra unseals it once and then
-//! encrypts individual values with XChaCha20-Poly1305, binding each one to
-//! its purpose through the associated data, so a ciphertext copied into
-//! another record does not decrypt.
-//!
-//! The key is not bound to TPM PCRs, so firmware or Secure Boot updates do not
-//! lock the server out. If the key ever cannot be unsealed (for example after
-//! clearing the TPM), Tetra refuses TOTP logins for enrolled users instead of
-//! starting without the key; `tetra auth reset-2fa` recovers them from the
-//! console.
-
 use std::process::Command;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -30,29 +14,21 @@ use super::store;
 
 const KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 24;
-/// Credential name passed to `systemd-creds`; the sealed blob only decrypts
-/// under the same name.
+// the sealed blob only decrypts under this same name
 const CREDENTIAL_NAME: &str = "tetra-auth-store";
 
-/// Seals and unseals small blobs with a host-bound key.
 pub trait Sealer: Send + Sync {
-    /// # Errors
-    /// Fails when the backend cannot seal the value.
     fn seal(&self, name: &str, plaintext: &[u8]) -> Result<Vec<u8>>;
-    /// # Errors
-    /// Fails when the blob was not sealed by this host under `name`.
     fn unseal(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>>;
 }
 
-/// [`Sealer`] backed by `systemd-creds encrypt`/`decrypt`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemdCreds;
 
 impl SystemdCreds {
     fn run(args: &[String], input: &[u8]) -> Result<Vec<u8>> {
-        // Bounded like every other host command; the child is always
-        // reaped, and a failed write (EPIPE when it exits early) is reported
-        // after its status, whose stderr says more.
+        // the write error is checked after the status on purpose. EPIPE from an early
+        // exit is less useful than stderr
         let (output, written) = crate::agent::host_command::output_with_timeout(
             Command::new("systemd-creds").args(args),
             Some(input),
@@ -76,7 +52,7 @@ impl Sealer for SystemdCreds {
                 "encrypt".into(),
                 format!("--name={name}"),
                 "--with-key=auto".into(),
-                // No PCR binding: firmware updates must not brick logins.
+                // no PCR binding so firmware or Secure Boot updates can't brick logins
                 "--tpm2-pcrs=".into(),
                 "-".into(),
                 "-".into(),
@@ -98,22 +74,17 @@ impl Sealer for SystemdCreds {
     }
 }
 
-/// An encrypted value as stored in JSON.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sealed {
-    /// Base64 `XChaCha20` nonce.
     pub nonce: String,
-    /// Base64 ciphertext with the Poly1305 tag.
     pub ciphertext: String,
-    /// Fields from a newer build, kept across a rewrite.
     #[serde(flatten)]
     pub extra: store::Extra,
 }
 
-/// The unsealed store key.
 pub struct StoreKey {
     cipher: XChaCha20Poly1305,
-    /// Derived from the store key; never used for encryption.
+    // derived from the store key and never used for encryption
     hash_key: [u8; 32],
 }
 
@@ -124,12 +95,8 @@ impl std::fmt::Debug for StoreKey {
 }
 
 impl StoreKey {
-    /// Unseal the key at `path`, or create and seal a new one when the file
-    /// does not exist. An existing key that fails to unseal is an error and is
-    /// never replaced automatically.
-    ///
-    /// # Errors
-    /// Fails when the key cannot be unsealed, generated or written.
+    // a key that fails to unseal is an error and never gets replaced
+    // automatically. `tetra auth reset-2fa` is the way out
     pub fn load_or_create(path: &Path, sealer: &dyn Sealer) -> Result<Self> {
         let key = if let Some(blob) = store::read_optional(path)? {
             let key = sealer
@@ -155,8 +122,6 @@ impl StoreKey {
         })
     }
 
-    /// A stable pseudorandom value for `input`, bound to `purpose`, that only
-    /// a holder of the store key can compute.
     #[must_use]
     pub fn keyed_hash(&self, purpose: &str, input: &[u8]) -> Vec<u8> {
         Sha256::new()
@@ -168,11 +133,8 @@ impl StoreKey {
             .to_vec()
     }
 
-    /// Encrypt `plaintext` for `purpose`, which must be passed again to
-    /// decrypt.
-    ///
-    /// # Errors
-    /// Fails only if the AEAD implementation rejects the input.
+    // `purpose` goes in the AD so a ciphertext copied into another record won't
+    // decrypt
     pub fn encrypt(&self, purpose: &str, plaintext: &[u8]) -> Result<Sealed> {
         let mut nonce = [0_u8; NONCE_BYTES];
         rand::fill(&mut nonce);
@@ -193,11 +155,6 @@ impl StoreKey {
         })
     }
 
-    /// Decrypt a value produced by [`Self::encrypt`] for the same `purpose`.
-    ///
-    /// # Errors
-    /// Fails when the value was tampered with, encrypted under another key,
-    /// or encrypted for another purpose.
     pub fn decrypt(&self, purpose: &str, sealed: &Sealed) -> Result<Vec<u8>> {
         let nonce = STANDARD.decode(&sealed.nonce).context("invalid nonce")?;
         ensure!(nonce.len() == NONCE_BYTES, "invalid nonce length");

@@ -1,28 +1,3 @@
-//! Versioned, root-only JSON files under `/var/lib/tetra`.
-//!
-//! Every file Tetra stores for login and authorization goes through this
-//! module so the rollback rules live in one place (expand/contract, so a
-//! bootc rollback to the previous release keeps working):
-//!
-//! - Each file carries a [`Header`]: `schema` is the version of the build that
-//!   wrote it, and `compat` is the oldest schema that can safely read it. A
-//!   reader refuses a file whose `compat` is newer than its own [`SCHEMA`].
-//! - New fields are added with `#[serde(default)]`, never removed or
-//!   repurposed in the same release, and stored records never use
-//!   `deny_unknown_fields`.
-//! - Records keep fields they do not know in an `extra` map (`#[serde(flatten)]`),
-//!   so an older build that rewrites a file does not drop data a newer build
-//!   added.
-//! - Enums stored on disk are read through [`Tolerant`]: a variant this build
-//!   does not know (a new page, mode or kind) is kept as opaque JSON that
-//!   grants nothing and is written back unchanged, instead of making the
-//!   whole file unreadable.
-//!
-//! Writes are atomic (temporary file, `fsync`, `rename`), files are created
-//! `0600` and directories `0700`. [`StoreLock`] serializes read-modify-write
-//! cycles between the daemon and the root-only CLI. [`Cached`] keeps what a
-//! file was parsed into until the file changes.
-
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
@@ -38,18 +13,25 @@ use serde_json::Map;
 
 use crate::prelude::*;
 
-/// Schema version written by this build.
+/* every login/authz file goes through here so the rollback rules live in one
+ * place. we do expand/contract so a bootc rollback to the last release still
+ * works:
+ *
+ * - `schema` is who wrote the file, `compat` is the oldest schema that can
+ *   safely read it. readers refuse anything with a newer `compat`
+ * - new fields get `#[serde(default)]`, nothing gets removed or repurposed in
+ *   the same release, and stored records never use `deny_unknown_fields`
+ * - unknown fields ride along in `extra` and unknown enum variants in
+ *   `Tolerant`, so an older build rewriting a file doesn't eat a newer
+ *   build's data
+ */
 pub const SCHEMA: u32 = 1;
 const FILE_MODE: u32 = 0o600;
 const DIR_MODE: u32 = 0o700;
 const LOCK_FILE: &str = ".lock";
 
-/// Unknown fields preserved across a read-modify-write cycle.
 pub type Extra = Map<String, Value>;
 
-/// A stored value that may come from a newer build: [`Tolerant::Known`] when
-/// this build understands it, the raw JSON otherwise. Serializes back to
-/// exactly what was read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Tolerant<T> {
@@ -57,55 +39,48 @@ pub enum Tolerant<T> {
     Unknown(Value),
 }
 
-/// Version header present at the top level of every stored file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
-    /// Schema of the build that last wrote the file.
     pub schema: u32,
-    /// Oldest schema that can safely read the file.
     pub compat: u32,
 }
 
-/// A top-level stored file.
 pub trait Record: Serialize + DeserializeOwned {
-    /// Oldest schema that can read what this build writes. Raise it only in
-    /// the "contract" release, after a release that already understood the
-    /// new shape.
+    // only raise this in the "contract" release, after a release that already
+    // understood the new shape
     const COMPAT: u32 = 1;
 
     fn header(&self) -> &Header;
     fn header_mut(&mut self) -> &mut Header;
 }
 
-/// Exclusive advisory lock on a store directory, held for one
-/// read-modify-write cycle. Released on drop.
 pub struct StoreLock {
     _lock: Flock<File>,
 }
 
-/// `(inode, size, mtime, mtime_nsec)` of a file, `None` while it is missing.
-/// Every write renames a new file into place, so it changes the inode.
-type FileStamp = Option<(u64, u64, i64, i64)>;
+// every write renames a new file into place, so the inode changes even when
+// size and mtime happen to match
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileVersion {
+    inode: u64,
+    size: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+}
 
-/// What store files were parsed into, one per key `K`, kept until their
-/// file changes.
-///
-/// A change is seen in the file's inode, size and mtime. Writers in this process
-/// also [`invalidate`](Self::invalidate) the key once they wrote, so a read
-/// never returns what a finished write replaced. Clones share the cache.
-/// Read-modify-write cycles read the file itself, under the [`StoreLock`].
+type FileStamp = Option<FileVersion>;
+
 pub struct Cached<T: ?Sized, K = ()> {
     state: Arc<Mutex<CacheState<T, K>>>,
 }
 
 struct CacheState<T: ?Sized, K> {
-    /// Counts invalidations, so a value read before one is not kept.
+    // bumped on every invalidation so a value read before one doesn't get kept
     generation: u64,
     entries: BTreeMap<K, (FileStamp, Arc<T>)>,
 }
 
 impl<T> Tolerant<T> {
-    /// The value, if this build understands it.
     #[must_use]
     pub const fn known(&self) -> Option<&T> {
         match self {
@@ -136,11 +111,6 @@ impl Default for Header {
     }
 }
 
-/// Read `path`, returning `None` when it does not exist.
-///
-/// # Errors
-/// Fails when the file cannot be read or parsed, or was written by a build
-/// that requires a newer reader.
 pub fn read<T: Record>(path: &Path) -> Result<Option<T>> {
     let Some(bytes) = read_optional(path)? else {
         return Ok(None);
@@ -151,12 +121,6 @@ pub fn read<T: Record>(path: &Path) -> Result<Option<T>> {
     Ok(Some(record))
 }
 
-/// Read `path` as JSON with a readable [`Header`], for records that must
-/// look at the value before choosing how to parse it. `None` when it does
-/// not exist.
-///
-/// # Errors
-/// Fails as [`read`] does.
 pub fn read_value(path: &Path) -> Result<Option<Value>> {
     let Some(bytes) = read_optional(path)? else {
         return Ok(None);
@@ -179,10 +143,6 @@ fn ensure_readable(path: &Path, header: Header) -> Result<()> {
     Ok(())
 }
 
-/// Read `path`, or `None` when it does not exist.
-///
-/// # Errors
-/// Fails when the file exists but cannot be read.
 pub fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -191,12 +151,6 @@ pub fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Atomically write `record` to `path` with mode `0600`, stamping the header
-/// with this build's schema.
-///
-/// # Errors
-/// Fails when the parent directory cannot be created or the file cannot be
-/// written or renamed into place.
 pub fn write<T: Record>(path: &Path, record: &mut T) -> Result<()> {
     *record.header_mut() = Header {
         schema: SCHEMA,
@@ -207,22 +161,11 @@ pub fn write<T: Record>(path: &Path, record: &mut T) -> Result<()> {
     write_bytes(path, &bytes, FILE_MODE)
 }
 
-/// Atomically replace `path` with `bytes`, created with `mode`, in a private
-/// (`0700`) parent directory.
-///
-/// # Errors
-/// Fails when the file cannot be written or renamed into place.
 pub fn write_bytes(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     private_dir(parent_of(path)?)?;
     replace(path, bytes, mode)
 }
 
-/// Atomically replace `path` with `bytes`, created with `mode`. The parent
-/// directory must exist; its mode is left alone, so this is for files in
-/// shared directories such as `/run/tetra`.
-///
-/// # Errors
-/// Fails when the file cannot be written or renamed into place.
 pub fn replace(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let parent = parent_of(path)?;
     let name = path
@@ -241,7 +184,7 @@ pub fn replace(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
             .mode(mode)
             .open(&temporary)
             .with_context(|| format!("failed to create `{}`", temporary.display()))?;
-        // The umask may have narrowed the mode; set it explicitly.
+        // the umask may have narrowed the mode, so set it explicitly
         file.set_permissions(Permissions::from_mode(mode))?;
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -261,24 +204,12 @@ fn parent_of(path: &Path) -> Result<&Path> {
         .with_context(|| format!("`{}` has no parent directory", path.display()))
 }
 
-/// Remove `path`, treating a missing file as success.
-///
-/// # Errors
-/// Fails when the file exists but cannot be removed.
 pub fn remove(path: &Path) -> Result<()> {
     remove_if_exists(path).map(drop)
 }
 
-/// Atomically replace `path` with `contents` unless it already holds them.
-///
-/// For files outside the store, such as Caddy sites and unit drop-ins: the
-/// file is created with `mode`, and missing parent directories with the
-/// default mode. Returns whether the file changed.
-///
-/// # Errors
-/// Fails when a directory cannot be created or the file cannot be written.
 pub fn replace_if_changed(path: &Path, contents: &[u8], mode: u32) -> Result<bool> {
-    // Also rewrite when only the mode drifted (say a secrets file made 0644).
+    // also rewrite when only the mode drifted (say a secrets file got made 0644)
     let unchanged = fs::metadata(path)
         .is_ok_and(|metadata| metadata.permissions().mode() & 0o777 == mode)
         && fs::read(path).is_ok_and(|existing| existing == contents);
@@ -292,10 +223,6 @@ pub fn replace_if_changed(path: &Path, contents: &[u8], mode: u32) -> Result<boo
     Ok(true)
 }
 
-/// Remove `path`. Returns whether it existed.
-///
-/// # Errors
-/// Fails when the file exists but cannot be removed.
 pub fn remove_if_exists(path: &Path) -> Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
@@ -304,13 +231,9 @@ pub fn remove_if_exists(path: &Path) -> Result<bool> {
     }
 }
 
-/// Create `path` (and parents) if needed and restrict it to `0700`.
-///
-/// # Errors
-/// Fails when the directory cannot be created or its mode cannot be set.
 pub fn private_dir(path: &Path) -> Result<()> {
-    // Parents get the default mode; the leaf is `0700` from the start rather
-    // than briefly umask-wide.
+    // parents get the default mode, but the leaf is 0700 from the start so
+    // it's never briefly umask-wide
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create `{}`", parent.display()))?;
@@ -319,8 +242,8 @@ pub fn private_dir(path: &Path) -> Result<()> {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => {
             return Err(error).with_context(|| format!("failed to create `{}`", path.display()));
         }
-        // Not `is_dir()`: a symlink planted at the leaf must not be followed
-        // (and then chmod'ed).
+        // not `is_dir()` bc a symlink planted at the leaf must not be followed
+        // (and then chmod'ed)
         _ => ensure!(
             fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()),
             "`{}` is not a directory",
@@ -332,10 +255,6 @@ pub fn private_dir(path: &Path) -> Result<()> {
 }
 
 impl StoreLock {
-    /// Block until the lock for `dir` is held.
-    ///
-    /// # Errors
-    /// Fails when the lock file cannot be opened or locked.
     pub fn acquire(dir: &Path) -> Result<Self> {
         private_dir(dir)?;
         let path = dir.join(LOCK_FILE);
@@ -355,12 +274,12 @@ impl StoreLock {
 
 fn stamp(path: &Path) -> Result<FileStamp> {
     match fs::metadata(path) {
-        Ok(meta) => Ok(Some((
-            meta.ino(),
-            meta.len(),
-            meta.mtime(),
-            meta.mtime_nsec(),
-        ))),
+        Ok(meta) => Ok(Some(FileVersion {
+            inode: meta.ino(),
+            size: meta.len(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+        })),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("failed to read `{}`", path.display())),
     }
@@ -381,12 +300,6 @@ impl<T: ?Sized, K: Ord> Cached<T, K> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The value for `key`, whose file is `path`: the cached one while the
-    /// file is unchanged, otherwise `load()`'s.
-    ///
-    /// # Errors
-    /// Fails when `path` cannot be examined or `load` fails; failures are
-    /// not cached.
     pub fn get<F, V>(&self, key: K, path: &Path, load: F) -> Result<Arc<T>>
     where
         F: FnOnce() -> Result<V>,
@@ -408,18 +321,12 @@ impl<T: ?Sized, K: Ord> Cached<T, K> {
         Ok(value)
     }
 
-    /// Forget `key`'s value, after writing its file.
     pub(crate) fn invalidate(&self, key: &K) {
         let mut state = self.lock();
         state.generation = state.generation.wrapping_add(1);
         state.entries.remove(key);
     }
 
-    /// Run `write` (which writes `key`'s file), then forget `key`'s value
-    /// whether or not the write succeeded.
-    ///
-    /// # Errors
-    /// Returns `write`'s error.
     pub fn write_through<F, R>(&self, key: &K, write: F) -> Result<R>
     where
         F: FnOnce() -> Result<R>,
@@ -472,7 +379,6 @@ mod tests {
                 .as_ref()
                 .map(|example| example.value)
         };
-        // A missing file is cached as missing until it appears.
         assert_eq!(get(), None);
         assert_eq!(get(), None);
         assert_eq!(loads.get(), 1);
@@ -487,7 +393,6 @@ mod tests {
         assert_eq!(get(), Some(1));
         assert_eq!(get(), Some(1));
         assert_eq!(loads.get(), 2);
-        // Another writer's file has a new inode.
         write(
             &path,
             &mut Example {
@@ -501,7 +406,7 @@ mod tests {
         cache.invalidate(&());
         assert_eq!(get(), Some(2));
         assert_eq!(loads.get(), 4);
-        // A read that started before an invalidation is not kept.
+        // a read that started before an invalidation shouldn't get kept
         cache.invalidate(&());
         cache
             .get((), &path, || {
@@ -550,14 +455,11 @@ mod tests {
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path), FILE_MODE);
         assert_eq!(mode(path.parent().unwrap()), DIR_MODE);
-        // No temporary files are left behind.
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]
     fn rewrite_keeps_fields_from_a_newer_schema() {
-        // A file written by a future build that added `newer` and still
-        // declares that schema 1 can read it.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("example.json");
         let future = json!({"schema": 2, "compat": 1, "value": 1, "newer": {"kept": true}});

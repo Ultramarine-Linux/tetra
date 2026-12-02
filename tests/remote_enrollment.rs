@@ -1,11 +1,3 @@
-//! `tetra enroll` / `tetra unenroll` against an in-process test controller.
-//!
-//! The controller serves the device-code enrollment API over plain HTTP
-//! (`--insecure`), signs the host's CSR with its client CA, and runs an mTLS
-//! WSS endpoint that only accepts certificates from that CA and answers
-//! certificate renewal requests. `agent-connect` and `agent-serve` are run as
-//! the real binary against it.
-
 use std::{
     os::{
         fd::AsRawFd,
@@ -63,23 +55,19 @@ fn ca(name: &str) -> (Issuer<'static, KeyPair>, rcgen::Certificate) {
     (Issuer::new(params, key), certificate)
 }
 
-/// How the test controller signs the host's CSR at enrollment.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Signing {
     ClientAuth,
-    /// A misbehaving controller that issues a server certificate.
+    // a misbehaving controller that issues a server certificate
     ServerAuth,
 }
 
-/// How the test controller answers a `renew` frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Renewal {
-    /// Sign the CSR with the client CA.
     Sign,
-    /// Answer `renew_failed`.
     Refuse,
-    /// Sign the CSR with a CA the WSS endpoint does not trust, so the agent's
-    /// own checks pass but the reconnect with it is refused.
+    // sign the CSR with a CA the WSS endpoint does not trust, so the agent's own checks
+    // pass but the reconnect with it is refused
     UntrustedIssuer,
 }
 
@@ -87,8 +75,8 @@ enum Renewal {
 struct Setup {
     signing: Signing,
     renewal: Renewal,
-    /// Issue the enrollment certificate already due for renewal: valid from
-    /// two hours ago until one hour from now.
+    // issue the enrollment certificate already due for renewal: valid from two hours ago
+    // until one hour from now
     due_for_renewal: bool,
 }
 
@@ -108,7 +96,6 @@ struct Hello {
     peer_certificate: CertificateDer<'static>,
 }
 
-/// What the WSS endpoint saw.
 #[derive(Debug)]
 enum Event {
     Hello(Hello),
@@ -184,7 +171,6 @@ impl TestController {
             .unwrap()
     }
 
-    /// The next `hello`, skipping the ends of earlier sessions.
     async fn hello(&mut self) -> Hello {
         loop {
             match self.event().await {
@@ -195,7 +181,6 @@ impl TestController {
         }
     }
 
-    /// The next renewal request's CSR.
     async fn renew(&mut self) -> String {
         match self.event().await {
             Event::Renew { csr } => csr,
@@ -203,7 +188,6 @@ impl TestController {
         }
     }
 
-    /// Assert the agent stays connected and quiet for `period`.
     async fn expect_quiet(&mut self, period: Duration) {
         if let Ok(event) = timeout(period, self.events.recv()).await {
             panic!("expected no activity, got {event:?}");
@@ -270,8 +254,8 @@ impl DeviceState {
     }
 }
 
-/// Sign `csr` the way the controller should: identity and usage are set by
-/// the controller rather than copied from the request.
+// sign `csr` the way the controller should: identity and usage are set by the controller
+// rather than copied from the request
 fn sign(
     csr: &str,
     issuer: &Issuer<'static, KeyPair>,
@@ -305,7 +289,7 @@ fn assert_csr_requests_client_auth(csr: &str) {
     assert!(client_auth, "CSR does not request clientAuth");
 }
 
-/// One HTTP/1.1 request per connection; just enough for reqwest.
+// one HTTP/1.1 request per connection. just enough for reqwest
 async fn serve_http(mut stream: TcpStream, state: Arc<DeviceState>) {
     let mut buffer = Vec::new();
     let header_end = loop {
@@ -350,9 +334,6 @@ async fn serve_http(mut stream: TcpStream, state: Arc<DeviceState>) {
     stream.write_all(response.as_bytes()).await.unwrap();
 }
 
-/// mTLS WSS endpoint that requires a client certificate signed by `client_ca`
-/// and reports each agent's `hello` (with the certificate it presented),
-/// renewal requests and disconnects.
 async fn serve_wss(
     client_ca_certificate: CertificateDer<'static>,
     client_ca: Arc<Issuer<'static, KeyPair>>,
@@ -398,7 +379,7 @@ async fn serve_wss(
                 issuer: Arc::clone(&renewal_issuer),
             };
             tokio::spawn(async move {
-                // Handshakes without a valid client certificate fail here.
+                // handshakes without a valid client certificate fail here
                 let Ok(tls) = acceptor.accept(stream).await else {
                     return;
                 };
@@ -409,7 +390,6 @@ async fn serve_wss(
     (url, events)
 }
 
-/// One agent connection to the test WSS endpoint.
 struct AgentSession {
     events: mpsc::UnboundedSender<Event>,
     renewal: Renewal,
@@ -466,7 +446,6 @@ impl AgentSession {
     }
 }
 
-/// A host with its own runtime config and enrollment directory.
 struct Host {
     root: TempDir,
     config: PathBuf,
@@ -521,7 +500,6 @@ impl Host {
         self.enrollment_dir.join(name)
     }
 
-    /// Every file in the enrollment directory with its contents.
     fn enrollment_files(&self) -> Vec<(String, Vec<u8>)> {
         let mut files: Vec<_> = std::fs::read_dir(&self.enrollment_dir)
             .unwrap()
@@ -537,14 +515,14 @@ impl Host {
         files
     }
 
-    /// Run `agent-serve` the way systemd starts it from `tetra.socket`: the
-    /// listener is passed as fd 3 with `LISTEN_PID` and `LISTEN_FDS`.
+    // run `agent-serve` the way systemd starts it from `tetra.socket`: the listener is
+    // passed as fd 3 with `LISTEN_PID` and `LISTEN_FDS`
     fn agent_serve(&self, listener: &std::os::unix::net::UnixListener) -> Agent {
         let fd = listener.as_raw_fd();
         let mut command = Command::new("sh");
         command
             .arg("-c")
-            // `exec` keeps the shell's pid, which is the pid LISTEN_PID names.
+            // `exec` keeps the shell's pid, which is the pid LISTEN_PID names
             .arg(r#"LISTEN_PID=$$; export LISTEN_PID; exec "$@""#)
             .arg("sh")
             .arg(env!("CARGO_BIN_EXE_tetra"))
@@ -557,8 +535,7 @@ impl Host {
             .arg(self.root.path().join("identity"))
             .arg("--enrollment-dir")
             .arg(&self.enrollment_dir)
-            // Keep the daemon's state out of /var/lib, so this runs without
-            // root.
+            // keep the daemon's state out of /var/lib, so this runs without root
             .arg("--state-dir")
             .arg(self.root.path().join("state"))
             .arg("--caddy-sites-dir")
@@ -573,7 +550,7 @@ impl Host {
         // in the parent for the duration of the spawn.
         unsafe {
             command.pre_exec(move || {
-                // dup2 clears close-on-exec on the copy; fcntl covers fd == 3.
+                // dup2 clears close-on-exec on the copy. fcntl covers fd == 3
                 if libc::dup2(fd, 3) < 0 || libc::fcntl(3, libc::F_SETFD, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -600,11 +577,9 @@ impl Host {
     }
 }
 
-/// Kills the `agent-connect` or `agent-serve` child when dropped.
 struct Agent(Child);
 
 impl Agent {
-    /// Wait for the process to exit on its own, returning its stderr.
     fn refused(mut self) -> String {
         let status = self.0.wait().unwrap();
         assert!(
@@ -614,7 +589,6 @@ impl Agent {
         self.stderr()
     }
 
-    /// Stop the still-running process, returning its stderr.
     fn stop(mut self) -> String {
         assert!(self.0.try_wait().unwrap().is_none(), "agent-connect exited");
         self.0.kill().unwrap();
@@ -684,7 +658,7 @@ async fn enroll_issues_a_client_certificate_that_agent_connect_uses() {
     assert_eq!(hello.frame["type"], "hello");
     assert_eq!(hello.frame["host_id"], HOST_ID);
     assert_eq!(hello.peer_certificate, client_certificate);
-    // The certificate is nowhere near due, so the session just stays up.
+    // the certificate is nowhere near due, so the session just stays up
     controller.expect_quiet(Duration::from_secs(2)).await;
 }
 
@@ -694,7 +668,7 @@ async fn controller_rejects_a_client_without_the_enrolled_certificate() {
     let host = Host::new(Some(true));
     host.enroll(&controller).await.unwrap();
 
-    // Same key and server CA, but a certificate the client CA never signed.
+    // same key and server CA, but a certificate the client CA never signed
     let key = KeyPair::from_pem(
         &std::fs::read_to_string(host.enrollment_dir.join("client.key")).unwrap(),
     )
@@ -708,7 +682,7 @@ async fn controller_rejects_a_client_without_the_enrolled_certificate() {
     .unwrap();
 
     let agent = host.agent_connect();
-    // The handshake fails, so the endpoint never sees a hello.
+    // the handshake fails, so the endpoint never sees a hello
     controller.expect_quiet(Duration::from_secs(3)).await;
     let stderr = agent.stop();
     assert!(
@@ -746,7 +720,6 @@ async fn disabling_remote_keeps_the_enrollment_but_stops_connecting() {
         "turning remote off removed the enrollment"
     );
 
-    // Re-enrolling is refused while the old enrollment is still stored.
     host.set_remote_enabled(true);
     let requests = controller.requests();
     let error = host.enroll(&controller).await.unwrap_err();
@@ -760,7 +733,6 @@ async fn unenroll_removes_the_certificate_and_controller_record() {
     let host = Host::new(Some(true));
     host.enroll(&controller).await.unwrap();
 
-    // Works with remote control off.
     host.set_remote_enabled(false);
     host.unenroll().unwrap();
     assert!(!Enrollment::exists(&host.enrollment_dir));
@@ -772,7 +744,6 @@ async fn unenroll_removes_the_certificate_and_controller_record() {
     let stderr = host.agent_connect().refused();
     assert!(stderr.contains("not enrolled"), "{stderr}");
 
-    // The host can enroll again afterwards.
     host.enroll(&controller).await.unwrap();
 }
 
@@ -811,14 +782,12 @@ async fn renewal_swaps_in_a_new_certificate_and_reconnects() {
         "renewal reused the old key"
     );
 
-    // The agent reconnects with the renewed certificate.
     let hello = controller.hello().await;
     assert_eq!(hello.frame["host_id"], HOST_ID);
     assert_ne!(hello.peer_certificate, old_certificate);
     let (_, renewed) = x509_parser::parse_x509_certificate(&hello.peer_certificate).unwrap();
     assert_eq!(renewed.public_key().raw, csr_key.as_slice());
 
-    // It now lives in the enrollment, with its key, and nothing is staged.
     assert_eq!(
         pem_certificate(&host.file("client.crt")),
         hello.peer_certificate
@@ -844,7 +813,7 @@ async fn renewal_swaps_in_a_new_certificate_and_reconnects() {
         assert_eq!(mode(&host.file(file)), 0o600, "{file}");
     }
 
-    // The renewed certificate is not due, so nothing else happens.
+    // the renewed certificate is not due, so nothing else happens
     controller.expect_quiet(Duration::from_secs(2)).await;
     let stderr = agent.stop();
     assert!(
@@ -870,8 +839,8 @@ async fn refused_renewal_keeps_the_old_certificate() {
     assert_eq!(controller.hello().await.peer_certificate, old_certificate);
     controller.renew().await;
 
-    // The session stays up on the old certificate and the agent does not
-    // retry straight away.
+    // the session stays up on the old certificate and the agent does not retry straight
+    // away
     controller.expect_quiet(Duration::from_secs(3)).await;
     assert_eq!(host.enrollment_files(), before);
     let stderr = agent.stop();
@@ -895,8 +864,8 @@ async fn renewed_certificate_the_controller_rejects_is_discarded() {
     assert_eq!(controller.hello().await.peer_certificate, old_certificate);
     controller.renew().await;
 
-    // The reconnect with the renewed certificate fails the handshake, so the
-    // next session the endpoint sees is back on the old certificate.
+    // the reconnect with the renewed certificate fails the handshake, so the next session
+    // the endpoint sees is back on the old certificate
     assert_eq!(controller.hello().await.peer_certificate, old_certificate);
     controller.expect_quiet(Duration::from_secs(3)).await;
     assert_eq!(host.enrollment_files(), before);
@@ -921,12 +890,11 @@ async fn agent_serve_stays_connected_with_no_local_clients() {
     let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
     let agent = host.agent_serve(&listener);
 
-    // No local client has connected, yet the socket-activated daemon dials
-    // out and keeps the session up instead of exiting when idle.
+    // no local client has connected, yet the socket-activated daemon dials out and keeps
+    // the session up instead of exiting when idle
     assert_eq!(controller.hello().await.frame["host_id"], HOST_ID);
     controller.expect_quiet(Duration::from_secs(2)).await;
 
-    // The activated socket is the one being served.
     let stream = UnixStream::connect(&socket_path).await.unwrap();
     let (mut socket, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
         .await

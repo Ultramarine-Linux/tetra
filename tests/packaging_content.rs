@@ -1,5 +1,3 @@
-//! Keep installed account state and PAM defaults aligned with the host agent.
-
 #[test]
 fn tmpfiles_provisions_the_apps_home_and_linger_marker() {
     let lines: Vec<_> = include_str!("../systemd/tetra.tmpfiles.conf")

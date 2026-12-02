@@ -1,22 +1,6 @@
-//! On-disk record of a completed remote-control enrollment.
-//!
-//! Everything lives in one root-only directory (default
-//! `/var/lib/tetra/remote`, mode `0700`, files `0600`):
-//!
-//! - `client.key`: PKCS#8 private key generated on this host. Never leaves it.
-//! - `client.crt`: client certificate (and any chain) signed by the controller.
-//! - `server-ca.crt`: CA bundle that verifies the controller's WSS endpoint.
-//! - `controller.json`: host id, control-plane URL and enrollment URL.
-//! - `client.crt.next`, `client.key.next`: a renewed certificate and its key,
-//!   present only while a renewal is being tried (see [`super::renewal`]).
-//!
-//! `controller.json` is written last and removed first, so its presence is
-//! what marks the host as enrolled.
-
 use crate::agent::transport::TransportConfig;
 use crate::prelude::*;
 
-/// Default enrollment directory.
 pub const DEFAULT_ENROLLMENT_DIR: &str = "/var/lib/tetra/remote";
 
 const RECORD_FILE: &str = "controller.json";
@@ -24,31 +8,25 @@ const CLIENT_KEY_FILE: &str = "client.key";
 const CLIENT_CERT_FILE: &str = "client.crt";
 const SERVER_CA_FILE: &str = "server-ca.crt";
 
-/// Record and credential files, in the order [`Enrollment::remove`] deletes them.
+// record first, so a half-removed enrollment never looks enrolled
 const FILES: [&str; 4] = [
     RECORD_FILE,
     CLIENT_CERT_FILE,
     CLIENT_KEY_FILE,
     SERVER_CA_FILE,
 ];
-/// Renewal files staged next to the credentials, in the order
-/// [`Enrollment::remove`] deletes them (key first, like a discarded renewal).
+// key first, same as discarding a renewal
 const STAGED_FILES: [&str; 2] = ["client.key.next", "client.crt.next"];
 
-/// The controller this host is enrolled with.
-/// Unknown fields are ignored (not rejected) so a bootc rollback can still
-/// read a record written by a newer release.
+// unknown fields get ignored (not rejected) so a bootc rollback can still read a
+// record written by a newer release
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControllerRecord {
-    /// Host id the controller assigned; sent in the `hello` frame.
     pub host_id: String,
-    /// `wss://` endpoint the agent dials out to.
     pub control_plane_url: String,
-    /// Base URL used for enrollment.
     pub dashboard_url: String,
 }
 
-/// PEM material saved alongside the [`ControllerRecord`].
 #[derive(Debug, Clone, Copy)]
 pub struct Credentials<'a> {
     pub client_key: &'a str,
@@ -56,7 +34,6 @@ pub struct Credentials<'a> {
     pub server_ca: &'a str,
 }
 
-/// A completed enrollment loaded from disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Enrollment {
     pub directory: PathBuf,
@@ -64,8 +41,6 @@ pub struct Enrollment {
 }
 
 impl Enrollment {
-    /// Load the enrollment in `directory`, or `None` when the host is not
-    /// enrolled.
     pub fn load(directory: &Path) -> Result<Option<Self>> {
         let path = directory.join(RECORD_FILE);
         let Some(bytes) = crate::auth::store::read_optional(&path)? else {
@@ -79,8 +54,6 @@ impl Enrollment {
         }))
     }
 
-    /// Whether any enrollment file is present, including the leftovers of an
-    /// interrupted enrollment.
     #[must_use]
     pub fn exists(directory: &Path) -> bool {
         FILES
@@ -89,9 +62,7 @@ impl Enrollment {
             .any(|file| directory.join(file).exists())
     }
 
-    /// Write the credentials and record into `directory`, creating it
-    /// root-only. The record goes last so a partial write is never mistaken
-    /// for a complete enrollment.
+    // the record goes last so a partial write never looks like a complete enrollment
     pub fn save(
         directory: &Path,
         controller: ControllerRecord,
@@ -115,8 +86,6 @@ impl Enrollment {
         })
     }
 
-    /// Delete the record and credentials in `directory`. Returns whether
-    /// anything was removed.
     pub fn remove(directory: &Path) -> Result<bool> {
         let mut removed = false;
         for file in FILES.into_iter().chain(STAGED_FILES) {
@@ -125,19 +94,16 @@ impl Enrollment {
         Ok(removed)
     }
 
-    /// Path of the client certificate.
     #[must_use]
     pub fn client_certificate_path(&self) -> PathBuf {
         self.directory.join(CLIENT_CERT_FILE)
     }
 
-    /// Path of the client private key.
     #[must_use]
     pub fn client_key_path(&self) -> PathBuf {
         self.directory.join(CLIENT_KEY_FILE)
     }
 
-    /// Outbound transport settings for this enrollment.
     #[must_use]
     pub fn transport(&self) -> TransportConfig {
         let path = |file: &str| Some(self.directory.join(file));
@@ -150,7 +116,6 @@ impl Enrollment {
     }
 }
 
-/// Atomically write `contents` to `path` with mode `0600`.
 pub(crate) fn write_private(path: &Path, contents: &str) -> Result<()> {
     crate::auth::store::replace(path, contents.as_bytes(), 0o600)
 }

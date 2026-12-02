@@ -139,7 +139,6 @@ fn covers_quadlet_images_continuations_and_kube_yaml() {
 
 #[test]
 fn refuses_service_exec_commands() {
-    // Exec commands in [Service] run outside the checked directives.
     for unit in ["a.container", "a.kube", "a.volume", "a.network", "a.image"] {
         let section = match unit {
             "a.container" => "Container",
@@ -167,7 +166,6 @@ fn refuses_service_exec_commands() {
             assert!(error.to_string().contains("unsupported"), "{unit}: {error}");
         }
     }
-    // Other [Service] keys, and Exec= of the container itself, are fine.
     verify_images(
         &[resource(
             "a.container",
@@ -179,7 +177,6 @@ fn refuses_service_exec_commands() {
         None,
     )
     .unwrap();
-    // A custom recipe that opts out may keep them.
     verify_images(
         &[resource(
             "a.container",
@@ -193,9 +190,8 @@ fn refuses_service_exec_commands() {
 
 #[test]
 fn kube_yaml_is_a_bundled_file_by_absolute_path() {
-    // Quadlet resolves a relative Yaml= against the unit's directory, so a
-    // pinned kube unit must name the bundled file by its absolute path in
-    // the bundle directory.
+    // Quadlet resolves a relative Yaml= against the unit's dir, so a pinned kube unit
+    // has to name the bundled file by its absolute path in the bundle dir
     let bundle = std::path::Path::new("/srv/apps/site");
     let kube = resource("a.kube", "[Kube]\nYaml=/srv/apps/site/kube/pod.yaml\n");
     let pod = |spec: &str| resource("kube/pod.yaml", spec);
@@ -212,7 +208,7 @@ fn kube_yaml_is_a_bundled_file_by_absolute_path() {
         Some(bundle),
     )
     .unwrap_err();
-    // Podman's decoder matches field names case-insensitively.
+    // podman's decoder matches field names case-insensitively
     for key in ["Image", "IMAGE", "iMaGe", "!custom image"] {
         let error = verify_images(
             &[
@@ -228,14 +224,12 @@ fn kube_yaml_is_a_bundled_file_by_absolute_path() {
         assert!(error.to_string().contains("@sha256"), "{key}: {error}");
     }
     for yaml in [
-        // Relative: resolved against the scan directory.
+        // relative ones resolve against the scan dir
         "kube/pod.yaml",
-        // Another directory, a traversal, a specifier, quotes.
         "/srv/apps/other/kube/pod.yaml",
         "/srv/apps/site/../site/kube/pod.yaml",
         "%h/.local/share/tetra/quadlets/site/kube/pod.yaml",
         "\"/srv/apps/site/kube/pod.yaml\"",
-        // Not a bundled file.
         "/srv/apps/site/kube/other.yaml",
         "/etc/passwd",
     ] {
@@ -249,7 +243,6 @@ fn kube_yaml_is_a_bundled_file_by_absolute_path() {
         )
         .unwrap_err();
     }
-    // A unit (not a companion) of the same name is not the bundled YAML.
     verify_images(
         &[
             kube.clone(),
@@ -262,7 +255,6 @@ fn kube_yaml_is_a_bundled_file_by_absolute_path() {
         Some(bundle),
     )
     .unwrap_err();
-    // An absolute companion filename is not in the bundle.
     verify_images(
         &[
             resource("a.kube", "[Kube]\nYaml=/etc/pod.yaml\n"),
@@ -272,7 +264,6 @@ fn kube_yaml_is_a_bundled_file_by_absolute_path() {
         Some(bundle),
     )
     .unwrap_err();
-    // Without a bundle directory there is nothing to point Yaml= at.
     verify_images(&[kube.clone(), pod(&pinned)], false, None).unwrap_err();
     verify_images(&[kube], false, Some(bundle)).unwrap_err();
 }

@@ -1,12 +1,3 @@
-//! NFS export configuration module.
-//!
-//! Reads and replaces `/etc/exports`, lists configured exports by parsing the
-//! file, and manages the `nfs-server.service` systemd unit plus `exportfs -ra`
-//! to re-export. The `set_config` action accepts the shared `selinux` payload
-//! so an export directory can be labeled (typically `public_content_t` /
-//! `public_content_rw_t`) in the same request — otherwise SELinux denies nfsd
-//! access to the path on enforcing hosts.
-
 use serde_json::json;
 
 use crate::agent::host_command::HostCommand;
@@ -19,15 +10,9 @@ use crate::{actions, module_impl};
 
 const NFS_UNIT: &str = "nfs-server.service";
 
-/// NFS module entry point registered under feature `nfs`.
-///
-/// Dispatches `nfs` actions. Config reads/writes target `/etc/exports`;
-/// `reload` runs `exportfs -ra` so the kernel re-reads the file without a
-/// full service restart; `enable`/`disable` drive `nfs-server.service`.
 #[derive(Clone, Copy, Debug)]
 pub struct NfsModule;
 
-/// Static capability metadata published via `capabilities`/`plan`.
 const INFO: ModuleInfo = ModuleInfo {
     name: "nfs",
     feature: "nfs",
@@ -68,11 +53,6 @@ actions!(Action [payload user action] => {
     Disable: DryRunRequest => config_file::unit_toggle(&INFO, action, user, NFS_UNIT, payload.dry_run),
 });
 
-/// Parses `/etc/exports` into one record per non-comment, non-blank line.
-///
-/// The first whitespace-delimited field is the exported path; everything
-/// after it is collected verbatim as the list of `client(spec)` tokens (e.g.
-/// `192.168.1.0/24(rw)`, `*(ro)`). Lines without a leading path are dropped.
 fn parse_exports(contents: &str) -> Vec<Value> {
     contents
         .lines()

@@ -1,5 +1,3 @@
-//! Dialing the dashboard, keeping the session alive, and reconnecting.
-
 use super::renewal::{RenewalState, Renewer, open};
 use super::{
     CONNECT_TIMEOUT, IDLE_TIMEOUT, KEEPALIVE_INTERVAL, LoggedCommand, MAX_RECONNECT_DELAY,
@@ -41,8 +39,8 @@ impl LoggedCommand {
 }
 
 impl Remote {
-    /// Append the action to the log on the blocking pool, waiting for it so
-    /// entries stay in command order and land before the response is sent.
+    // wait for the log write so entries stay in command order and land before
+    // the response goes out
     pub(super) async fn record(&self, command: LoggedCommand, response: &AgentResponse) {
         let entry = audit::Entry {
             at: unix_timestamp(),
@@ -65,14 +63,6 @@ impl Remote {
     }
 }
 
-/// Connect to the control plane and run sessions until one closes for good.
-///
-/// Reconnects with backoff when `reconnect` is set. Uses an existing dispatch queue,
-/// so the outbound session shares one dispatcher with the local transports,
-/// and records remote actions in `audit`.
-///
-/// The outer loop is the reconnect loop; the inner [`connect_once`] is a single
-/// session.
 pub async fn run_with_queue(
     config: WebSocketAgentConfig,
     queue: DispatchQueue,
@@ -85,8 +75,8 @@ pub async fn run_with_queue(
 
     loop {
         match connect_once(&endpoint, &config, queue.clone(), &audit, &mut renewal).await {
-            // Reconnect straight away with the renewed certificate, whether
-            // or not `reconnect` is set: the session only ended to swap it.
+            // reconnect right away with the renewed cert whether or not reconnect is
+            // set, the session only ended to swap it
             Ok(SessionEnd::Renewed) => {
                 attempt = 0;
                 eprintln!("reconnecting with the renewed client certificate");
@@ -101,8 +91,8 @@ pub async fn run_with_queue(
                 if !config.reconnect {
                     return Ok(());
                 }
-                // Reset the backoff counter after a clean session so a brief
-                // blip doesn't leave the agent on a long delay forever.
+                // reset the backoff after a clean session so a brief blip doesn't leave us
+                // on a long delay forever
                 attempt = 0;
                 eprintln!("websocket session closed; reconnecting");
             }
@@ -119,10 +109,6 @@ pub async fn run_with_queue(
     }
 }
 
-/// Open one WSS session: send `Hello`, then pump frames until the socket
-/// closes or errors, renewing the client certificate when it is due. Returns
-/// `Ok` on a clean close so the caller's reconnect loop can re-enter with a
-/// fresh backoff.
 async fn connect_once(
     endpoint: &MtlsEndpoint,
     config: &WebSocketAgentConfig,
@@ -152,8 +138,8 @@ async fn connect_once(
             audit: audit.clone(),
         },
     };
-    // Without traffic a NAT drop or a silently dead controller would leave
-    // `socket.next()` waiting forever; ping, and reconnect after silence.
+    // without traffic a NAT drop or a dead controller leaves socket.next()
+    // waiting forever, so ping and reconnect after silence
     let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
     keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_seen = tokio::time::Instant::now();
@@ -184,7 +170,7 @@ async fn connect_once(
             return Ok(SessionEnd::Closed);
         };
         let end = session.on_message(&mut socket, message).await?;
-        // After handling too: commands are dispatched inline.
+        // after handling too, since commands get dispatched inline
         last_seen = tokio::time::Instant::now();
         if let Some(end) = end {
             return Ok(end);
@@ -209,9 +195,8 @@ pub(super) async fn dial(endpoint: &MtlsEndpoint) -> Result<Socket> {
     Ok(socket)
 }
 
-/// Dispatch `command`, pinging the controller while it runs: a command can
-/// take minutes (an image pull on start), and idle timeouts on the controller
-/// or a proxy must not drop the session before the response.
+// ping while it runs. a command can take minutes (an image pull on start)
+// and idle timeouts on the controller or a proxy can't drop the session first
 pub(super) async fn dispatch_with_keepalive<S>(
     socket: &mut S,
     queue: &DispatchQueue,
@@ -223,7 +208,7 @@ where
 {
     let mut dispatch = std::pin::pin!(queue.dispatch(command));
     let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
-    // The first tick would fire at once.
+    // the first tick would fire immediately
     keepalive.reset();
     loop {
         tokio::select! {
@@ -233,7 +218,6 @@ where
     }
 }
 
-/// Sleep until `wake`, or forever when it is `None`.
 async fn sleep_until(wake: Option<SystemTime>) {
     match wake {
         Some(wake) => sleep(wake.duration_since(SystemTime::now()).unwrap_or_default()).await,
@@ -242,7 +226,6 @@ async fn sleep_until(wake: Option<SystemTime>) {
 }
 
 impl Session {
-    /// Handle one message. Returns `Some` when the session should end.
     async fn on_message(
         &mut self,
         socket: &mut Socket,
@@ -255,7 +238,7 @@ impl Session {
             Message::Binary(bytes) => {
                 serde_json::from_slice(&bytes).context("invalid websocket frame JSON")?
             }
-            // tungstenite answers pings itself.
+            // tungstenite answers pings itself
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => return Ok(None),
             Message::Close(frame) => {
                 eprintln!("control plane closed websocket: {frame:?}");
@@ -308,9 +291,8 @@ fn tls_connector(endpoint: &MtlsEndpoint) -> Result<Connector> {
     Ok(Connector::Rustls(Arc::new(client)))
 }
 
-/// Exponential reconnect backoff with jitter: `2^attempt` seconds, capped at
-/// [`MAX_RECONNECT_DELAY`], plus up to 1 second of random jitter to spread out
-/// a thundering herd of agents reconnecting after a control-plane restart.
+// the jitter spreads out a herd of agents reconnecting after a control plane
+// restart
 pub(super) fn reconnect_delay(attempt: u32) -> Duration {
     let exponent = attempt.min(6);
     let base = Duration::from_secs(2_u64.saturating_pow(exponent));

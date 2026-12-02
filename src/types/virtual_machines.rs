@@ -1,5 +1,3 @@
-//! `virtual_machines` module payloads.
-
 use crate::prelude::*;
 
 use super::default_log_lines;

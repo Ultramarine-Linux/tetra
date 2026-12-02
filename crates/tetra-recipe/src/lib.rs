@@ -1,29 +1,3 @@
-//! Tetra's recipe model and rendering engine.
-//!
-//! This crate is the single source of truth for the recipe schema, its
-//! validation, the template bundle digest and the rendered image policy
-//! ([`verification`]). Tetra re-exports it as `tetra::catalog`; the recipes
-//! repository tooling depends on it directly so catalogs are checked by the
-//! same code that installs them, without Tetra's host-agent dependencies.
-//!
-//! A *recipe* is a YAML document that declares an installable application in a
-//! host-neutral way: human-readable metadata, a list of UI parameters the
-//! operator must supply, optional host requirements, and a list of *resources*
-//! to materialize. Each resource points at a [Tera] template and is rendered
-//! into a concrete file — typically a Podman Quadlet systemd unit
-//! (`.container`, `.network`, `.volume`, `.pod`, `.kube`) or a plain companion
-//! `file` shipped alongside the units.
-//!
-//! This crate is pure rendering: it does not write files, install units,
-//! reload systemd, or enforce the recipe's `requires` list. Those concerns
-//! belong to Tetra (`tetra::catalog::FileRender` and the `quadlets` and
-//! `selinux` agent modules). Tetra exposes the catalog to the control plane
-//! through the agent `recipes` module (see `agent/modules/recipes.rs` and
-//! `docs/agent-protocol.md`), which supports
-//! both a file-backed `render` action (templates on disk) and a `render_inline`
-//! action that accepts a template bundle fetched from a remote catalog, so new
-//! recipes can be published without shipping a new Tetra build.
-
 pub mod verification;
 pub mod yaml;
 
@@ -39,119 +13,54 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tera::{Context as TeraContext, Tera};
 
-/// A parsed recipe: metadata plus the parameter and resource declarations that
-/// drive rendering. This is the top-level schema deserialized from recipe YAML.
-///
-/// `recipe_id` is the stable key the catalog indexes recipes by; `name`,
-/// `description`, `category`, `icon`, `homepage`, `documentation`, and
-/// `version` are UI metadata surfaced to the dashboard. `parameters` become keys in the Tera render context, and
-/// `resources` are the files to produce.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppRecipe {
-    /// Stable identifier the catalog indexes recipes by and templates can
-    /// reference via `{{ recipe_id }}`.
     pub recipe_id: String,
-    /// Human-readable name shown in the dashboard.
     pub name: String,
-    /// Optional long-form description for the dashboard listing.
     pub description: Option<String>,
-    /// Optional grouping label used by the dashboard to organize recipes.
     pub category: Option<String>,
-    /// Optional icon asset name/URL for the dashboard.
     pub icon: Option<String>,
-    /// Optional link to the upstream project's website. Must be an
-    /// `https://` URL (enforced in [`AppRecipe::validate`]), so a dashboard
-    /// can render it as a link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub homepage: Option<String>,
-    /// Optional link to the upstream docs for running the app, usually its
-    /// container docs. Same rules as [`AppRecipe::homepage`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub documentation: Option<String>,
-    /// Recipe version, surfaced as metadata; not used to gate rendering.
     pub version: String,
-    /// Host capabilities the recipe expects (e.g. `podman`, `quadlets`).
-    /// Declarative only — this module does not verify them; the operator or
-    /// controller is expected to check before rendering.
     #[serde(default)]
     pub requires: Vec<Requirement>,
-    /// User-facing parameters. Each `key` becomes a Tera context key, so
-    /// parameter keys must be unique (enforced in [`AppRecipe::validate`]).
     #[serde(default)]
     pub parameters: Vec<Parameter>,
-    /// Files to render. Ordering is preserved; see [`Resource::depends_on`]
-    /// for ordering hints that are not enforced here.
     #[serde(default)]
     pub resources: Vec<Resource>,
 }
 
-/// A host requirement declared by a recipe.
-///
-/// Serialized with `untagged` so YAML authors may write either a bare string
-/// (`requires: [podman]`) or a detailed form
-/// (`requires: [{ key: podman, version: ">=5" }]`). Only metadata — the
-/// renderer does not check whether the host actually satisfies it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Requirement {
-    /// Bare requirement name with no version constraint.
     Named(String),
-    /// Requirement name with an optional version specifier. The version
-    /// format is opaque to this module; the controller interprets it.
     Detailed {
         key: String,
         version: Option<String>,
     },
 }
 
-/// A single user-facing parameter declared by a recipe.
-///
-/// The `key` is what templates reference (e.g. `{{ domain }}`); the remaining
-/// fields describe how the dashboard should prompt for and constrain the
-/// value. Validation in [`Parameter::validate_json`] mirrors `kind` so that a
-/// malformed `values.yaml` fails fast with a clear error instead of producing
-/// a broken unit file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parameter {
-    /// Context key the template references. Must be unique within a recipe.
     pub key: String,
-    /// Human-readable label for the dashboard input field.
     pub label: String,
-    /// Value type. Renamed from the YAML `type` field because `type` is a
-    /// Rust reserved word.
     #[serde(rename = "type")]
     pub kind: ParameterKind,
-    /// Whether the operator must supply a value. Checked during context
-    /// building, before any template is rendered.
     #[serde(default)]
     pub required: bool,
-    /// Optional placeholder text for the dashboard input field.
     pub placeholder: Option<String>,
-    /// Default value used when the operator omits the parameter. Kept as a
-    /// `JsonValue` so any scalar (string/bool/int) can serve as a default
-    /// without a separate per-type field.
     #[serde(default)]
     pub default: Option<JsonValue>,
-    /// Inclusive lower bound for `Integer` parameters.
     pub min: Option<i64>,
-    /// Inclusive upper bound for `Integer` parameters.
     pub max: Option<i64>,
-    /// Optional auto-generation strategy used when no value and no default
-    /// are provided. Currently only [`Generator::Random32`] is supported,
-    /// which is useful for secrets that should differ per install.
     pub generate: Option<Generator>,
-    /// Allowed values for `Choice` parameters. Must be non-empty when
-    /// `kind == Choice` (enforced in [`AppRecipe::validate`]).
     #[serde(default)]
     pub options: Vec<String>,
 }
 
-/// The type of value a [`Parameter`] holds, which drives both dashboard input
-/// rendering and runtime validation in [`Parameter::validate_json`].
-///
-/// `Secret` validates identically to `String` but signals to the dashboard
-/// that the input should be masked and not logged; it is not a cryptographic
-/// guarantee.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ParameterKind {
@@ -162,52 +71,25 @@ pub enum ParameterKind {
     Choice,
 }
 
-/// Strategy for auto-generating a parameter value when the operator supplies
-/// neither a value nor a default. See [`Generator::generate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Generator {
-    /// Generate a 32-character alphanumeric string. Intended for per-install
-    /// secrets (e.g. random database passwords) so two hosts don't share one.
     #[serde(rename = "random_32")]
     Random32,
 }
 
-/// A single output file declared by a recipe.
-///
-/// Both `filename` and `template` are run through Tera, so a filename like
-/// `{{ app_id }}.container` is resolved using the same context as the template
-/// body. `condition` allows optional resources (e.g. a Redis sidecar) to be
-/// skipped based on parameter values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resource {
-    /// What kind of unit/file this is. Renamed from the YAML `type` field.
-    /// Determines the Quadlet extension appended in [`ResourceKind::ext`].
     #[serde(rename = "type")]
     pub kind: ResourceKind,
-    /// Output filename, rendered through Tera so it can embed parameter
-    /// values (e.g. `{{ app_id }}.container`).
     pub filename: String,
-    /// Key of the template in the bundle. For a bundle read from disk it is
-    /// also the template's path under the templates directory.
     pub template: String,
-    /// Optional predicate controlling whether this resource is rendered.
-    /// Uses the tiny DSL parsed by `condition_matches`.
     #[serde(default)]
     pub condition: Option<String>,
-    /// Other resource filenames this one conceptually depends on. Declared
-    /// as metadata for callers/templates; the renderer itself processes
-    /// resources in declared order and does not topologically sort.
     #[serde(default)]
     pub depends_on: Vec<String>,
 }
 
-/// The kind of file a [`Resource`] produces.
-///
-/// The Quadlet variants map 1:1 to Podman Quadlet systemd unit extensions
-/// (see [`ResourceKind::ext`]). `File` is the escape hatch for companion
-/// content (e.g. an `index.html`) that ships alongside the units and is
-/// installed separately via the `quadlets.install.files` agent action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceKind {
@@ -220,11 +102,6 @@ pub enum ResourceKind {
     File,
 }
 
-/// A fully rendered resource returned to the caller or agent.
-///
-/// `Serialize` only — these values flow out to the dashboard or to disk and
-/// are never parsed back into this module, so `Deserialize` is intentionally
-/// omitted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RenderedResource {
     pub kind: ResourceKind,
@@ -232,7 +109,6 @@ pub struct RenderedResource {
     pub contents: String,
 }
 
-/// Render-context keys the renderer sets, which parameters may not use.
 const RESERVED_KEYS: &[&str] = &[
     "recipe_id",
     "name",
@@ -270,20 +146,18 @@ impl Parameter {
         Ok(value)
     }
     pub fn validate_json(&self, value: &JsonValue) -> Result<()> {
-        // An unset optional parameter is `Null`; templates handle it with
-        // Tera's `default` filter.
+        // an unset optional parameter is Null, templates deal with it using Tera's `default` filter
         if value.is_null() && !self.required {
             return Ok(());
         }
         match self.kind {
-            // `Secret` validates exactly like `String`: the distinction is a UI
-            // hint, not a separate value type.
+            // Secret is just a UI hint, it validates exactly like String
             ParameterKind::String | ParameterKind::Secret => {
                 let Some(text) = value.as_str() else {
                     bail!("parameter `{}` must be a string", self.key);
                 };
-                // Values land on unit-file lines (`Environment=KEY={{ value }}`),
-                // where a newline would add a directive of the caller's choosing.
+                // values land on unit-file lines (`Environment=KEY={{ value }}`) where a newline
+                // would add whatever directive the caller wants
                 if text.chars().any(char::is_control) {
                     bail!(
                         "parameter `{}` must be a single line without control characters",
@@ -334,12 +208,6 @@ impl Generator {
 }
 
 impl ResourceKind {
-    /// Map a resource kind to the Quadlet systemd unit extension it produces.
-    ///
-    /// Pitfall: this includes the `.` prefix for the extension.
-    ///
-    /// `File` returns an empty extension because companion files keep their own
-    /// names (e.g. `index.html`) rather than following the Quadlet naming scheme.
     #[must_use]
     pub const fn ext(&self) -> &'static str {
         match self {
@@ -353,9 +221,8 @@ impl ResourceKind {
         }
     }
 
-    /// Mode a rendered file is installed with: Quadlet units can hold
-    /// secrets (`Environment=MYSQL_PASSWORD=...`), companion files are read
-    /// by containers through bind mounts.
+    // quadlet units can hold secrets (`Environment=MYSQL_PASSWORD=...`) and companion
+    // files get read by containers through bind mounts
     #[must_use]
     pub const fn mode(self) -> u32 {
         match self {
@@ -365,10 +232,6 @@ impl ResourceKind {
     }
 }
 
-/// Load the operator-supplied parameter values from a YAML file.
-///
-/// Returns an empty map when `path` is `None` so callers can uniformly rely on
-/// recipe defaults and generators for any un-supplied parameters.
 pub fn load_values<P: AsRef<Path>>(path: Option<P>) -> Result<BTreeMap<String, JsonValue>> {
     let Some(path) = path else {
         return Ok(BTreeMap::new());
@@ -380,17 +243,7 @@ pub fn load_values<P: AsRef<Path>>(path: Option<P>) -> Result<BTreeMap<String, J
         .with_context(|| format!("failed to parse values YAML `{}`", path.display()))
 }
 
-/// Evaluate a resource's `condition` predicate against the render context.
-///
-/// This is a deliberately tiny DSL — not a full expression evaluator — to
-/// keep recipes auditable. It supports three forms:
-/// - `key == literal` / `key != literal` for equality against a literal
-///   parsed by [`parse_condition_literal`];
-/// - a bare `key`, interpreted as truthiness: a boolean value wins, `null`
-///   or a missing key is false, and any other type is an error.
-///
-/// An empty or missing condition is treated as always-true so unconditional
-/// resources (the common case) require no extra YAML.
+// deliberately tiny (not a real expression evaluator) so recipes stay auditable
 fn condition_matches(
     condition: Option<&str>,
     context: &BTreeMap<String, JsonValue>,
@@ -411,8 +264,8 @@ fn condition_matches(
 
     match context.get(condition) {
         Some(JsonValue::Bool(value)) => Ok(*value),
-        // Missing or null keys default to false so an unset optional
-        // parameter doesn't accidentally enable a conditional resource.
+        // missing or null keys are false so an unset optional parameter can't
+        // accidentally turn on a conditional resource
         Some(JsonValue::Null) | None => Ok(false),
         Some(_) => bail!("condition `{condition}` does not resolve to a boolean"),
     }
@@ -424,13 +277,6 @@ fn unquote_str<'s>(value: &'s str) -> &'s str {
     unquote_str_inner(value).unwrap_or(value)
 }
 
-/// Parse the right-hand side of a `==` / `!=` condition into a comparable
-/// JSON value.
-///
-/// Surrounding double quotes are stripped so quoted strings compare as
-/// strings (`domain == "cloud.example.test"`); `true`/`false` and integers
-/// are recognized as their native types; anything else is treated as a bare
-/// string literal. There is no null/float/list syntax — by design.
 fn parse_condition_literal(value: &str) -> JsonValue {
     match unquote_str(value) {
         "true" => JsonValue::Bool(true),
@@ -442,9 +288,6 @@ fn parse_condition_literal(value: &str) -> JsonValue {
     }
 }
 
-/// Tera filter `systemd_quote`: `value` as one double-quoted word of a
-/// systemd or Quadlet setting, so spaces, quotes, `\\` and `%` specifiers in
-/// it stay literal: `Environment={{ ("KEY=" ~ value) | systemd_quote }}`.
 fn systemd_quote(value: &str, _: tera::Kwargs, _: &tera::State) -> String {
     let mut quoted = String::with_capacity(value.len().saturating_add(2));
     quoted.push('"');
@@ -463,9 +306,8 @@ fn systemd_quote(value: &str, _: tera::Kwargs, _: &tera::State) -> String {
 }
 
 impl AppRecipe {
-    /// The `bundle_dir` the recipe renders with (its value or default), which a
-    /// pinned kube unit's `Yaml=` must point into: there is no installed bundle
-    /// to check against when only rendering.
+    // there's no installed bundle to check a pinned kube unit's `Yaml=` against
+    // when we're only rendering, so it has to point in here
     #[must_use]
     pub fn bundle_dir(&self, values: &BTreeMap<String, JsonValue>) -> Option<PathBuf> {
         let parameter = self.parameters.iter().find(|p| p.key == BUNDLE_DIR)?;
@@ -476,17 +318,12 @@ impl AppRecipe {
             .map(PathBuf::from)
     }
 
-    /// Parse and validate a recipe from an in-memory YAML string.
-    ///
-    /// Used by the agent `render_inline` / `context_inline` actions, where the
-    /// recipe body arrives over the wire rather than from the local filesystem.
     pub fn load_str(text: &str) -> Result<Self> {
         let recipe: Self = yaml::from_str(text).context("failed to parse recipe YAML")?;
         recipe.validate()?;
         Ok(recipe)
     }
 
-    /// Read, parse, and validate a recipe from a YAML file on disk.
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
         let text = fs::read_to_string(path)
@@ -494,13 +331,6 @@ impl AppRecipe {
         Self::load_str(&text).with_context(|| format!("failed to load recipe `{}`", path.display()))
     }
 
-    /// Validate recipe-level invariants that deserialization alone can't enforce.
-    ///
-    /// Called from both load paths ([`AppRecipe::load`] / [`AppRecipe::load_str`])
-    /// and again at the top of rendering, so inline bundles arriving over the
-    /// wire get the same scrutiny as on-disk recipes. The checks are kept
-    /// intentionally cheap: they catch schema mistakes that would otherwise
-    /// surface as confusing Tera or filesystem errors later.
     pub fn validate(&self) -> Result<()> {
         assert_not_empty!(self.recipe_id.trim() => "recipe_id is required");
         assert_not_empty!(self.name.trim() => "name is required");
@@ -515,8 +345,7 @@ impl AppRecipe {
             }
         }
 
-        // Parameter keys become Tera context keys, so duplicates would silently
-        // shadow each other. Reject them up front with a precise error.
+        // parameter keys become Tera context keys, so dupes would silently shadow each other
         let mut parameters = BTreeSet::new();
         for parameter in &self.parameters {
             let key = parameter.key.trim();
@@ -524,13 +353,10 @@ impl AppRecipe {
             if !parameters.insert(key) {
                 bail!("duplicate parameter `{key}`");
             }
-            // The renderer sets these itself; a parameter of the same name
-            // would be silently replaced.
+            // the renderer sets these itself, a parameter with the same name would get silently replaced
             if RESERVED_KEYS.contains(&key) {
                 bail!("parameter key `{key}` is reserved");
             }
-            // A Choice parameter with no options can never validate, so catch
-            // it here rather than failing at first render time.
             if parameter.kind == ParameterKind::Choice && parameter.options.is_empty() {
                 bail!("choice parameter `{key}` must define options");
             }
@@ -539,46 +365,27 @@ impl AppRecipe {
         Ok(())
     }
 
-    /// Render a recipe using an in-memory template bundle keyed by template name.
-    ///
-    /// Each resource's `template` is a key in `templates`. Callers with
-    /// templates on disk read them into a bundle first, as Tetra's
-    /// `AppRecipeSource::snapshot` does, so the bytes that are verified are
-    /// the bytes that are rendered.
-    ///
-    /// Rendering is two-pass per resource: the *filename* is rendered first (so
-    /// it can embed parameter values like `{{ app_id }}.container`), and then the
-    /// template body is rendered with three extra context keys injected —
-    /// `resource` (the full resource declaration), `resource_filename` (the
-    /// rendered filename), and `resource_name` (the Quadlet unit basename).
-    /// This lets a template reference its own unit name, which is useful for
-    /// cross-unit references such as `Volume=` mounts.
     pub fn render_with_templates(
         &self,
         values: &BTreeMap<String, JsonValue>,
         templates: &BTreeMap<String, String>,
     ) -> Result<Vec<RenderedResource>> {
         let context = self.build_context(values)?;
-        // Built once: every resource starts from the same base context, so
-        // one resource's `resource*` keys never leak into the next one's
-        // filename or condition.
+        // built once so one resource's `resource*` keys never leak into the next
+        // one's filename or condition
         let base = TeraContext::from_serialize(&context).context("failed to build context")?;
         let mut tera = Tera::default();
         tera.register_filter("systemd_quote", systemd_quote);
         let mut rendered = Vec::new();
 
         for resource in &self.resources {
-            // Skip optional resources whose declared predicate does not hold.
             if !condition_matches(resource.condition.as_deref(), &context)? {
                 continue;
             }
 
-            // First pass: resolve the filename with the base context only.
             let filename = tera
                 .render_str(&resource.filename, &base, false)
                 .with_context(|| format!("failed to render filename `{}`", resource.filename))?;
-            // Second pass: let the body see its own rendered filename and
-            // unit name.
             let mut tera_context = base.clone();
             tera_context.insert("resource", resource);
             tera_context.insert("resource_filename", &filename);
@@ -603,21 +410,14 @@ impl AppRecipe {
         Ok(rendered)
     }
 
-    /// Resolve a recipe's parameter context and return it as a JSON object for
-    /// the agent protocol.
-    ///
-    /// Backs the `recipes.context` and `recipes.context_inline` actions, which let
-    /// the dashboard preview what values a render *would* use (after defaults,
-    /// generators, and validation) without actually rendering any templates.
     pub fn context_for_agent(&self, values: &BTreeMap<String, JsonValue>) -> Result<JsonValue> {
         let context = self.build_context(values)?;
         let object: JsonMap<String, JsonValue> = context.into_iter().collect();
         Ok(JsonValue::Object(object))
     }
 
-    /// Pin generated values (such as `random_32` secrets) into `values`, so
-    /// they are stored with the app and stay the same across updates instead
-    /// of being generated afresh on every render.
+    // pinned so generated secrets stay the same across updates instead of
+    // getting regenerated on every render
     pub fn fill_generated(&self, values: &mut BTreeMap<String, JsonValue>) {
         for parameter in &self.parameters {
             if let Some(generator) = parameter.generate
@@ -632,7 +432,6 @@ impl AppRecipe {
         }
     }
 
-    /// Keys of the parameters holding secrets.
     pub fn secret_keys(&self) -> impl Iterator<Item = &str> {
         self.parameters
             .iter()
@@ -640,24 +439,6 @@ impl AppRecipe {
             .map(|parameter| parameter.key.as_str())
     }
 
-    /// Build the Tera render context for a recipe.
-    ///
-    /// The context always exposes `recipe_id`, `name`, `version`, and the full
-    /// `recipe` object (so templates can introspect metadata or iterate
-    /// parameters). Each declared parameter is then resolved and inserted under
-    /// its own key.
-    ///
-    /// Parameter resolution priority (first match wins):
-    /// 1. An explicit operator-supplied value from `values`;
-    /// 2. the recipe's declared `default`;
-    /// 3. a value produced by the parameter's `generate` strategy;
-    /// 4. for `required` parameters, a hard error (we must not silently render
-    ///    with a missing value);
-    /// 5. otherwise `Null`, which optional parameters can handle in-template via
-    ///    Tera's `default` filter.
-    ///
-    /// Every resolved value is type-checked by [`Parameter::validate_json`] before
-    /// being inserted, so a bad `values.yaml` fails before any template runs.
     fn build_context(
         &self,
         values: &BTreeMap<String, JsonValue>,
@@ -684,9 +465,7 @@ impl AppRecipe {
     }
 }
 
-/// A recipe link must be an `https://` URL with a host and no whitespace or
-/// control characters: dashboards render it as a link, so `javascript:` and
-/// friends must never get through.
+// dashboards render these as links, so `javascript:` and friends can't get through
 fn validate_link(field: &str, url: &str) -> Result<()> {
     let Some(rest) = url.strip_prefix("https://") else {
         bail!("{field} must be an https:// URL");
@@ -747,8 +526,7 @@ resources:
     #[test]
     fn parses_and_checks_links() {
         let yaml = serde_saphyr::to_string(&nextcloud_recipe()).unwrap();
-        // Unset links stay out of the serialized recipe (and the template
-        // context built from it).
+        // unset links stay out of the serialized recipe (and the template context built from it)
         assert!(!yaml.contains("homepage"));
 
         let with = |homepage: &str| {
@@ -945,7 +723,7 @@ resources:
             .render_with_templates(&BTreeMap::new(), &templates)
             .unwrap();
         assert_eq!(rendered[0].contents, "[Container]\nContainerName=a\n");
-        // The second filename does not see the first resource's name.
+        // the second filename doesn't see the first resource's name
         assert_eq!(rendered[1].filename, "none.txt");
         assert_eq!(rendered[1].contents, "none.txt");
         assert_eq!(rendered[0].kind.mode(), 0o600);

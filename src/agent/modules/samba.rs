@@ -1,12 +1,3 @@
-//! Samba share configuration module.
-//!
-//! Reads and replaces `/etc/samba/smb.conf`, lists configured shares by
-//! scanning for `[name]` section headers, and manages the `smb.service`
-//! systemd unit (reload/enable/disable). The `set_config` action also accepts
-//! the shared `selinux` payload so a share directory can be labeled
-//! `samba_share_t` in the same request that defines the share — otherwise
-//! SELinux will deny smbd access to the path on enforcing hosts.
-
 use serde_json::json;
 
 use crate::agent::host_command::HostCommand;
@@ -18,14 +9,9 @@ use crate::{actions, module_impl};
 
 const SMB_UNIT: &str = "smb.service";
 
-/// Samba module entry point registered under feature `samba`.
-///
-/// Dispatches `samba` actions. Config reads/writes target `smb.conf`;
-/// service actions shell out to `systemctl` against `smb.service`.
 #[derive(Clone, Copy, Debug)]
 pub struct SambaModule;
 
-/// Static capability metadata published via `capabilities`/`plan`.
 const INFO: ModuleInfo = ModuleInfo {
     name: "samba",
     feature: "samba",
@@ -65,12 +51,6 @@ actions!(Action [payload user action] => {
     Disable: DryRunRequest => config_file::unit_toggle(&INFO, action, user, SMB_UNIT, payload.dry_run),
 });
 
-/// Extracts share section names from smb.conf contents.
-///
-/// Scans for `[name]` lines and returns the inner names, skipping `[global]`
-/// (Samba's settings section, not a share). The rest of the file is not
-/// validated — malformed lines are simply ignored, mirroring smbd's own
-/// tolerant parsing posture.
 fn parse_samba_shares(contents: &str) -> Vec<String> {
     contents
         .lines()

@@ -1,5 +1,3 @@
-//! The launcher: `launcher.*`.
-
 use serde_json::json;
 
 use crate::{
@@ -14,8 +12,6 @@ use crate::{
 use super::{AuthService, Caller, require_client};
 
 impl AuthService {
-    // --- Launcher --------------------------------------------------------
-
     pub(super) fn launcher_list(&self, caller: &Caller) -> ApiResult {
         let viewer = caller.viewer("list")?;
         let access = self.access();
@@ -31,8 +27,8 @@ impl AuthService {
 
     pub(super) fn launcher_get(&self, caller: &Caller, p: &LauncherIdParams) -> ApiResult {
         let viewer = caller.viewer("get")?;
-        // Hidden entries are `not_found` too, so callers cannot tell them
-        // from missing ones.
+        // hidden entries are `not_found` too so callers can't tell them apart
+        // from missing ones
         let entry = self
             .inner
             .launcher
@@ -85,10 +81,8 @@ impl AuthService {
         self.launcher_public_json()
     }
 
-    /// Whether `uid` may open entry `id`: for the dashboard's OIDC provider
-    /// and Caddy `forward_auth`, which may run without the user's session (a
-    /// token refresh, for example). Dashboard only; no token. Accounts that
-    /// may not log in, unknown entries and hidden entries are all `false`.
+    // no token bc the dashboard's OIDC provider and Caddy `forward_auth` may
+    // call this without the user's session (a token refresh, for example)
     pub(super) fn launcher_can_access(&self, client: ClientKind, p: &CanAccessParams) -> ApiResult {
         require_client(client, ClientKind::Dashboard)?;
         let allowed = match self.inner.accounts.by_uid(p.uid)? {
@@ -126,7 +120,6 @@ pub(super) struct LauncherIdParams {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LauncherSetParams {
-    /// The entry to replace; a new entry is added without one.
     #[serde(default)]
     id: Option<String>,
     entry: EntryInput,

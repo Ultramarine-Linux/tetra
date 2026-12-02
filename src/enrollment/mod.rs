@@ -1,12 +1,3 @@
-//! Host-initiated, device-code enrollment for outbound remote control.
-//!
-//! The host generates a key pair and a certificate signing request with the
-//! `clientAuth` extended key usage. Once an administrator approves the
-//! request, the controller signs it and returns the client certificate that
-//! `agent-connect` (or `agent-serve` with `remote.enabled`) presents over
-//! mTLS. Nothing is registered for inbound connections: the host only ever
-//! dials out. See `docs/remote-enrollment.md` for the controller side.
-
 mod enroll;
 pub mod renewal;
 pub mod store;
@@ -20,8 +11,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// Version of the enrollment request/response shape. See
-/// `docs/remote-enrollment.md`.
 const ENROLLMENT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, clap::Args)]
@@ -68,12 +57,11 @@ pub struct UnenrollOptions {
     pub skip_service: bool,
 }
 
-/// What `run` resolved from its options and prompts.
 #[derive(Debug)]
 struct Inputs {
-    /// Controller base URL, without a trailing `/`.
+    // no trailing `/`
     dashboard_url: String,
-    /// Browser-reachable base URL, without a trailing `/`.
+    // no trailing `/`
     verification_url: String,
     hostname: String,
     display_name: String,
@@ -97,7 +85,6 @@ struct CreateResponse {
     interval: u64,
 }
 
-/// The controller's answer to a poll, tagged by `status`.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum PollStatus {
@@ -109,13 +96,10 @@ enum PollStatus {
     Unknown,
 }
 
-/// Fields the controller returns with `"status": "approved"`.
 #[derive(Debug, Deserialize)]
 struct Approval {
     host_id: String,
     control_plane_url: String,
-    /// PEM client certificate signed from our CSR, leaf first.
     client_certificate: String,
-    /// PEM CA bundle for the controller's WSS endpoint.
     server_ca_certificate: String,
 }

@@ -1,27 +1,15 @@
-//! Development TCP listener for the session protocol (`agent-ws-serve`).
-//!
-//! Compiled only with the `dev-listener` feature, so release builds cannot
-//! listen on the network. It serves exactly what the Unix socket serves
-//! ([`super::local_protocol`]: `hello`, then token-authenticated requests to
-//! the same [`AuthService`](crate::auth::AuthService)), so a dashboard or OOBE
-//! checkout can run against a real Tetra without the socket, its group, or
-//! the service accounts.
-//!
-//! TCP has no peer credentials, so the listener cannot tell the dashboard
-//! from the OOBE, or either from any other local process. Every connection is
-//! treated as the one [`ClientKind`] given on the command line. That is why
-//! the listener only binds loopback addresses, and why it must never ship:
-//! any process on the host can reach it.
-//!
-//! Browsers let any web page open a WebSocket to any address, loopback
-//! included, and only mark it with an `Origin` header. Handshakes that carry
-//! one are refused, so a page open on the development machine cannot use the
-//! listener; the dashboard and OOBE backends send no `Origin`.
-//!
-//! There is no TLS. The listener is loopback-only and development-only; plain
-//! TLS would not identify the local process, while mutual TLS would require a
-//! separate client-credential setup. Do not expose it to other hosts.
-//! Production uses the Unix socket.
+/* dev only (the dev-listener feature) so release builds can't listen on the
+ * network at all. tcp has no peer credentials, so every connection gets the
+ * one client kind from --client and any local process can reach it. that's
+ * why it only binds loopback and why it can't ship.
+ *
+ * browsers let any page open a websocket to loopback and only tag it with an
+ * Origin header, so handshakes with an Origin get refused. the dashboard and
+ * OOBE backends never send one.
+ *
+ * no TLS either. plain TLS wouldn't identify the local process and mTLS would
+ * need its own client credential setup, so prod uses the unix socket
+ */
 
 use std::{io, net::SocketAddr};
 
@@ -34,10 +22,8 @@ use super::{
 };
 use crate::auth::sessions::ClientKind;
 
-/// Default address of `agent-ws-serve`.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7780";
 
-/// Bind `listen`, refusing anything but a loopback address.
 pub async fn bind(listen: SocketAddr) -> Result<TcpListener> {
     ensure_loopback(listen)?;
     let listener = TcpListener::bind(listen)
@@ -47,7 +33,7 @@ pub async fn bind(listen: SocketAddr) -> Result<TcpListener> {
 }
 
 fn ensure_loopback(listen: SocketAddr) -> Result<()> {
-    // `to_canonical` so that `::ffff:127.0.0.1` counts as loopback too.
+    // to_canonical so ::ffff:127.0.0.1 counts as loopback too
     ensure!(
         listen.ip().to_canonical().is_loopback(),
         "the development listener only binds loopback addresses (127.0.0.0/8 or ::1), not {}",
@@ -64,8 +50,6 @@ impl Listener for TcpListener {
     }
 }
 
-/// Accept connections forever and run the session protocol on each as
-/// `client`.
 pub async fn serve(listener: TcpListener, server: LocalServer, client: ClientKind) -> Result<()> {
     eprintln!(
         "development listener: serving the session protocol on ws://{} as the {client:?} \
@@ -228,7 +212,6 @@ mod tests {
             other => panic!("expected a 403, got {other:?}"),
         }
 
-        // No `Origin`: a backend, which still gets in.
         let (mut socket, _) = connect_async(format!("ws://{address}/")).await.unwrap();
         let ServerFrame::Hello { .. } = receive(&mut socket).await else {
             panic!("expected hello")

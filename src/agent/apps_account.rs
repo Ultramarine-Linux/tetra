@@ -1,26 +1,3 @@
-//! The `ultramarine-apps` service account that user apps run under.
-//!
-//! Every app a user installs is a rootless Quadlet of this one system
-//! account (`systemd/tetra.sysusers.conf`): its units live in
-//! `~ultramarine-apps/.config/containers/systemd`, its companion files and
-//! manifests in `~ultramarine-apps/.local/share/tetra/quadlets`, and its
-//! services in the account's user manager, which lingers so they run without
-//! a login. Rootful Quadlets are kept for real system services (`scope:
-//! "system"`).
-//!
-//! Tetra writes the account's files as root and hands them to the account
-//! ([`Owner`]). Since the account (and so any app container's root) owns
-//! that tree, nothing below the home is used by path: every operation goes
-//! through [`Tree`], which resolves paths from the
-//! home's descriptor with `openat2` and never follows a symlink, and
-//! ownership and modes are set with `fchown`/`fchmod` on open descriptors.
-//!
-//! `systemd-sysusers` does not allocate subordinate UIDs and GIDs, which
-//! rootless Podman needs, so [`AppsAccount::provision`] adds a free range
-//! with `usermod --add-subuids/--add-subgids` the first time an app is
-//! converged, enables lingering, and gives the account's container storage
-//! the labels of `/var/lib/containers/storage`.
-
 use std::{os::fd::BorrowedFd, path::Component, sync::Arc};
 
 use nix::unistd::User;
@@ -28,30 +5,19 @@ use nix::unistd::User;
 use crate::agent::{host_command::Commands, tree::Tree};
 use crate::prelude::*;
 
-/// The account user apps run as.
 pub const APPS_USER: &str = "ultramarine-apps";
-/// Fixed UID and GID of [`APPS_USER`] (`systemd/tetra.sysusers.conf`).
 pub const APPS_UID: u32 = 242;
-/// Home of [`APPS_USER`], used when the account does not exist (yet).
 pub const APPS_HOME: &str = "/var/lib/ultramarine-apps";
-/// `systemctl --user -M` target for the account's user manager.
 pub const SYSTEMCTL_MACHINE: &str = "ultramarine-apps@";
 
-/// Quadlet units, relative to the home (what rootless Quadlet scans).
 const QUADLET_DIR: &str = ".config/containers/systemd";
-/// Companion files and app manifests, relative to the home.
 const DATA_DIR: &str = ".local/share/tetra/quadlets";
-/// Rootless Podman's storage, relative to the home.
 const STORAGE_DIR: &str = ".local/share/containers/storage";
-/// Rootful storage, whose labels the account's storage gets.
 const SYSTEM_STORAGE: &str = "/var/lib/containers/storage";
-/// Records that the account's storage got [`SYSTEM_STORAGE`]'s labels (the
-/// equivalence rule was added and `restorecon` succeeded). Root's, unlike
-/// anything in the account's home.
+// root owns this one, unlike anything in the account's home
 const STORAGE_LABELS_STAMP: &str = "/var/lib/tetra/apps-storage-labels";
 
-/// Directories that are never the account's home: handing one to the
-/// account would give it the system.
+// handing any of these to the account would give it the whole system
 const SYSTEM_DIRS: &[&str] = &[
     "/",
     "/bin",
@@ -86,7 +52,6 @@ const SYSTEM_DIRS: &[&str] = &[
     "/var/srv",
     "/var/tmp",
 ];
-/// Trees no home is below.
 const SYSTEM_TREES: &[&str] = &[
     "/boot",
     "/dev",
@@ -97,14 +62,11 @@ const SYSTEM_TREES: &[&str] = &[
     "/var/lib/tetra",
 ];
 
-/// Fedora's `SUB_UID_MIN`/`SUB_GID_MIN` (`/etc/login.defs`).
+// these three mirror Fedora's SUB_UID_*/SUB_GID_* in /etc/login.defs
 const SUBID_MIN: u64 = 524_288;
-/// Fedora's `SUB_UID_MAX`/`SUB_GID_MAX`.
 const SUBID_MAX: u64 = 600_100_000;
-/// Fedora's `SUB_UID_COUNT`/`SUB_GID_COUNT`: one full 16-bit namespace.
 const SUBID_COUNT: u64 = 65_536;
 
-/// The account's IDs and home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppsAccount {
     pub uid: u32,
@@ -112,40 +74,27 @@ pub struct AppsAccount {
     pub home: PathBuf,
 }
 
-/// Host files [`AppsAccount::provision`] reads, so tests can point them at
-/// a temporary directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPaths {
     pub subuid: PathBuf,
     pub subgid: PathBuf,
-    /// logind's linger flags (`/var/lib/systemd/linger/<user>`).
     pub linger_dir: PathBuf,
-    /// The policy's local file-context equivalences (`semanage fcontext
-    /// -a -e`), or `None` on a host without SELinux.
     pub selinux_subs: Option<PathBuf>,
-    /// Where Tetra records that the account's storage was labeled.
     pub storage_labels_stamp: PathBuf,
 }
 
 type ChownFn = dyn Fn(BorrowedFd<'_>, &Path, u32, u32) -> io::Result<()> + Send + Sync;
 
-/// Hands files and directories Tetra creates (as root) to the apps account,
-/// through their open descriptors [`Tree`].
 #[derive(Clone)]
 pub struct Owner {
     uid: u32,
     gid: u32,
     chown: Arc<ChownFn>,
-    /// Whether a home of Tetra's own that it did not just create may be
-    /// taken over: only for tests, whose fake chown leaves the home theirs.
     adopt_existing: bool,
 }
 
-/// Warn when the apps account does not have its fixed UID and GID.
-///
-/// That happens on a host where `ultramarine-apps` existed before the IDs
-/// were fixed; apps still work, but files restored from another host (or a
-/// Quadlet that names the UID) would not match.
+// only happens on hosts where ultramarine-apps existed before the ids were
+// fixed. apps still work, but files restored from another host won't match
 pub fn check_apps_account() {
     match User::from_name(APPS_USER) {
         Ok(Some(user)) if user.uid.as_raw() == APPS_UID && user.gid.as_raw() == APPS_UID => {}
@@ -163,10 +112,6 @@ pub fn check_apps_account() {
 }
 
 impl AppsAccount {
-    /// The account from the user database, if it exists.
-    ///
-    /// # Errors
-    /// Fails when the user database cannot be read.
     pub fn lookup() -> Result<Option<Self>> {
         Ok(User::from_name(APPS_USER)
             .with_context(|| format!("failed to look up `{APPS_USER}`"))?
@@ -177,14 +122,11 @@ impl AppsAccount {
             }))
     }
 
-    /// The account, or [`expected`](Self::expected) when it does not exist
-    /// (paths for listings and dry runs).
     #[must_use]
     pub fn resolve() -> Self {
         Self::lookup().ok().flatten().unwrap_or_else(Self::expected)
     }
 
-    /// The account as `tetra.sysusers.conf` declares it.
     #[must_use]
     pub fn expected() -> Self {
         Self {
@@ -194,10 +136,6 @@ impl AppsAccount {
         }
     }
 
-    /// The account, which must exist.
-    ///
-    /// # Errors
-    /// Fails when it does not.
     pub fn require() -> Result<Self> {
         Self::lookup()?.with_context(|| {
             format!(
@@ -207,48 +145,29 @@ impl AppsAccount {
         })
     }
 
-    /// Where rootless Quadlet looks for the account's units.
     #[must_use]
     pub fn quadlet_dir(&self) -> PathBuf {
         self.home.join(QUADLET_DIR)
     }
 
-    /// The data root of companion files and app manifests.
     #[must_use]
     pub fn data_dir(&self) -> PathBuf {
         self.home.join(DATA_DIR)
     }
 
-    /// Rootless Podman's storage.
     #[must_use]
     pub fn storage_dir(&self) -> PathBuf {
         self.home.join(STORAGE_DIR)
     }
 
-    /// `XDG_RUNTIME_DIR` of the account's user manager.
     #[must_use]
     pub fn runtime_dir(&self) -> PathBuf {
         runtime_dir(self.uid)
     }
 
-    /// Prepare the host to run the account's services, recording what ran
-    /// (or would, on a dry run) in `commands`:
-    ///
-    /// 1. subordinate UIDs and GIDs, when `/etc/subuid`/`/etc/subgid` have
-    ///    none for the account (`usermod --add-subuids/--add-subgids`);
-    /// 2. lingering, so the user manager runs from boot without a login
-    ///    (`loginctl enable-linger`), then `systemctl start user@<uid>`, so
-    ///    the manager is up before Tetra talks to it;
-    /// 3. on SELinux hosts, the labels of rootful storage for the account's
-    ///    storage (`semanage fcontext -a -e`, then `restorecon -R`, see
-    ///    [`label_storage`](Self::label_storage)).
-    ///
-    /// Each step is skipped when the host already has it, so this is cheap
-    /// to repeat. Directories made in the home are handed to `owner`.
-    ///
-    /// # Errors
-    /// Fails when a host file cannot be read, no free subordinate range is
-    /// left, the home is refused, or a command fails.
+    // systemd-sysusers doesn't allocate subuids/subgids (rootless podman needs
+    // them), so we add a free range here. every step gets skipped when the host
+    // already has it, so this is cheap to repeat
     pub fn provision(
         &self,
         host: &HostPaths,
@@ -291,13 +210,9 @@ impl AppsAccount {
         Ok(())
     }
 
-    /// Give the account's storage the labels of rootful storage, unless
-    /// `stamp` records that this was done: add the equivalence rule to the
-    /// policy (unless `subs` already has it), create the storage (rootless
-    /// Podman would only make it on first use, and `restorecon` fails on a
-    /// missing path), relabel it with `restorecon -R`, and write `stamp`.
-    /// The stamp, not the rule, decides, so a relabel that failed is
-    /// retried on the next converge. A dry run only plans the commands.
+    // the stamp decides, not the fcontext rule, so a relabel that failed gets
+    // retried on the next converge. restorecon fails on a missing path and
+    // rootless podman only makes the storage on first use, so we make it first
     fn label_storage(
         &self,
         subs: &Path,
@@ -311,7 +226,7 @@ impl AppsAccount {
             .to_str()
             .with_context(|| format!("`{}` is not valid UTF-8", storage.display()))?;
         let labeled = format!("{storage_arg} {SYSTEM_STORAGE}\n");
-        // Unreadable (missing, or not root on a dry run) means not done yet.
+        // unreadable (missing, or not root on a dry run) means not done yet
         if fs::read_to_string(stamp).is_ok_and(|contents| contents == labeled) {
             return Ok(());
         }
@@ -335,14 +250,8 @@ impl AppsAccount {
     }
 }
 
-/// Refuse a home that cannot be the account's.
-///
-/// That is one that is not an absolute plain path, or is (or is below) a
-/// system directory, such as `/` from a broken account database: Tetra
-/// hands the home to the account.
-///
-/// # Errors
-/// Fails when `home` is refused.
+// a broken account db could hand us / as the home, and tetra gives the home
+// to the account
 pub fn check_home(home: &Path) -> Result<()> {
     let refuse = |why: &str| {
         anyhow::anyhow!(
@@ -364,14 +273,12 @@ pub fn check_home(home: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `/run/user/<uid>`, a user manager's `XDG_RUNTIME_DIR`.
 #[must_use]
 pub fn runtime_dir(uid: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{uid}"))
 }
 
 impl HostPaths {
-    /// This host's.
     #[must_use]
     pub fn system() -> Self {
         let selinux = crate::agent::selinux::selinux_enabled();
@@ -389,7 +296,6 @@ impl HostPaths {
     }
 }
 
-/// `SELINUXTYPE` from `/etc/selinux/config` (`targeted` by default).
 fn selinux_policy_type() -> String {
     fs::read_to_string("/etc/selinux/config")
         .ok()
@@ -412,7 +318,6 @@ fn read_or_empty(path: &Path) -> Result<String> {
     }
 }
 
-/// The `(start, count)` ranges of a `/etc/subuid`-style file.
 fn subid_ranges(contents: &str) -> impl Iterator<Item = (&str, u64, u64)> {
     contents.lines().filter_map(|line| {
         let mut fields = line.trim().split(':');
@@ -423,14 +328,12 @@ fn subid_ranges(contents: &str) -> impl Iterator<Item = (&str, u64, u64)> {
     })
 }
 
-/// Whether the file gives `name` (or its UID) a range.
 fn has_subids(contents: &str, name: &str, uid: u32) -> bool {
     let uid = uid.to_string();
     subid_ranges(contents).any(|(owner, _, count)| (owner == name || owner == uid) && count > 0)
 }
 
-/// The first free range of [`SUBID_COUNT`] IDs within Fedora's limits, as
-/// `useradd` would pick it.
+// first fit, same as useradd would pick it
 fn free_subid_range(contents: &str) -> Option<u64> {
     let mut taken: Vec<(u64, u64)> = subid_ranges(contents)
         .map(|(_, start, count)| (start, start.saturating_add(count)))
@@ -446,7 +349,6 @@ fn free_subid_range(contents: &str) -> Option<u64> {
     (candidate.saturating_add(SUBID_COUNT - 1) <= SUBID_MAX).then_some(candidate)
 }
 
-/// Whether `file_contexts.subs` maps `path` to `target`.
 fn has_equivalence(subs: &str, path: &str, target: &str) -> bool {
     subs.lines().any(|line| {
         let mut fields = line.split_whitespace();
@@ -464,7 +366,6 @@ impl std::fmt::Debug for Owner {
 }
 
 impl Owner {
-    /// Change ownership with `fchown`.
     #[must_use]
     pub fn new(account: &AppsAccount) -> Self {
         Self::with_chown(account, |fd, _, uid, gid| {
@@ -477,8 +378,6 @@ impl Owner {
         })
     }
 
-    /// Change ownership with `chown`, which gets the open file and its path
-    /// (for messages; a fake, in tests).
     pub fn with_chown<F>(account: &AppsAccount, chown: F) -> Self
     where
         F: Fn(BorrowedFd<'_>, &Path, u32, u32) -> io::Result<()> + Send + Sync + 'static,
@@ -491,9 +390,6 @@ impl Owner {
         }
     }
 
-    /// Also take over a home of Tetra's own that it did not just create
-    /// (tests: a fake chown never hands the home over, so it stays theirs
-    /// after the first write).
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn adopting_existing_homes(mut self) -> Self {
@@ -501,12 +397,6 @@ impl Owner {
         self
     }
 
-    /// The owner of files written for the apps scope: the account, when
-    /// Tetra runs as root and this is no dry run. Without root (tests,
-    /// development) nothing can be given away, and files stay the caller's.
-    ///
-    /// # Errors
-    /// Fails when Tetra is root and the account does not exist.
     pub fn for_apps(dry_run: bool) -> Result<Option<Self>> {
         if dry_run || !nix::unistd::geteuid().is_root() {
             return Ok(None);
@@ -514,11 +404,6 @@ impl Owner {
         Ok(Some(Self::new(&AppsAccount::require()?)))
     }
 
-    /// Give the open file or directory `fd` (at `path`) to the account,
-    /// unless it already belongs to it.
-    ///
-    /// # Errors
-    /// Fails when `fd` cannot be inspected or given away.
     pub fn claim(&self, fd: BorrowedFd<'_>, path: &Path) -> Result<()> {
         let stat = rustix::fs::fstat(fd)
             .map_err(io::Error::from)
@@ -530,12 +415,12 @@ impl Owner {
         Ok(())
     }
 
-    /// Whether a home owned by `uid` may be written to and handed to the
-    /// account: it must already be the account's, or be one Tetra just
-    /// `created` (so its own). Anyone else's directory, root's included, is
-    /// refused rather than given away, in case the account database points
-    /// the home somewhere it should not (`systemd-tmpfiles` creates the home
-    /// as the account's, so a root-owned one is not the expected home).
+    /* anyone else's dir (root's included) gets refused instead of given away, in
+     * case the account db points the home somewhere weird.
+     *
+     * systemd-tmpfiles creates the home as the account's, so a root-owned one
+     * isn't the expected home
+     */
     #[must_use]
     pub fn may_own_home(&self, uid: u32, created: bool) -> bool {
         uid == self.uid
@@ -547,14 +432,12 @@ impl Owner {
 pub(crate) mod tests {
     use super::*;
 
-    /// An owner whose chown records the paths it was asked to give away,
-    /// relative to `home`.
     pub(crate) fn recording_owner(home: &Path) -> (Owner, Arc<std::sync::Mutex<Vec<String>>>) {
         let chowned = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = Arc::clone(&chowned);
         let base = home.to_path_buf();
         let account = AppsAccount {
-            // Never the test's own IDs, so every entry is recorded.
+            // never the test's own ids, so every entry gets recorded
             uid: u32::MAX - 1,
             gid: u32::MAX - 1,
             home: home.to_path_buf(),
@@ -618,7 +501,6 @@ pub(crate) mod tests {
             free_subid_range("a:524288:65536\nb:589824:65536\n"),
             Some(655_360)
         );
-        // A gap big enough is reused; one too small is skipped.
         assert_eq!(
             free_subid_range("b:655360:65536\n"),
             Some(524_288),
@@ -628,9 +510,7 @@ pub(crate) mod tests {
             free_subid_range("a:524288:65536\nc:600000:65536\n"),
             Some(665_536)
         );
-        // Ranges below the minimum do not matter.
         assert_eq!(free_subid_range("x:100000:65536\n"), Some(524_288));
-        // Nothing fits below the maximum.
         assert_eq!(free_subid_range("x:524288:600000000\n"), None);
     }
 
@@ -683,10 +563,8 @@ pub(crate) mod tests {
                 "restorecon -R /var/lib/ultramarine-apps/.local/share/containers/storage",
             ]
         );
-        // A dry run changes nothing.
         assert!(!host.storage_labels_stamp.exists());
 
-        // Without SELinux there is nothing to label.
         let mut commands = Commands::fake(true, "");
         let mut host = host;
         host.selinux_subs = None;
@@ -721,7 +599,6 @@ pub(crate) mod tests {
             storage.display()
         );
         let restorecon = format!("restorecon -R {}", storage.display());
-        // `restorecon` fails on a missing path, as the real one does.
         let runner = |failing: bool| {
             let storage = storage.clone();
             move |program: &str, args: &[&str]| {
@@ -740,8 +617,8 @@ pub(crate) mod tests {
             }
         };
 
-        // The rule is added and the storage made (and handed over) before
-        // the relabel; the relabel fails, so nothing is recorded.
+        // the rule gets added and the storage made before the relabel. the relabel
+        // fails, so nothing gets recorded
         let mut commands = Commands::with_runner(false, runner(true));
         account
             .provision(&host, Some(owner.clone()), &mut commands)
@@ -763,7 +640,6 @@ pub(crate) mod tests {
         );
         assert!(!host.storage_labels_stamp.exists());
 
-        // The rule is there now, but the storage still needs its labels.
         fs::write(
             host.selinux_subs.as_ref().unwrap(),
             format!("{} /var/lib/containers/storage\n", storage.display()),
@@ -782,14 +658,12 @@ pub(crate) mod tests {
             format!("{} /var/lib/containers/storage\n", storage.display())
         );
 
-        // Done once, then never again.
         let mut commands = Commands::with_runner(false, runner(true));
         account
             .provision(&host, Some(owner.clone()), &mut commands)
             .unwrap();
         assert_eq!(planned(&commands), ["systemctl start user@242.service"]);
 
-        // A stamp for another storage does not count.
         fs::write(
             &host.storage_labels_stamp,
             "/elsewhere /var/lib/containers/storage\n",
@@ -828,7 +702,6 @@ pub(crate) mod tests {
             check_home(Path::new(home)).unwrap();
         }
 
-        // Nothing is labeled in a refused home.
         let dir = tempfile::tempdir().unwrap();
         let account = AppsAccount {
             home: PathBuf::from("/"),

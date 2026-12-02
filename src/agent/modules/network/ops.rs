@@ -1,5 +1,3 @@
-//! The action bodies behind `configure`, `connect_wifi`, `scan_wifi`, and raw keyfile access.
-
 use serde_json::json;
 
 use crate::agent::host_command::HostCommand;
@@ -42,11 +40,8 @@ pub(super) fn scan_wifi(interface: &str, rescan: Option<bool>) -> Result<Vec<wif
     Ok(wifi::parse_scan(&result.stdout))
 }
 
-/// Validate, render, and (outside dry-run) apply a Wi-Fi profile as
-/// `wifi-<interface>.nmconnection` in `dir`. `scan` lists the networks the
-/// (validated) interface can see, to tell WPA3-only and hidden networks
-/// apart, and fails if it is not a Wi-Fi device or cannot scan; it is not
-/// run in dry-run, so key management is only decided when connecting.
+// the scan tells WPA3-only and hidden networks apart. it doesn't run on a
+// dry run, so key management only gets decided when actually connecting
 pub(super) fn connect_wifi(
     payload: &NetworkConnectWifiRequest,
     dir: &Path,
@@ -67,10 +62,10 @@ pub(super) fn connect_wifi(
     } else {
         wifi::KeyManagement::WpaPsk
     };
-    // A network the scan did not see is probed for, in case it is hidden.
+    // a network the scan didn't see gets probed for in case it's hidden
     let hidden = payload.hidden || (!payload.dry_run && seen.is_none());
-    // Without a scan, a dry run cannot know whether the network takes SAE,
-    // so it only checks the password against SAE's wider rules.
+    // without a scan a dry run can't know if the network takes SAE,
+    // so it only checks the password against SAE's looser rules
     let checked_as = if payload.dry_run {
         wifi::KeyManagement::Sae
     } else {
@@ -112,8 +107,6 @@ pub(super) fn connect_wifi(
     Ok(response)
 }
 
-/// Validate, render, and (outside dry-run) safely apply a structured
-/// configuration as the keyfile `<name>.nmconnection` in `dir`.
 pub(super) fn configure(
     payload: &NetworkConfigureRequest,
     dir: &Path,
@@ -137,10 +130,6 @@ pub(super) fn configure(
     Ok(profile.finish(response, shown))
 }
 
-/// Where `profile`'s 802.1X certificate and key paths may point: the
-/// host's certificate store, except other profiles' directories in
-/// `certs_dir`, the one Tetra keeps PEM contents in (inside it, except in
-/// tests).
 fn cert_roots<'a>(certs_dir: &'a Path, profile: &'a str) -> keyfile::CertRoots<'a> {
     keyfile::CertRoots {
         pki: Path::new(keyfile::PKI_DIR),
@@ -150,8 +139,6 @@ fn cert_roots<'a>(certs_dir: &'a Path, profile: &'a str) -> keyfile::CertRoots<'
 }
 
 impl Profile {
-    /// The profile `name`, with its keyfile in `dir` and its certificates
-    /// in `certs_dir`.
     fn locate(name: &str, dir: &Path, certs_dir: &Path) -> Result<Self> {
         let path = keyfile_path_for(dir, name)?;
         let uuid = read_keyfile(&path)?
@@ -165,13 +152,10 @@ impl Profile {
         })
     }
 
-    /// Point `settings`' PEM contents at the files they are stored as,
-    /// returning those files for [`SafeApply`] to write.
     fn externalize(&self, settings: Option<&mut Wired8021x>) -> Vec<certs::PemFile> {
         settings.map_or_default(|settings| certs::externalize(settings, &self.certs))
     }
 
-    /// The change writing `contents` (and `pem_files`) as this profile.
     fn change<'a>(
         &'a self,
         interface: &'a str,
@@ -188,15 +172,10 @@ impl Profile {
         }
     }
 
-    /// A dry run's response: where the profile would go and, with
-    /// passwords redacted, what it would hold. PEM contents would be
-    /// stored as files, which `keyfile` already points at.
     fn dry_run(self, keyfile: &str) -> Value {
         json!({ "path": self.path, "uuid": self.uuid, "keyfile": keyfile, "applied": false, "dry_run": true })
     }
 
-    /// Completes [`SafeApply`]'s response with the profile's UUID and
-    /// redacted keyfile.
     fn finish(self, mut response: Value, keyfile: String) -> Value {
         response["uuid"] = self.uuid.into();
         response["keyfile"] = keyfile.into();
@@ -216,8 +195,8 @@ pub(super) fn get_config(payload: &NetworkConfigRequest, dir: &Path) -> Result<V
 
 pub(super) fn set_config(payload: &NetworkWriteConfigRequest, dir: &Path) -> Result<Value> {
     let path = validate_keyfile_path(dir, &payload.path)?;
-    // The keyfile always gets its default label; letting a caller choose
-    // other paths or types would turn this into a root-run `semanage`.
+    // the keyfile always gets its default label. letting a caller
+    // pick paths or types would turn this into a root-run `semanage`
     if let Some(SelinuxOptions {
         path: label_path,
         path_pattern,
@@ -231,8 +210,7 @@ pub(super) fn set_config(payload: &NetworkWriteConfigRequest, dir: &Path) -> Res
              selinux.path, path_pattern and context_type are not accepted"
         );
     }
-    // Only touch the filesystem outside dry-run; SELinux planning below
-    // still runs so the response previews the relabel.
+    // SELinux planning below still runs on a dry run so the response previews the relabel
     if !payload.dry_run {
         write_keyfile(&path, payload.contents.as_bytes())?;
     }

@@ -1,16 +1,8 @@
-//! 802.1X certificates and keys sent as PEM contents.
-//!
-//! NetworkManager keyfiles refer to certificates by path, so PEM contents in
-//! a `wired_8021x` or `wpa-enterprise` request are stored in one directory
-//! per profile under [`CERTS_DIR`] (directories `0700`, files `0600`, root
-//! only) and the request is rewritten to point at them ([`externalize`]).
-//! `/etc/pki` keeps the `cert_t` SELinux label, which NetworkManager and
-//! `wpa_supplicant` may read.
-//!
-//! Each file is named after a hash of its contents, so writing a new
-//! profile never changes a file the previous one (which a rollback may
-//! restore) points at. Once a change settles, [`prune`] removes every file
-//! the profile on disk no longer names, and the directory with the last one.
+// NetworkManager keyfiles refer to certs by path, so PEM contents from a
+// request get stored here and the request is rewritten to point at them.
+//
+// each file is named after a hash of its contents, so writing a new profile
+// never changes a file the previous one (which a rollback may restore) points at
 
 use std::io;
 
@@ -21,10 +13,9 @@ use crate::auth::sessions::hex;
 use crate::prelude::*;
 use crate::types::{Wired8021x, is_pem};
 
-/// Where PEM contents are stored, one directory per connection profile.
+// `/etc/pki` keeps the `cert_t` label, which NetworkManager and wpa_supplicant can read
 pub(super) const CERTS_DIR: &str = "/etc/pki/tetra/802-1x";
 
-/// PEM contents to store at `path`. `Debug` leaves the contents out.
 pub(super) struct PemFile {
     pub path: PathBuf,
     contents: Vec<u8>,
@@ -38,8 +29,6 @@ impl std::fmt::Debug for PemFile {
     }
 }
 
-/// Replace each PEM value in `settings` with the path it is stored at in
-/// `dir` (the profile's directory), returning the files to write.
 #[must_use]
 pub(super) fn externalize(settings: &mut Wired8021x, dir: &Path) -> Vec<PemFile> {
     let mut files = Vec::new();
@@ -62,12 +51,6 @@ pub(super) fn externalize(settings: &mut Wired8021x, dir: &Path) -> Vec<PemFile>
     files
 }
 
-/// Write `files` (all in one profile's directory), creating the directory
-/// and [`CERTS_DIR`]-style parent `0700`. Files already holding the same
-/// contents are left alone. Returns the files written.
-///
-/// # Errors
-/// Errs when a directory is a symlink or any filesystem step fails.
 pub(super) fn write(files: &[PemFile]) -> Result<Vec<PathBuf>> {
     let mut written = Vec::new();
     let mut prepared = Vec::new();
@@ -92,11 +75,7 @@ pub(super) fn write(files: &[PemFile]) -> Result<Vec<PathBuf>> {
     Ok(written)
 }
 
-/// Remove the files in `dir` that `keyfile` (the profile now on disk, if
-/// any) does not name, by their path in `dir` or their resolved path (how
-/// validation renders a path the request gave), and `dir` itself once it is
-/// empty. Failures are
-/// logged, not returned: the profile change itself has already happened.
+// failures only get logged bc the profile change itself already happened
 pub(super) fn prune(dir: &Path, keyfile: Option<&[u8]>) {
     let keyfile = keyfile.map_or_default(String::from_utf8_lossy);
     let entries = match fs::read_dir(dir) {
@@ -117,7 +96,7 @@ pub(super) fn prune(dir: &Path, keyfile: Option<&[u8]>) {
             eprintln!("failed to remove `{}`: {error}", path.display());
         }
     }
-    // Fails (and is meant to) while files remain.
+    // fails on purpose while files remain
     let _removed: io::Result<()> = fs::remove_dir(dir);
 }
 
@@ -179,9 +158,7 @@ mod tests {
                 path.display()
             );
         }
-        // Writing the same contents again changes nothing.
         assert_eq!(write(&files).unwrap(), Vec::<PathBuf>::new());
-        // The same contents always get the same path.
         let mut again = self::settings();
         let _files = externalize(&mut again, &dir);
         assert_eq!(again.private_key.as_deref(), Some(key.as_str()));
@@ -201,7 +178,6 @@ mod tests {
         assert!(Path::new(&key).exists());
         assert!(!Path::new(&settings.ca_cert.unwrap()).exists());
 
-        // No profile left: everything goes, directory included.
         prune(&dir, None);
         assert!(!dir.exists());
         prune(&dir, None);
@@ -209,7 +185,7 @@ mod tests {
 
     #[test]
     fn prune_keeps_files_the_profile_names_by_their_resolved_path() {
-        // The store reached through a symlink, as `/etc/pki` could be.
+        // the store reached through a symlink, as `/etc/pki` could be
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("real")).unwrap();
         std::os::unix::fs::symlink(root.path().join("real"), root.path().join("pki")).unwrap();

@@ -1,25 +1,12 @@
-//! Client certificate renewal over the outbound mTLS session.
-//!
-//! At two-thirds of the client certificate's lifetime the agent generates a
-//! fresh key and CSR and sends it in a `renew` frame. When the controller
-//! answers with a signed certificate, the new key and certificate are staged
-//! next to the current ones as `<file>.next`, the session is closed, and the
-//! agent reconnects with the staged pair. Only once that connection is
-//! accepted are the staged files renamed over the current ones; if it is
-//! refused, the staged pair is discarded and the old certificate stays in use.
-//! See `docs/remote-enrollment.md` for the controller side.
-//!
-//! The certificate and key cannot be swapped in one rename, so the order of
-//! file operations is fixed and [`ClientFiles::recover`] finishes or undoes
-//! whatever an interrupted run left behind:
-//!
-//! - staging writes `client.crt.next`, then `client.key.next`;
-//! - promotion renames `client.crt.next`, then `client.key.next`;
-//! - discarding removes `client.key.next`, then `client.crt.next`.
-//!
-//! So a lone `client.key.next` can only mean promotion was interrupted (finish
-//! it), and a lone `client.crt.next` that staging or discarding was (remove
-//! it).
+// the cert and key can't be swapped in one rename, so the file op order is fixed
+// and `ClientFiles::recover` can finish or undo whatever an interrupted run left:
+//
+// - staging writes `client.crt.next`, then `client.key.next`
+// - promotion renames `client.crt.next`, then `client.key.next`
+// - discarding removes `client.key.next`, then `client.crt.next`
+//
+// so a lone `client.key.next` means promotion got interrupted (finish it) and a
+// lone `client.crt.next` means staging or discarding did (remove it)
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,28 +16,22 @@ use super::{certificate_signing_request, check_client_certificate, store::write_
 use crate::agent::transport::MtlsEndpoint;
 use crate::prelude::*;
 
-/// Suffix of a staged certificate or key.
 const STAGED_SUFFIX: &str = ".next";
-/// Bounds for the wait before retrying a failed renewal.
 const MIN_RETRY_DELAY: Duration = Duration::from_mins(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_hours(1);
 
-/// The client certificate and key an outbound connection presents, and where
-/// a renewed pair is staged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientFiles {
     pub certificate: PathBuf,
     pub key: PathBuf,
 }
 
-/// Validity window of a client certificate, in Unix seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lifetime {
     not_before: i64,
     not_after: i64,
 }
 
-/// A renewal in flight: the freshly generated key and the CSR sent for it.
 #[derive(Debug)]
 pub struct Request {
     key_pair: KeyPair,
@@ -58,7 +39,6 @@ pub struct Request {
 }
 
 impl ClientFiles {
-    /// The client files `endpoint` presents.
     #[must_use]
     pub fn from_endpoint(endpoint: &MtlsEndpoint) -> Self {
         Self {
@@ -75,13 +55,11 @@ impl ClientFiles {
         staged(&self.key)
     }
 
-    /// Whether a renewed pair is staged and waiting to be tried.
     #[must_use]
     pub fn is_staged(&self) -> bool {
         self.staged_certificate().exists() && self.staged_key().exists()
     }
 
-    /// `endpoint` with the staged pair in place of the current one.
     #[must_use]
     pub fn staged_endpoint(&self, endpoint: &MtlsEndpoint) -> MtlsEndpoint {
         MtlsEndpoint {
@@ -91,25 +69,21 @@ impl ClientFiles {
         }
     }
 
-    /// Stage a renewed key and certificate without touching the current ones.
     pub fn stage(&self, key: &str, certificate: &str) -> Result<()> {
         write_private(&self.staged_certificate(), certificate)?;
         write_private(&self.staged_key(), key)
     }
 
-    /// Replace the current pair with the staged one.
     pub fn promote(&self) -> Result<()> {
         rename(&self.staged_certificate(), &self.certificate)?;
         rename(&self.staged_key(), &self.key)
     }
 
-    /// Delete the staged pair, keeping the current one.
     pub fn discard(&self) -> Result<()> {
         remove_if_present(&self.staged_key())?;
         remove_if_present(&self.staged_certificate())
     }
 
-    /// Finish a promotion or drop a partial stage left by an interrupted run.
     pub fn recover(&self) -> Result<()> {
         match (
             self.staged_certificate().exists(),
@@ -141,7 +115,6 @@ fn remove_if_present(path: &Path) -> Result<()> {
 }
 
 impl Lifetime {
-    /// Read the leaf certificate's validity from the PEM file at `path`.
     pub fn read(path: &Path) -> Result<Self> {
         use rustls::pki_types::{CertificateDer, pem::PemObject as _};
         let pem = fs::read(path)
@@ -159,7 +132,6 @@ impl Lifetime {
         })
     }
 
-    /// When renewal is due: two-thirds of the way through the lifetime.
     #[must_use]
     pub fn renew_at(&self) -> SystemTime {
         let lifetime = self.not_after.saturating_sub(self.not_before);
@@ -169,8 +141,6 @@ impl Lifetime {
         )
     }
 
-    /// How long to wait after a failed renewal: a tenth of the remaining
-    /// lifetime, between one minute and one hour.
     #[must_use]
     pub fn retry_delay(&self, now: SystemTime) -> Duration {
         unix_time(self.not_after)
@@ -189,15 +159,12 @@ fn unix_time(seconds: i64) -> SystemTime {
 }
 
 impl Request {
-    /// Generate a new key and a `clientAuth` CSR for it.
     pub fn new(common_name: &str) -> Result<Self> {
         let key_pair = KeyPair::generate().context("failed to generate client key pair")?;
         let csr = certificate_signing_request(&key_pair, common_name)?;
         Ok(Self { key_pair, csr })
     }
 
-    /// Check the controller's certificate against our key and stage it with
-    /// the key in `files`. Nothing is written if the check fails.
     pub fn stage(&self, files: &ClientFiles, certificate: &str) -> Result<()> {
         check_client_certificate(certificate, &self.key_pair)
             .context("controller returned an unusable renewed certificate")?;
@@ -299,7 +266,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let files = files(root.path());
         files.stage("new key", "new cert").unwrap();
-        // Crash after the certificate was renamed but before the key was.
+        // crash after the cert was renamed but before the key was
         rename(&files.staged_certificate(), &files.certificate).unwrap();
 
         files.recover().unwrap();
@@ -311,7 +278,7 @@ mod tests {
     fn recover_drops_a_partial_stage() {
         let root = tempfile::tempdir().unwrap();
         let files = files(root.path());
-        // Crash after the certificate was staged but before the key was.
+        // crash after the cert was staged but before the key was
         write_private(&files.staged_certificate(), "new cert").unwrap();
 
         files.recover().unwrap();
@@ -381,7 +348,7 @@ mod tests {
             lifetime.retry_delay(unix_time(90 * day - 60)),
             MIN_RETRY_DELAY
         );
-        // Already expired.
+        // already expired
         assert_eq!(lifetime.retry_delay(unix_time(91 * day)), MIN_RETRY_DELAY);
         let lifetime = Lifetime {
             not_before: 0,

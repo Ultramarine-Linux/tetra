@@ -1,9 +1,3 @@
-//! Reboot and power off.
-//!
-//! Both actions are scheduled a few seconds out with a transient systemd
-//! timer rather than run directly, so the response reaches the caller (the
-//! OOBE shows a "rebooting" screen) before the shutdown begins.
-
 use serde_json::json;
 
 use crate::agent::host_command::HostCommand;
@@ -12,7 +6,6 @@ use crate::prelude::*;
 use crate::types::DryRunRequest;
 use crate::{actions, module_impl};
 
-/// Marker type for the power module.
 #[derive(Clone, Copy, Debug)]
 pub struct PowerModule;
 
@@ -25,7 +18,6 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["reboot", "poweroff"],
 };
 
-/// Seconds between the response and the shutdown.
 pub const DELAY_SECONDS: u32 = 3;
 
 module_impl!(PowerModule, INFO, Action);
@@ -35,8 +27,9 @@ actions!(Action [payload user action] => {
     Poweroff: DryRunRequest => schedule(action, payload.dry_run),
 });
 
-/// Run `systemctl <verb>` after [`DELAY_SECONDS`]. A second request while
-/// one is pending fails, because the transient unit name is taken.
+// scheduled a few seconds out so the response (and the OOBE's "rebooting"
+// screen) gets out first. a second request while one's pending fails bc the
+// transient unit name is taken
 fn schedule(verb: &str, dry_run: bool) -> Result<Value> {
     let on_active = format!("--on-active={DELAY_SECONDS}");
     let unit = format!("--unit=tetra-power-{verb}");
@@ -93,7 +86,7 @@ mod tests {
 
     #[test]
     fn the_payload_may_be_left_out() {
-        // Parsed only: handling it would schedule a real reboot.
+        // parse only, handling it would actually reboot the box
         for verb in ["reboot", "poweroff"] {
             Action::from_payload(verb, Value::Null).unwrap();
         }

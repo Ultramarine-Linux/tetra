@@ -1,7 +1,3 @@
-//! The web shell: `shell.ticket`, and the checks the shell transport
-//! ([`crate::agent::shell`]) asks for when it opens a shell and while the
-//! shell runs. See [`crate::auth::shell`].
-
 use serde_json::json;
 
 use crate::{
@@ -20,7 +16,7 @@ use super::{AuthService, Caller, require_client, session_error, user_owner};
 impl AuthService {
     pub(super) fn shell_ticket(&self, caller: &Caller, _: TicketParams) -> ApiResult {
         require_client(caller.client, ClientKind::Dashboard)?;
-        // Refuses the setup session.
+        // `user()` also refuses the setup session
         let (uid, username) = caller.user()?;
         caller.authorize("shell", "open")?;
         let now = self.now();
@@ -43,14 +39,7 @@ impl AuthService {
         Ok(json!({ "ticket": ticket, "expires_at": expires_at }))
     }
 
-    /// Redeem a `shell.ticket` for `shell.open` on a connection from
-    /// `client`. The ticket is used up whatever the outcome.
-    ///
-    /// # Errors
-    /// `wrong_client` from the OOBE; `invalid_credentials` for an unknown,
-    /// expired or used ticket; `unauthenticated` when its session has ended
-    /// (or its account may no longer log in); `forbidden` when the account
-    /// may no longer open a shell.
+    // the ticket gets used up whatever the outcome
     pub fn redeem_shell_ticket(
         &self,
         client: ClientKind,
@@ -80,13 +69,8 @@ impl AuthService {
         Ok(grant)
     }
 
-    /// Check that the shell of `grant` may keep running: its session is
-    /// live, the account may still log in, and it may still open a shell.
-    /// With `touch`, count it as a use of the session (input reached the
-    /// shell), which keeps the session from expiring while idle.
-    ///
-    /// # Errors
-    /// Like [`Self::redeem_shell_ticket`] once the ticket is accepted.
+    // `touch` means input reached the shell, which counts as using the
+    // session and keeps it from expiring while idle
     pub fn check_shell_session(&self, grant: &ShellGrant, touch: bool) -> Result<(), ApiError> {
         self.shell_account(grant, touch).map(drop)
     }
@@ -107,16 +91,14 @@ impl AuthService {
         if !principal.allows("shell", "open") {
             return Err(ApiError::forbidden("this account may not open a shell"));
         }
-        // The login policy already refuses system accounts (UID_MIN); a
-        // shell is never root's.
+        // the login policy already refuses system accounts (UID_MIN) but a
+        // shell is never root's, period
         if account.uid == 0 {
             return Err(ApiError::forbidden("root never gets a web shell"));
         }
         Ok(account)
     }
 
-    /// Record a shell's `open` or `close` in the action log, as module
-    /// `shell` with the `shell.open` request's id.
     pub fn record_shell(
         &self,
         grant: &ShellGrant,
@@ -142,8 +124,7 @@ impl AuthService {
     }
 }
 
-/// `shell.ticket` takes no parameters; a ticket is always for the caller's
-/// own account.
+// a ticket is always for the caller's own account, so no params
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[expect(

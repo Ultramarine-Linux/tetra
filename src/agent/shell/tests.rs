@@ -112,7 +112,6 @@ async fn ticket(host: &TestHost, token: &str) -> String {
 async fn connect(path: &Path) -> Socket {
     let stream = UnixStream::connect(path).await.unwrap();
     let (mut socket, _) = client_async("ws://localhost/", stream).await.unwrap();
-    // hello
     socket.next().await.unwrap().unwrap();
     socket
 }
@@ -148,7 +147,6 @@ async fn open(socket: &mut Socket, ticket: &str) -> Response {
     response(socket).await
 }
 
-/// The exit frame, skipping output still in flight.
 async fn exit_frame(socket: &mut Socket) -> ServerControl {
     loop {
         let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
@@ -218,7 +216,6 @@ async fn a_shell_pipes_bytes_resizes_and_reports_its_exit() {
         ))
         .await
         .unwrap();
-    // Unknown and invalid control frames are ignored.
     socket
         .send(Message::Text(r#"{"type":"future"}"#.into()))
         .await
@@ -281,14 +278,12 @@ async fn tickets_work_once_and_only_on_a_fresh_connection() {
     let token = login(&h.host, "alice").await;
     let ticket = ticket(&h.host, &token).await;
 
-    // Not the first request on its connection.
     let mut socket = connect(&h.path).await;
     send_request(&mut socket, "session.info", Value::Null).await;
     response(&mut socket).await;
     let refused = open(&mut socket, &ticket).await;
     assert_eq!(refused.error.unwrap().code, ErrorCode::BadRequest);
 
-    // The ticket was not used up by that, so it still opens a shell.
     let mut socket = connect(&h.path).await;
     assert!(open(&mut socket, &ticket).await.ok);
     let _shell = h.shells.recv().await.unwrap();
@@ -296,7 +291,6 @@ async fn tickets_work_once_and_only_on_a_fresh_connection() {
     let mut replay = connect(&h.path).await;
     let replayed = open(&mut replay, &ticket).await;
     assert_eq!(replayed.error.unwrap().code, ErrorCode::InvalidCredentials);
-    // A refused shell.open closes the connection.
     assert!(matches!(
         replay.next().await,
         None | Some(Ok(Message::Close(_)) | Err(_))
@@ -391,7 +385,6 @@ async fn an_expired_session_ends_its_shell() {
     assert!(open(&mut socket, &ticket).await.ok);
     let shell = h.shells.recv().await.unwrap();
 
-    // Past the absolute lifetime: typing cannot keep it alive.
     let policy = crate::auth::sessions::SessionPolicy::default();
     h.host.clock.advance(policy.lifetime.saturating_add(1));
     assert_eq!(
@@ -415,7 +408,6 @@ async fn shells_end_at_their_maximum_lifetime_even_when_used() {
     let mut socket = connect(&h.path).await;
     assert!(open(&mut socket, &ticket).await.ok);
     let shell = h.shells.recv().await.unwrap();
-    // Keep typing; the lifetime still ends it.
     for _ in 0..20 {
         let sent = socket.send(Message::Binary(b"x".to_vec().into())).await;
         if sent.is_err() {
@@ -524,7 +516,6 @@ async fn shells_are_limited_per_user_and_in_total() {
     let refused = open(&mut fourth, &ticket(&h.host, &carol).await).await;
     assert_eq!(refused.error.unwrap().code, ErrorCode::LimitReached);
 
-    // Closing one makes room again.
     let shell = h.shells.recv().await.unwrap();
     shell.exit(Some(0));
     drop(shell);
@@ -543,8 +534,8 @@ async fn a_detached_systemd_run_ends_the_shell_and_stops_its_unit() {
     let mut socket = connect(&h.path).await;
     assert!(open(&mut socket, &ticket).await.ok);
     let shell = h.shells.recv().await.unwrap();
-    // `^]` three times: systemd-run exits 0 and hangs up its terminal,
-    // while the unit may run on.
+    // ^] three times: systemd-run exits 0 and hangs up its terminal while the
+    // unit may run on
     shell.exit(Some(0));
     let FakeShell {
         terminal,
@@ -573,8 +564,8 @@ async fn a_dashboard_that_stops_reading_does_not_keep_a_slot() {
     assert!(open(&mut socket, &ticket).await.ok);
     let shell = h.shells.recv().await.unwrap();
     let terminated = Arc::clone(&shell.terminated);
-    // The shell writes until everything between it and the dashboard,
-    // which reads nothing more, is full.
+    // the shell writes until everything between it and the dashboard (which
+    // stopped reading) is full
     let mut terminal = shell.terminal;
     let flood = tokio::spawn(async move {
         let chunk = vec![b'x'; 64 * 1024];
@@ -618,7 +609,6 @@ async fn the_startup_sweep_stops_leftover_units_but_not_open_shells() {
         ["stop --no-block --no-ask-password -- tetra-shell-1000-0123456789ab.service"]
     );
 
-    // Once the shell is closed its unit is a leftover too.
     shell.exit(Some(0));
     drop(shell);
     exit_frame(&mut socket).await;

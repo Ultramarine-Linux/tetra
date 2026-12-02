@@ -1,24 +1,3 @@
-//! The launcher: the apps each user can open from the dashboard's Services
-//! page, stored in `/var/lib/tetra/launcher.json`.
-//!
-//! An entry has a name, an optional icon, a URL and a [`Visibility`]. Every
-//! read goes through the same rule (`Entry::visible_to`), so `launcher.list`,
-//! `launcher.get` and `launcher.can_access` always agree. Non-administrators
-//! only ever get an entry's id, name, icon and URL.
-//!
-//! Entries marked `public` are also written, with names, icons and URLs only,
-//! to a static page Caddy serves without a login. The page is off unless an
-//! administrator enables it, and is regenerated whenever entries change.
-//!
-//! [`Source::Manual`] entries keep the URL an administrator typed.
-//! [`Source::Catalog`] entries (installed apps, not created by this build) get
-//! their URL from a [`CatalogRoute`] and `access.json`, so they follow changes
-//! of the access mode.
-//!
-//! A visibility, source or route kind from a newer build is kept as it is
-//! ([`Tolerant`]): such an entry is shown to administrators only, opens its
-//! stored URL, and is written back unchanged.
-
 use std::{collections::BTreeSet, os::unix::fs::PermissionsExt, sync::Arc};
 
 use base64::{
@@ -38,27 +17,20 @@ use super::{
 const MAX_NAME: usize = 64;
 const MAX_URL: usize = 2048;
 const MAX_ICON_NAME: usize = 64;
-/// Largest `data:` icon, encoded.
 const MAX_ICON_DATA: usize = 64 * 1024;
 const MAX_MEMBER_NAME: usize = 64;
 const ICON_TYPES: &[&str] = &["png", "jpeg", "gif", "webp", "svg+xml"];
-/// Where the public page is written. Outside `/var/lib/tetra`, which only
-/// root can read, so Caddy can serve it.
+// outside /var/lib/tetra (root only) so Caddy can serve it
 pub const DEFAULT_PUBLIC_DIR: &str = "/var/lib/tetra-public";
-/// File name of the public page inside the public directory.
 const PUBLIC_PAGE: &str = "index.html";
 const PUBLIC_DIR_MODE: u32 = 0o755;
 const PUBLIC_FILE_MODE: u32 = 0o644;
 
-/// Who can see an entry. Administrators see every entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Visibility {
-    /// Every user who can log in.
     Everyone,
-    /// Administrators only.
     Admins,
-    /// The listed users and members of the listed groups.
     Members {
         #[serde(default)]
         users: Vec<String>,
@@ -67,48 +39,35 @@ pub enum Visibility {
     },
 }
 
-/// Where an entry came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    /// Added by an administrator through `launcher.set`.
     #[default]
     Manual,
-    /// Added when an app was installed from the catalog. Not created yet.
     Catalog,
 }
 
-/// How a catalog app is reached, combined with `access.json` to build its URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogRoute {
-    /// The app's address in domain mode.
     pub domain: Tolerant<DomainRoute>,
-    /// The HTTPS port Caddy serves the app on in IP mode.
     pub port: u16,
     #[serde(flatten)]
     pub extra: Extra,
 }
 
-/// A catalog app's address in domain mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DomainRoute {
-    /// `https://<name>.<hostname>/`.
     Subdomain { name: String },
-    /// `https://<hostname>/<prefix>/`.
     Path { prefix: String },
 }
 
-/// One stored entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
     pub name: String,
-    /// A small `data:image/…;base64,` image or an icon name.
     #[serde(default)]
     pub icon: Option<String>,
-    /// The URL as an administrator gave it. For catalog entries, the URL
-    /// last built from the route, used when no access configuration exists.
     #[serde(default)]
     pub url: String,
     pub visibility: Tolerant<Visibility>,
@@ -116,14 +75,12 @@ pub struct Entry {
     pub public: bool,
     #[serde(default)]
     pub source: Tolerant<Source>,
-    /// Set for catalog entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<CatalogRoute>,
     #[serde(flatten)]
     extra: Extra,
 }
 
-/// Who is looking at the launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewer<'a> {
     pub username: &'a str,
@@ -131,7 +88,6 @@ pub struct Viewer<'a> {
     pub admin: bool,
 }
 
-/// `launcher.set` `entry` parameter.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntryInput {
@@ -144,7 +100,6 @@ pub struct EntryInput {
     pub public: bool,
 }
 
-/// A validated [`EntryInput`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Validated {
     name: String,
@@ -154,34 +109,28 @@ struct Validated {
     public: bool,
 }
 
-/// `launcher.json`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct LauncherFile {
     #[serde(flatten)]
     header: Header,
     #[serde(default)]
     pub entries: Vec<Entry>,
-    /// Whether the public page is served. Off by default.
     #[serde(default)]
     pub public_page: bool,
     #[serde(flatten)]
     extra: Extra,
 }
 
-/// Why a change was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeError {
     NotFound,
     Invalid(String),
 }
 
-/// The launcher file and the public page directory.
 #[derive(Debug, Clone)]
 pub struct LauncherStore {
     path: PathBuf,
     public_dir: PathBuf,
-    /// The entries last read: `launcher.can_access` runs for every
-    /// `forward_auth` request.
     cache: Cached<[Entry]>,
 }
 
@@ -196,9 +145,6 @@ img,.initial{width:2rem;height:2rem;flex:none;border-radius:.375rem}\
 p{color:#5f6368}\
 @media (prefers-color-scheme:dark){body{background:#17181b;color:#e8eaed}a{background:#24262b}.initial{background:#3a3d44}p{color:#9aa0a6}}";
 
-/// The public page: names, icons and URLs of public entries, nothing else.
-/// The page loads nothing from anywhere (its CSP allows only inline styles
-/// and `data:` images).
 #[must_use]
 fn public_html(entries: &[Entry], access: Option<&AccessConfig>) -> String {
     let items = entries
@@ -240,11 +186,6 @@ fn public_html(entries: &[Entry], access: Option<&AccessConfig>) -> String {
 }
 
 impl CatalogRoute {
-    /// The app's URL under `access`.
-    ///
-    /// # Errors
-    /// Fails when the route's subdomain or path is not valid, or the IP-mode
-    /// port is 0.
     pub fn url(&self, access: &AccessConfig) -> Result<String> {
         let url = match access.mode {
             AccessMode::Domain => {
@@ -292,15 +233,13 @@ fn is_path_segment(segment: &str) -> bool {
 }
 
 impl Entry {
-    /// The one visibility rule behind `list`, `get` and `can_access`.
     #[must_use]
     fn visible_to(&self, viewer: &Viewer<'_>) -> bool {
         if viewer.admin {
             return true;
         }
+        // shared in a way this build doesn't understand, so admins only
         let Some(visibility) = self.visibility.known() else {
-            // Shared in a way this build does not understand: nobody but
-            // administrators.
             return false;
         };
         match visibility {
@@ -313,8 +252,6 @@ impl Entry {
         }
     }
 
-    /// The URL to open: built from the route for catalog entries (when there
-    /// is an access configuration), as stored otherwise.
     #[must_use]
     fn resolved_url(&self, access: Option<&AccessConfig>) -> String {
         if self.source.known() == Some(&Source::Catalog)
@@ -328,8 +265,6 @@ impl Entry {
         self.url.clone()
     }
 
-    /// The entry as an API result. Administrators also get how it is shared
-    /// and where it came from; everyone else only what they need to open it.
     #[must_use]
     pub fn to_json(&self, admin: bool, access: Option<&AccessConfig>) -> Value {
         let mut entry = json!({
@@ -370,8 +305,6 @@ impl EntryInput {
     }
 }
 
-/// Any absolute http(s) URL, stored as given (without surrounding
-/// whitespace).
 fn validate_url(url: &str) -> Result<String> {
     let url = url.trim();
     ensure!(
@@ -386,8 +319,6 @@ fn validate_url(url: &str) -> Result<String> {
     Ok(url.to_owned())
 }
 
-/// A `data:image/<type>;base64,` image of at most [`MAX_ICON_DATA`] bytes, or
-/// an icon name.
 fn validate_icon(icon: &str) -> Result<String> {
     if let Some(rest) = icon.strip_prefix("data:image/") {
         ensure!(
@@ -465,27 +396,19 @@ impl LauncherStore {
         }
     }
 
-    /// The stored entries, parsed again only when the file changed.
     fn entries(&self) -> Result<Arc<[Entry]>> {
         self.cache.get((), &self.path, || Ok(self.load()?.entries))
     }
 
-    /// The public page's path.
     #[must_use]
     pub fn public_page_path(&self) -> PathBuf {
         self.public_dir.join(PUBLIC_PAGE)
     }
 
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn load(&self) -> Result<LauncherFile> {
         Ok(store::read(&self.path)?.unwrap_or_default())
     }
 
-    /// The entries `viewer` can see, in stored order.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn visible(&self, viewer: &Viewer<'_>) -> Result<Vec<Entry>> {
         Ok(self
             .entries()?
@@ -495,11 +418,7 @@ impl LauncherStore {
             .collect())
     }
 
-    /// Entry `id`, if `viewer` can see it. Entries the viewer cannot see are
-    /// reported exactly like missing ones.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
+    // hidden entries look exactly like missing ones
     pub fn get(&self, id: &str, viewer: &Viewer<'_>) -> Result<Option<Entry>> {
         Ok(self
             .entries()?
@@ -508,12 +427,6 @@ impl LauncherStore {
             .cloned())
     }
 
-    /// Add an entry (`id` is `None`) or replace entry `id`, then regenerate
-    /// the public page. Replacing keeps the entry's source, route and fields
-    /// from newer builds.
-    ///
-    /// # Errors
-    /// The outer error is a storage failure; the inner one a refused change.
     pub fn set(
         &self,
         id: Option<&str>,
@@ -554,10 +467,6 @@ impl LauncherStore {
         })
     }
 
-    /// Remove entry `id`, then regenerate the public page.
-    ///
-    /// # Errors
-    /// The outer error is a storage failure; the inner one a refused change.
     pub fn remove(
         &self,
         id: &str,
@@ -574,10 +483,6 @@ impl LauncherStore {
         })
     }
 
-    /// Turn the public page on or off, then regenerate (or remove) it.
-    ///
-    /// # Errors
-    /// Fails when the file or the page cannot be written.
     pub fn set_public_page(&self, enabled: bool, access: Option<&AccessConfig>) -> Result<()> {
         self.change(access, |file| {
             file.public_page = enabled;
@@ -586,8 +491,6 @@ impl LauncherStore {
         .map_err(|error| anyhow::anyhow!("public page change refused: {error:?}"))
     }
 
-    /// Read-modify-write under the store lock. The file and the public page
-    /// are written only when `change` succeeds.
     fn change<R>(
         &self,
         access: Option<&AccessConfig>,
@@ -606,11 +509,6 @@ impl LauncherStore {
         Ok(Ok(result))
     }
 
-    /// Regenerate the public page from the stored entries, for example after
-    /// a restart or an `access.set`.
-    ///
-    /// # Errors
-    /// Fails when the file cannot be read or the page cannot be written.
     pub fn refresh_public_page(&self, access: Option<&AccessConfig>) -> Result<()> {
         let dir = self.path.parent().context("launcher path has no parent")?;
         let _lock = StoreLock::acquire(dir)?;
@@ -618,7 +516,6 @@ impl LauncherStore {
         self.write_public_page(&file, access)
     }
 
-    /// Write the public page when it is enabled, remove it otherwise.
     fn write_public_page(&self, file: &LauncherFile, access: Option<&AccessConfig>) -> Result<()> {
         let path = self.public_page_path();
         if !file.public_page {
@@ -632,12 +529,10 @@ impl LauncherStore {
         )
         .with_context(|| format!("failed to set the mode of `{}`", self.public_dir.display()))?;
         let html = public_html(&file.entries, access);
-        // Unchanged pages keep their mtime (and caches stay valid).
         store::replace_if_changed(&path, html.as_bytes(), PUBLIC_FILE_MODE).map(drop)
     }
 }
 
-/// A fresh random id that no entry in `file` has.
 fn new_id(file: &LauncherFile) -> String {
     loop {
         let mut bytes = [0_u8; 9];
@@ -781,7 +676,6 @@ mod tests {
         );
         assert_eq!(names(&store.visible(&carol).unwrap()), ["Everyone"]);
 
-        // `get` follows the same rule and hides what it does not show.
         let media = store.visible(&member).unwrap()[1].id.clone();
         assert!(store.get(&media, &member).unwrap().is_some());
         assert!(store.get(&media, &carol).unwrap().is_none());
@@ -794,9 +688,7 @@ mod tests {
             users: vec![],
             groups: vec!["alice".into()],
         });
-        // alice's primary group is `alice`, so she sees it through the group.
         assert!(entry.visible_to(&viewer("alice", &["alice"], false)));
-        // A user named like the group, but not in it, does not.
         assert!(!entry.visible_to(&viewer("alice", &[], false)));
         let listed = Entry {
             visibility: Visibility::Members {
@@ -864,7 +756,6 @@ mod tests {
             entry.validate()
         };
         check(|_| {}).unwrap();
-        // URLs are stored as given.
         let kept = check(|e| e.url = " http://192.0.2.1:8080/a/../b?x=1 ".into()).unwrap();
         assert_eq!(kept.url, "http://192.0.2.1:8080/a/../b?x=1");
         check(|e| e.url = "javascript:alert(1)".into()).unwrap_err();
@@ -927,7 +818,6 @@ mod tests {
         assert_eq!(mode(&store.public_page_path()), PUBLIC_FILE_MODE);
         assert_eq!(mode(&dir.path().join("public")), PUBLIC_DIR_MODE);
 
-        // Regenerated on every change.
         let entry = add(&store, input("Photos", Visibility::Everyone, true));
         assert!(
             fs::read_to_string(store.public_page_path())
@@ -1067,7 +957,6 @@ mod tests {
         let admin = viewer("admin", &["wheel"], true);
         let entries = store.visible(&admin).unwrap();
         assert_eq!(names(&entries), ["A", "B"]);
-        // An unknown source or route kind opens the stored URL.
         let ip = access(AccessMode::Ip, "192.0.2.10", None);
         assert_eq!(entries[1].resolved_url(Some(&ip)), "https://b.example.com/");
         assert_eq!(

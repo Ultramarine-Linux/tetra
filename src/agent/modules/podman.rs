@@ -1,20 +1,3 @@
-//! Podman container, image, volume, and network inspection and lifecycle.
-//!
-//! A thin wrapper around the `podman` CLI. The listing actions (`containers`,
-//! `images`, `volumes`, `networks`, `inspect`) all rely on podman's native
-//! `--format json`, so `CommandResult::into_json_stdout` parses stdout
-//! straight into the response `data` field with no module-specific parsing of
-//! our own. The
-//! mutating lifecycle actions (`start`/`stop`/`restart`/`remove`) honor the
-//! shared `dry_run` flag. Note the action name `remove` maps to the `podman rm`
-//! subcommand, keeping the protocol verb consistent across modules while the
-//! underlying CLI uses its native spelling.
-//!
-//! Reads run as the `ultramarine-apps` account by default
-//! ([`Mod::default_run_as`](super::Mod::default_run_as)), since that is where user apps' containers live;
-//! `run_as` picks the signed-in user or root instead. `inspect` hides
-//! environment values unless an administrator sends `show_env: true`.
-
 use crate::agent::dispatcher::RunAs;
 use crate::agent::host_command::HostCommand;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, REDACTED, positional};
@@ -22,8 +5,6 @@ use crate::prelude::*;
 use crate::types::NamedPayload;
 use crate::{actions, module_impl};
 
-/// Marker type for the podman module. Stateless; all behavior lives in the
-/// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct PodmanModule;
 
@@ -50,8 +31,6 @@ const INFO: ModuleInfo = ModuleInfo {
 };
 
 module_impl!(PodmanModule, INFO, Action;
-    /// User apps' containers are the apps account's, so that is the view
-    /// reads show unless the payload says otherwise.
     fn default_run_as(&self, _: &str, _: &Value) -> RunAs {
         RunAs::Apps
     }
@@ -141,10 +120,6 @@ const fn default_log_lines() -> u16 {
     100
 }
 
-/// Hide environment values in an `inspect` result (its parsed `data` and the
-/// raw `stdout`): apps keep secrets there (`Environment=DB_PASSWORD=...`),
-/// and the Containers page may see the apps account's containers. Only
-/// administrators may ask for them (`show_env`).
 fn redact_env(result: &mut Value) {
     let Some(entries) = result["data"].as_array_mut() else {
         return;
@@ -163,7 +138,7 @@ fn redact_env(result: &mut Value) {
         if let Some(env) = config.get_mut("Env").and_then(Value::as_array_mut) {
             env.iter_mut().for_each(redact);
         }
-        // Quadlet passes `Environment=` as `--env KEY=VALUE`.
+        // quadlet passes `Environment=` as `--env KEY=VALUE`
         if let Some(args) = config
             .get_mut("CreateCommand")
             .and_then(Value::as_array_mut)

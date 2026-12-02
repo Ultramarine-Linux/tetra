@@ -1,5 +1,3 @@
-//! First-boot setup: the setup code, the setup session and completion.
-
 mod common;
 
 use common::{Dashboard, Oobe, access_set, call, fails, fresh, login, ok};
@@ -31,7 +29,6 @@ async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
     );
     assert_eq!(mode & 0o777, 0o600, "local users must not read the code");
 
-    // Only the OOBE may redeem it.
     fails(
         &host.service,
         Dashboard,
@@ -64,7 +61,6 @@ async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
     let info = ok(&host.service, Oobe, Some(&token), "session.info", json!({})).await;
     assert_eq!(info["session"]["kind"], "setup");
 
-    // OOBE operations are allowed...
     #[cfg(feature = "users")]
     let created = ok(
         &host.service,
@@ -83,7 +79,6 @@ async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
     )
     .await;
     assert!(response.ok, "{:?}", response.error);
-    // ...everything else is not.
     for (module, action) in [
         ("files", "write"),
         ("services", "start"),
@@ -190,7 +185,6 @@ async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
         ErrorCode::SetupIncomplete,
     )
     .await;
-    // A non-admin account is not enough.
     host.accounts.add("alice", 1000, &[]);
     fails(
         &host.service,
@@ -236,7 +230,6 @@ async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
     )
     .await;
     assert_eq!(host.service.publish_setup_code().unwrap(), None);
-    // Also after a restart.
     let restarted = host.restart().unwrap();
     fails(
         &restarted,
@@ -264,7 +257,6 @@ async fn setup_mode_applies_even_when_an_admin_already_exists() {
     .await;
     assert_eq!(redeemed["admin_exists"], true);
 
-    // An administrator may also finish setup, from the dashboard.
     let admin = login(&host.service, "admin").await;
     let alice = login(&host.service, "alice").await;
     fails(
@@ -319,10 +311,10 @@ async fn the_console_can_complete_setup_when_an_admin_exists() {
         .unwrap()
         .to_owned();
 
-    // Same rule as setup.complete: an eligible administrator must exist.
+    // same rule as setup.complete: an eligible administrator must exist
     host.service.complete_setup_from_console().unwrap_err();
     host.accounts.add("admin", 1001, &["wheel"]);
-    // Run it as a separate process would: a second service over the same state.
+    // run it as a separate process would: a second service over the same state
     host.restart()
         .unwrap()
         .complete_setup_from_console()
@@ -330,7 +322,6 @@ async fn the_console_can_complete_setup_when_an_admin_exists() {
 
     assert!(host.config.state_dir.join("setup-complete").exists());
     assert!(!host.config.issue_dir.join("50-tetra-setup.issue").exists());
-    // The running service sees the marker on the next request.
     fails(
         &host.service,
         Oobe,

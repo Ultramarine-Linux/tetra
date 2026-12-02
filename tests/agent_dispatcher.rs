@@ -401,7 +401,6 @@ fn apps_create_dry_run_previews_systemd_commands() {
         .iter()
         .map(|op| op["command"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
-    // Apps run rootless under `ultramarine-apps` by default.
     assert_eq!(
         commands,
         [

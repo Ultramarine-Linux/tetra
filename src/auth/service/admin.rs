@@ -1,5 +1,3 @@
-//! Administration: `admin.*` (grants, sessions, the action log).
-
 use std::collections::BTreeMap;
 
 use serde_json::json;
@@ -18,8 +16,6 @@ use super::{AuthService, Caller, UidParams};
 const DEFAULT_ACTION_LOG_LIMIT: usize = 100;
 
 impl AuthService {
-    // --- Administration --------------------------------------------------
-
     pub(super) fn grants_get(&self, caller: &Caller, p: UidParams) -> ApiResult {
         caller.require_admin()?;
         if let Some(uid) = p.uid {
@@ -99,6 +95,6 @@ pub(super) struct ActionsParams {
 #[serde(deny_unknown_fields)]
 pub(super) struct GrantsSetParams {
     uid: u32,
-    /// `{page: "view" | "manage" | null}`; `null` removes the grant.
+    // `null` removes the grant
     grants: BTreeMap<Page, Option<Level>>,
 }

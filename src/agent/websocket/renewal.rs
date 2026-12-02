@@ -1,5 +1,3 @@
-//! Client certificate renewal over the control-plane session.
-
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result};
@@ -11,25 +9,19 @@ use crate::{
     enrollment::renewal::{self, ClientFiles, Lifetime},
 };
 
-/// How long to wait for the controller to answer a `Renew` frame before
-/// treating the attempt as failed.
 const RENEWAL_RESPONSE_TIMEOUT: Duration = Duration::from_mins(5);
 
-/// Renewal state that outlives one session.
 #[derive(Debug, Default)]
 pub(super) struct RenewalState {
-    /// No renewal is attempted before this time. Set when an attempt starts,
-    /// so a failed or interrupted attempt is not retried on every reconnect,
-    /// and cleared once a renewed certificate is in use.
+    // set when an attempt starts so a failed one doesn't retry on every
+    // reconnect, cleared once a renewed cert is in use
     retry_at: Option<SystemTime>,
 }
 
-/// Dial the control plane, trying a staged renewed certificate first.
-///
-/// The staged pair replaces the current one only once the controller accepts
-/// it. If it is refused but the current pair still works, the staged pair is
-/// discarded. If neither connects, the staged pair is kept for the next
-/// attempt, since the controller may just be unreachable.
+// the staged pair only replaces the current one once the controller accepts
+// it. if it's refused but the current one still works the staged pair gets
+// dropped. if neither connects we keep it, the controller might just be
+// unreachable
 pub(super) async fn open(
     endpoint: &MtlsEndpoint,
     files: &ClientFiles,
@@ -58,18 +50,14 @@ pub(super) async fn open(
     }
 }
 
-/// Client certificate renewal for one session.
 pub(super) struct Renewer {
     files: ClientFiles,
     lifetime: Lifetime,
     common_name: String,
-    /// The request sent to the controller, and when to give up on it.
     pending: Option<(renewal::Request, SystemTime)>,
 }
 
 impl Renewer {
-    /// Renewal for the certificate in `files`, or `None` (logged) when it
-    /// cannot be read.
     pub(super) fn new(files: ClientFiles, common_name: &str) -> Option<Self> {
         let lifetime = Lifetime::read(&files.certificate)
             .inspect_err(|error| {
@@ -84,8 +72,6 @@ impl Renewer {
         })
     }
 
-    /// When the timer should next fire: the pending request's deadline, or
-    /// when renewal is due (and not held back by a recent failure).
     pub(super) fn wake_at(&self, state: &RenewalState) -> SystemTime {
         if let Some((_, deadline)) = &self.pending {
             return *deadline;
@@ -125,8 +111,6 @@ impl Renewer {
         Ok(())
     }
 
-    /// Stage the renewed certificate. Returns whether the session should end
-    /// so the agent reconnects with it.
     pub(super) fn on_renewed(&mut self, certificate: &str) -> bool {
         let Some((request, _)) = self.pending.take() else {
             eprintln!("ignoring a renewed certificate that was not requested");

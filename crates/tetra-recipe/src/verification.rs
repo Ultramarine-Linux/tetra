@@ -1,4 +1,3 @@
-//! Install-time recipe integrity and rendered image policy (no catalog I/O).
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
@@ -9,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{RenderedResource, ResourceKind};
 
-/// Caller-supplied catalog classification; not proof of publisher identity.
+// caller-supplied, this is NOT proof of who published it
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CatalogKind {
@@ -19,7 +18,6 @@ pub enum CatalogKind {
     Custom,
 }
 
-/// Expected digest of the exact recipe and template bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeSource {
@@ -28,7 +26,6 @@ pub struct RecipeSource {
     pub sha256: String,
 }
 
-/// A Quadlet unit section the image policy looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
     Container,
@@ -40,8 +37,6 @@ enum Section {
     Service,
 }
 
-/// One `key=value` line of a unit, continuation lines joined, in a section
-/// the policy looks at.
 #[derive(Debug)]
 struct Directive {
     section: Section,
@@ -49,18 +44,12 @@ struct Directive {
     value: String,
 }
 
-/// What a directive that passed the policy provided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Provided {
     PinnedImage,
     BundledYaml,
 }
 
-/// SHA-256 of `tetra-recipe-bundle-v1\0`, length-prefixed recipe bytes,
-/// template count, then sorted length-prefixed names and bodies.
-///
-/// All lengths
-/// are unsigned 64-bit big-endian byte counts. UTF-8 bytes are not normalized.
 #[must_use]
 pub fn bundle_sha256(recipe: &str, templates: &BTreeMap<String, String>) -> String {
     fn field(hash: &mut Sha256, bytes: &[u8]) {
@@ -87,7 +76,6 @@ pub fn bundle_sha256(recipe: &str, templates: &BTreeMap<String, String>) -> Stri
         .collect()
 }
 
-/// Verify supplied integrity metadata, or record implicit custom provenance.
 pub fn verify_source(
     recipe: &str,
     templates: &BTreeMap<String, String>,
@@ -134,19 +122,13 @@ fn check_image(image: &str) -> Result<()> {
     Ok(())
 }
 
-/// Fail closed on image-bearing Quadlet directives and companion kube YAML.
-///
-/// Raw argument overrides and image mounts are deliberately unsupported by
-/// the pinned policy: they can hide extra image pulls from Quadlet's parser.
-/// So are `Exec*=` commands in a unit's `[Service]` section, which run
-/// anything (`ExecStartPre=podman pull ...`) outside the checked directives.
-///
-/// `bundle_dir` is where the bundle's companion files are installed (an
-/// app's bundle directory): a kube unit's `Yaml=` must be the absolute path
-/// of a bundled file there. Quadlet resolves a relative `Yaml=` against the
-/// unit's own directory (the scan directory), not the bundle, so a relative
-/// path would name a file that was never verified (or none at all). Without
-/// a `bundle_dir`, pinned kube units are refused.
+// raw argument overrides and image mounts aren't supported bc they can hide extra
+// image pulls from Quadlet's parser. same for `Exec*=` in `[Service]`, those run
+// anything (`ExecStartPre=podman pull ...`) outside the checked directives.
+//
+// Quadlet resolves a relative kube `Yaml=` against the unit's own dir (the scan
+// dir), not the bundle, so it has to be an absolute path into `bundle_dir` or it
+// names a file we never verified. no `bundle_dir` means pinned kube units get refused.
 pub fn verify_images(
     resources: &[RenderedResource],
     allow_unpinned: bool,
@@ -197,9 +179,6 @@ pub fn verify_images(
     Ok(())
 }
 
-/// The directives of a unit file in the sections the policy looks at, with
-/// comments dropped and `\` continuation lines joined. Fails at the end on
-/// an unterminated continuation.
 fn logical_lines(contents: &str) -> impl Iterator<Item = Result<Directive>> + '_ {
     let mut lines = contents.lines();
     let mut section = None;
@@ -241,8 +220,6 @@ fn logical_lines(contents: &str) -> impl Iterator<Item = Result<Directive>> + '_
     })
 }
 
-/// Apply the pinned image policy to one directive. `resources` and
-/// `bundle_dir` are where a kube unit's `Yaml=` must point.
 fn check_directive(
     directive: &Directive,
     resources: &[RenderedResource],
@@ -261,16 +238,15 @@ fn check_directive(
         "PodmanArgs" | "GlobalArgs" if !value.is_empty() => {
             bail!("raw Podman arguments are unsupported by the pinned image policy")
         }
-        // Only `type=image` mounts pull an image; bind mounts of a
-        // path that happens to contain "image" are fine.
+        // only `type=image` mounts pull an image. a bind mount of some path with "image"
+        // in it is fine
         "Mount" if value.split(',').any(|option| option.trim() == "type=image") => {
             bail!("image mounts are unsupported by the pinned image policy")
         }
         "Yaml" if *section == Section::Kube => {
             let yaml = bundled_yaml(resources, value, bundle_dir)?;
-            // Anything that won't parse into JSON (non-string keys,
-            // duplicate keys, non-finite floats) is refused rather
-            // than skipped.
+            // anything that won't parse into JSON (non-string keys, dupe keys, non-finite
+            // floats) gets refused, not skipped
             let documents: Vec<JsonValue> =
                 crate::yaml::from_str_multiple(&yaml.contents).context("kube YAML must parse")?;
             for value in &documents {
@@ -286,9 +262,6 @@ fn check_directive(
     Ok(None)
 }
 
-/// The bundled companion file a pinned kube unit's `Yaml=` names: `value`
-/// must be `<bundle_dir>/<filename>` of a `file` resource, spelled as a plain
-/// absolute path (no `..`, no `%` specifiers, no quotes).
 fn bundled_yaml<'a>(
     resources: &'a [RenderedResource],
     value: &str,
@@ -312,7 +285,7 @@ fn bundled_yaml<'a>(
         .iter()
         .find(|resource| {
             let filename = Path::new(&resource.filename);
-            // An absolute filename would replace `bundle_dir` in the join.
+            // an absolute filename would replace `bundle_dir` in the join
             resource.kind == ResourceKind::File
                 && filename
                     .components()
@@ -342,18 +315,16 @@ impl Section {
     }
 }
 
-/// Check every `image` key in a kube YAML document. Podman decodes kube
-/// YAML with `sigs.k8s.io/yaml` (YAML to JSON, then `encoding/json`), which
-/// matches field names case-insensitively, so `Image:` and `IMAGE:` are
-/// image fields too.
+// podman decodes kube YAML with `sigs.k8s.io/yaml` (YAML to JSON, then
+// `encoding/json`), which matches field names case-insensitively, so `Image:` and
+// `IMAGE:` are image fields too
 fn check_yaml(value: &JsonValue) -> Result<()> {
     match value {
-        // Tags (`!custom image:`) are dropped by the parser, so they can't
-        // hide a key's name.
+        // tags (`!custom image:`) get dropped by the parser so they can't hide a key's name
         JsonValue::Object(map) => {
             for (key, value) in map {
-                // Only ASCII case matters: of the runes Go folds to ASCII
-                // letters (`K`, `ſ`), none is in `image`.
+                // only ASCII case matters here. of the runes Go folds to ASCII letters (`K`, `ſ`),
+                // none are in `image`
                 if key.eq_ignore_ascii_case("image") {
                     check_image(value.as_str().context("kube image must be a string")?)?;
                 } else {

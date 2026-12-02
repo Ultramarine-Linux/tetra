@@ -1,14 +1,5 @@
-//! Bounded transport-to-dispatch queue.
-//!
-//! Transports admit commands without waiting: when the queue is full the
-//! caller gets [`QueueError::Full`] instead of piling up sockets and tasks
-//! while a slow host operation runs.
-//!
-//! One worker runs the commands one at a time. This is conservative for host
-//! mutations (users, systemd, storage, Quadlets) and avoids assuming a read is
-//! harmless on every platform. Each command runs on Tokio's blocking pool, so
-//! a module that shells out or sleeps never stalls the async runtime, and a
-//! module that panics fails only its own command.
+// one worker runs commands one at a time. conservative for host mutations,
+// and we don't assume a read is harmless on every platform
 
 use std::sync::Arc;
 
@@ -18,16 +9,11 @@ use super::Dispatcher;
 use crate::agent::{AgentCommand, AgentResponse};
 use crate::prelude::*;
 
-/// Maximum number of commands waiting for the dispatcher by default.
-/// Transports should report a retryable queue-full error instead of retaining
-/// arbitrary numbers of client tasks.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueError {
-    /// The bounded queue is full. The caller may retry after backoff.
     Full,
-    /// The worker stopped, typically because the process is shutting down.
     Closed,
 }
 impl<T> From<mpsc::error::TrySendError<T>> for QueueError {
@@ -50,10 +36,6 @@ pub struct DispatchQueue {
 }
 
 impl DispatchQueue {
-    /// Spawn the worker for `dispatcher` on the current Tokio runtime.
-    ///
-    /// # Panics
-    /// Dispatch queue capacity must be positive.
     #[must_use]
     pub fn spawn(dispatcher: Dispatcher, capacity: usize) -> Self {
         assert!(capacity > 0, "dispatch queue capacity must be positive");
@@ -68,18 +50,17 @@ impl DispatchQueue {
                     .unwrap_or_else(|error| {
                         AgentResponse::error(id, format!("dispatch failed: {error}"))
                     });
-                // The receiver may have disconnected after timing out. The
-                // command already ran, so dropping this response is correct;
-                // callers must use command IDs for idempotency/reconciliation.
+                // the receiver may have timed out and left. the command already ran, so
+                // dropping the response is fine (callers reconcile with command ids)
                 _ = reply.send(response);
             }
         });
         Self { sender }
     }
 
-    /// Admit one command without waiting for capacity. This is deliberate:
-    /// network transports need deterministic backpressure instead of spawning
-    /// unbounded waiting futures for a controller that outpaces the host.
+    // never waits for capacity on purpose. network transports need deterministic
+    // backpressure, not unbounded waiting futures for a controller that outpaces
+    // the host
     pub async fn dispatch(&self, command: AgentCommand) -> Result<AgentResponse, QueueError> {
         let (reply, receiver) = oneshot::channel();
         self.sender.try_send(QueuedCommand { command, reply })?;
@@ -105,8 +86,6 @@ mod tests {
     #[tokio::test]
     async fn queue_rejects_when_admission_capacity_is_exhausted() {
         let queue = DispatchQueue::spawn(Dispatcher::full(), 1);
-        // Fill the channel before the worker gets to run. The second
-        // non-blocking admission must fail rather than creating another waiter.
         let (reply, _receiver) = oneshot::channel();
         queue
             .sender

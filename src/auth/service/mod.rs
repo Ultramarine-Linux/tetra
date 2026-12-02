@@ -1,10 +1,3 @@
-//! [`AuthService`]: every operation of the local socket API.
-//!
-//! The transport ([`crate::agent::local_socket`]) identifies the client from
-//! the socket's peer credentials and hands each [`Request`](crate::auth::api::Request) here together with
-//! that [`ClientKind`]. This module authenticates the token, authorizes the
-//! operation and runs it. See `docs/auth-protocol.md` for the operations.
-
 use std::sync::{Arc, Mutex, RwLock};
 
 use tokio::sync::Semaphore;
@@ -53,40 +46,28 @@ pub use account::reset_second_factor;
 pub use config::AuthConfig;
 pub use oobe::Handoff;
 
-/// Wrong second-factor codes allowed per password login.
 const SECOND_FACTOR_ATTEMPTS: u32 = 5;
-/// Concurrent PAM transactions.
 const PAM_CONCURRENCY: usize = 4;
-/// Root-only state: credentials, grants, sessions, the setup marker.
 pub const DEFAULT_STATE_DIR: &str = "/var/lib/tetra";
-/// terra-caddy's drop-in directory, imported by its default Caddyfile as
-/// `import Caddyfile.d/*.caddyfile`.
+// terra-caddy's default Caddyfile does `import Caddyfile.d/*.caddyfile`
 pub const CADDY_SITES_DIR: &str = "/etc/caddy/Caddyfile.d";
-/// Seconds between `setup.complete` answering and the OOBE being stopped, so
-/// it can show its final screen.
+// gives the OOBE time to show its final screen before it gets stopped
 const HANDOFF_SECONDS: u32 = 5;
-/// Seconds after logging in during which a session may add or remove a way
-/// to log in (TOTP, passkeys). A stolen session older than this cannot
-/// plant a credential that would outlive it.
+// how long after login a session may add or remove a way to log in, so a
+// stolen older session can't plant a credential that outlives it
 pub const REAUTH_WINDOW: i64 = 600;
-/// The dashboard's unit, generated from its Quadlet.
 const DASHBOARD_UNIT: &str = "ultramarine-dashboard.service";
-/// The server OOBE's unit.
 const OOBE_UNIT: &str = "ultramarine-server-oobe.service";
-/// The boot unit that publishes the setup code.
 const SETUP_CODE_UNIT: &str = "tetra-setup-code.service";
-/// Caddy's unit.
 #[cfg(feature = "reverse-proxy")]
 pub const CADDY_UNIT: &str = "caddy.service";
 
-/// The host-facing dependencies, swapped for fakes in tests.
 pub struct Backends {
     pub accounts: Arc<dyn AccountSource>,
     pub passwords: Arc<dyn PasswordBackend>,
     pub sealer: Arc<dyn Sealer>,
     pub clock: Arc<dyn Clock>,
     pub policy: LoginPolicy,
-    /// systemctl and systemd-run.
     pub host: Arc<dyn HostControl>,
 }
 
@@ -117,13 +98,12 @@ struct Inner {
     sessions: SessionStore,
     setup: Setup,
     redeem_throttle: AddressThrottle,
-    /// Held from the "no administrator yet" check through the dispatch of a
-    /// [`authz::SETUP_ONLY_WITHOUT_ADMIN`] action, so two concurrent
-    /// requests cannot both pass the check.
+    // held from the "no admin yet" check through dispatching a
+    // `SETUP_ONLY_WITHOUT_ADMIN` action, so two concurrent requests can't both
+    // pass the check
     setup_promotion: tokio::sync::Mutex<()>,
-    /// Held for a whole `access.set`, which reads what the previous one wrote.
+    // held for a whole `access.set` bc it reads what the last one wrote
     access_lock: Mutex<()>,
-    /// `access.json` as last read. Follows edits from the CLI too.
     access: Cached<Option<Arc<AccessConfig>>>,
     audit: AuditLog,
     key: Mutex<Option<Arc<StoreKey>>>,
@@ -136,33 +116,24 @@ struct Inner {
     pam: Semaphore,
 }
 
-/// The authenticated caller of an operation.
 struct Caller {
     client: ClientKind,
     session: Session,
     principal: Principal,
-    /// The user's groups, for launcher visibility. Empty for other
-    /// principals.
     groups: Vec<String>,
 }
 
-/// Where [`AuthService::route_sync`] leaves a request.
 enum Routed {
-    /// Answered.
-    Done(Value),
-    /// An authenticated `module.dispatch`, which waits for the dispatch
-    /// queue.
+    Answered(Value),
     Dispatch(Arc<Caller>),
 }
 
-/// Facts for the `hello` frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct HelloFacts {
     pub setup_required: bool,
     pub passkeys_available: bool,
 }
 
-/// Login and authorization authority. Cheap to clone.
 #[derive(Clone)]
 pub struct AuthService {
     inner: Arc<Inner>,

@@ -1,39 +1,3 @@
-//! First-boot setup code.
-//!
-//! Until setup completes, a one-time code lets the OOBE in: it submits the
-//! code with `setup.redeem` and gets a setup session limited to OOBE
-//! operations. The code is generated once, sealed with the store key and kept
-//! in `/var/lib/tetra/auth/setup-code.json` until setup completes, so it stays
-//! the same across reboots and Tetra restarts (Tetra is socket-activated and
-//! may not be running). It only changes when the wrong-code limit rotates it.
-//!
-//! `tetra-setup-code.service`, a boot-time oneshot, runs
-//! `tetra setup code --publish` to write the code where the console can show
-//! it: `/run/tetra/setup-code` (root-only, for the console screen) and
-//! `/run/issue.d/50-tetra-setup.issue` (the getty login banner). It is never
-//! put in the SSH banner. The daemon republishes after a rotation and removes
-//! both files when setup completes.
-//!
-//! Wrong codes are rate-limited: after `FREE_ATTEMPTS` failures each attempt
-//! waits twice as long as the last (capped at `MAX_BACKOFF` seconds), and
-//! after `ROTATE_AFTER` failures the code is replaced. The failure count is
-//! stored, so restarting Tetra does not reset it. This global counter is what
-//! stops guessing from many addresses.
-//!
-//! In front of it, `AddressThrottle` slows down one noisy browser address
-//! (as reported by the OOBE in `remote_addr`) much sooner and harder: after
-//! `ADDRESS_FREE_ATTEMPTS` failures its waits start at
-//! `ADDRESS_BASE_BACKOFF` seconds and double up to `ADDRESS_MAX_BACKOFF`.
-//! Attempts it refuses never reach the global counter, so a single address
-//! needs hours rather than minutes to force a rotation that the console then
-//! has to catch up with. It cannot stop many addresses, or a client that
-//! changes its address; that is the global counter's job. Each attempt holds
-//! the throttle's lock from the check to recording its outcome, so
-//! concurrent attempts from one address are counted one after another.
-//!
-//! `setup.complete` writes the `/var/lib/tetra/setup-complete` marker, which
-//! disables this path permanently.
-
 use subtle::ConstantTimeEq;
 
 use crate::prelude::*;
@@ -51,23 +15,18 @@ const ISSUE_FILE: &str = "50-tetra-setup.issue";
 const CODE_PURPOSE: &str = "setup-code";
 const CODE_CHARS: usize = 8;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/// Wrong codes allowed before backoff starts.
 const FREE_ATTEMPTS: u32 = 3;
-/// Wrong codes after which the code is replaced.
+// this global counter is what stops guessing from many addresses.
+// AddressThrottle only slows down one noisy address way sooner. the count is
+// stored, so restarting Tetra doesn't reset it
 const ROTATE_AFTER: u32 = 20;
-/// Longest wait between attempts, in seconds.
 const MAX_BACKOFF: i64 = 300;
 
-/// Where setup state lives.
 #[derive(Debug, Clone)]
 pub struct SetupPaths {
-    /// `/var/lib/tetra`, holding the completion marker.
     pub state_dir: PathBuf,
-    /// `/var/lib/tetra/auth`, holding the sealed code.
     pub auth_dir: PathBuf,
-    /// `/run/tetra`, for the console screen.
     pub run_dir: PathBuf,
-    /// `/run/issue.d`, for the getty banner.
     pub issue_dir: PathBuf,
 }
 
@@ -98,12 +57,8 @@ struct MarkerFile {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RedeemError {
-    /// Setup already completed.
     Complete,
-    /// Too many wrong codes; retry after this many seconds.
-    RateLimited {
-        retry_after: i64,
-    },
+    RateLimited { retry_after: i64 },
     Invalid,
 }
 
@@ -144,21 +99,16 @@ impl Setup {
         self.paths.state_dir.join(MARKER_FILE)
     }
 
-    /// Whether setup has completed. Checked on every use, never cached.
     #[must_use]
     pub fn is_complete(&self) -> bool {
-        // Fail closed: a marker that cannot be checked must not reopen setup.
+        // fail closed, a marker we can't check must not reopen setup. never cached
+        // either
         self.marker_path().try_exists().unwrap_or_else(|error| {
             eprintln!("cannot check the setup marker, treating setup as complete: {error}");
             true
         })
     }
 
-    /// The current code, generating and storing one if needed. `None` once
-    /// setup has completed.
-    ///
-    /// # Errors
-    /// Fails when the code cannot be read, decrypted or written.
     pub fn ensure_code(&self, key: &StoreKey, now: i64) -> Result<Option<String>> {
         let _lock = StoreLock::acquire(&self.paths.auth_dir)?;
         if self.is_complete() {
@@ -189,13 +139,9 @@ impl Setup {
         Ok((code, file))
     }
 
-    /// Write the code for the console screen and the getty banner.
-    ///
-    /// # Errors
-    /// Fails when either file cannot be written.
     pub fn publish(&self, code: &str) -> Result<()> {
-        // `/run/tetra` also holds the socket the OOBE connects to, so it must
-        // stay traversable: only the code file itself is private.
+        // /run/tetra also holds the OOBE's socket so it has to stay traversable, only
+        // the code file is private
         fs::create_dir_all(&self.paths.run_dir)
             .with_context(|| format!("failed to create `{}`", self.paths.run_dir.display()))?;
         store::replace(
@@ -212,26 +158,17 @@ impl Setup {
              IPv6: https://[\\6]:6623\n\
              Use the address available on your network and enter the code above.\n\n"
         );
+        // root only like the code file. agetty reads it as root and any local user who
+        // could read it could redeem the code
         let issue = self.paths.issue_dir.join(ISSUE_FILE);
-        // Root-only like the code file: agetty reads it as root, and any
-        // local user who could read it could redeem the code.
         store::replace(&issue, banner.as_bytes(), 0o600)
     }
 
-    /// Remove the published code.
-    ///
-    /// # Errors
-    /// Fails when a file exists but cannot be removed.
     pub fn unpublish(&self) -> Result<()> {
         store::remove(&self.paths.run_dir.join(RUN_CODE_FILE))?;
         store::remove(&self.paths.issue_dir.join(ISSUE_FILE))
     }
 
-    /// Check a submitted code.
-    ///
-    /// # Errors
-    /// The outer error is an I/O or decryption failure; the inner one is the
-    /// caller's mistake.
     pub fn redeem(&self, key: &StoreKey, input: &str, now: i64) -> Result<Result<(), RedeemError>> {
         let _lock = StoreLock::acquire(&self.paths.auth_dir)?;
         if self.is_complete() {
@@ -272,10 +209,6 @@ impl Setup {
         Ok(Err(RedeemError::Invalid))
     }
 
-    /// Finish setup: write the marker, delete the code and unpublish it.
-    ///
-    /// # Errors
-    /// Fails when the marker cannot be written.
     pub fn complete(&self, completed_by: Option<&str>, now: i64) -> Result<bool> {
         let _lock = StoreLock::acquire(&self.paths.auth_dir)?;
         if self.is_complete() {
@@ -354,7 +287,6 @@ mod tests {
         let code = f.setup.ensure_code(&f.key, 0).unwrap().unwrap();
         assert_eq!(code.len(), 9);
         assert_eq!(f.setup.ensure_code(&f.key, 100).unwrap().unwrap(), code);
-        // Stored sealed, not in plain text.
         let stored = fs::read_to_string(f.paths.auth_dir.join(CODE_FILE)).unwrap();
         assert!(!stored.contains(&code));
 
@@ -376,7 +308,6 @@ mod tests {
     fn publishes_to_the_console_and_unpublishes_on_completion() {
         let f = fixture();
         let code = f.setup.ensure_code(&f.key, 0).unwrap().unwrap();
-        // `/run/tetra` holds the socket too: publishing must not restrict it.
         fs::create_dir_all(&f.paths.run_dir).unwrap();
         fs::set_permissions(&f.paths.run_dir, fs::Permissions::from_mode(0o755)).unwrap();
         f.setup.publish(&code).unwrap();
@@ -411,12 +342,10 @@ mod tests {
                 Err(RedeemError::Invalid)
             );
         }
-        // The free attempts are used up: even the right code must wait.
         assert_eq!(
             f.setup.redeem(&f.key, &code, now).unwrap(),
             Err(RedeemError::RateLimited { retry_after: 1 })
         );
-        // Keep failing, waiting out each backoff, until the code rotates.
         let mut rotated = false;
         for _ in 0..ROTATE_AFTER {
             now += MAX_BACKOFF;
@@ -436,7 +365,6 @@ mod tests {
             Err(RedeemError::Invalid)
         );
         let fresh = f.setup.ensure_code(&f.key, now).unwrap().unwrap();
-        // The rotated code was published for the console.
         let banner = fs::read_to_string(f.paths.issue_dir.join(ISSUE_FILE)).unwrap();
         assert!(banner.contains(&fresh));
         now += MAX_BACKOFF;

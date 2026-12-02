@@ -1,35 +1,34 @@
-# Remote Enrollment: Controller Changes
+# remote enrollment: controller changes
 
-`tetra enroll` obtains mTLS credentials for an **outbound** control-plane
-connection only. It does not register or enable an inbound listener:
-production local clients use the Unix socket, while the optional
-`agent-ws-serve` listener is a development-only loopback server for the same
-Tetra session protocol ([auth-protocol.md](auth-protocol.md)). That command
-uses `--client dashboard|oobe`
-(default `dashboard`) because TCP has no peer credentials; it is unrelated to
-this device flow.
+`tetra enroll` gets mTLS credentials for an **outbound** control-plane
+connection, nothing else. it doesn't register or enable an inbound listener.
+production local clients use the Unix socket, and the optional
+`agent-ws-serve` listener is a dev-only loopback server for the same Tetra
+session protocol ([auth-protocol.md](auth-protocol.md)). that command uses
+`--client dashboard|oobe` (default `dashboard`) because TCP has no peer
+credentials, and it has nothing to do with this device flow
 
-This document describes what the controller (the service behind
-`--dashboard-url`) has to implement to match outbound enrollment. Nothing here
-has been implemented on the controller side yet.
+this doc covers what the controller (the service behind `--dashboard-url`)
+has to implement to match outbound enrollment. none of it exists on the
+controller side yet
 
-## Summary
+## summary
 
-- The host submits a CSR with `enrollment_version: 2` and a display name.
-- The controller approves the request and returns a stable `host_id`, a
-  `wss://` endpoint, a client certificate, and the server CA bundle.
-- The host stores that material under `/var/lib/tetra/remote` and connects to
-  the control plane over mTLS; no inbound network address is involved.
+- the host submits a CSR with `enrollment_version: 2` and a display name
+- the controller approves it and returns a stable `host_id`, a `wss://`
+  endpoint, a client certificate, and the server CA bundle
+- the host stores that under `/var/lib/tetra/remote` and connects to the
+  control plane over mTLS. no inbound network address involved
 
-## Endpoints
+## endpoints
 
-The paths are unchanged. Both requests are JSON over HTTPS. Tetra refuses a
-plain `http://` controller URL unless run with `--insecure`, because the server
-CA in the approval response is trusted on the strength of that connection.
+paths are unchanged. both requests are JSON over HTTPS. Tetra refuses a plain
+`http://` controller URL unless run with `--insecure`, because the server CA
+in the approval response is trusted purely on the strength of that connection
 
 ### `POST /api/tetra/device`
 
-Request:
+request:
 
 ```json
 {
@@ -40,12 +39,12 @@ Request:
 }
 ```
 
-- `enrollment_version`: `2`, identifying the CSR-based enrollment flow.
-- `csr`: PEM PKCS#10 request. The key is ECDSA P-256. The request asks for
-  key usage `digitalSignature` and extended key usage `clientAuth` only. The
-  subject CN is the host name, for display only.
+- `enrollment_version`: `2`, which identifies the CSR-based enrollment flow
+- `csr`: PEM PKCS#10 request. the key is ECDSA P-256. it asks for key usage
+  `digitalSignature` and extended key usage `clientAuth`, nothing else. the
+  subject CN is the hostname and is display only
 
-Response (unchanged):
+response (unchanged):
 
 ```json
 {
@@ -57,20 +56,19 @@ Response (unchanged):
 }
 ```
 
-The controller should verify the CSR signature here and reject requests whose
-key type it will not sign, so the host fails before an administrator approves
-anything.
+the controller should verify the CSR signature here and reject key types it
+won't sign, so the host fails before an admin approves anything
 
 ### `PUT /api/tetra/device`
 
-Request (unchanged): `{ "device_code": "..." }`.
+request (unchanged): `{ "device_code": "..." }`
 
-Responses:
+responses:
 
 - `{ "status": "authorization_pending" }`
 - `{ "status": "access_denied" }`
 - `{ "status": "expired_token" }`
-- On approval:
+- on approval:
 
 ```json
 {
@@ -82,73 +80,70 @@ Responses:
 }
 ```
 
-- `host_id`: stable id for this host. Tetra sends it in the `hello` frame.
-- `control_plane_url`: must be `wss://`. Tetra rejects anything else.
-- `client_certificate`: PEM, leaf first, optionally followed by
-  intermediates.
+- `host_id`: stable id for this host. Tetra sends it in the `hello` frame
+- `control_plane_url`: has to be `wss://`, Tetra rejects anything else
+- `client_certificate`: PEM, leaf first, optionally followed by intermediates
 - `server_ca_certificate`: PEM bundle that verifies the certificate served at
-  `control_plane_url`. It may be a private CA or the public chain root.
+  `control_plane_url`. can be a private CA or the public chain root
 
-Tetra rejects the approval, and stores nothing, unless the leaf certificate's
+Tetra rejects the approval (and stores nothing) unless the leaf certificate's
 public key matches the CSR key, its extended key usage includes `clientAuth`,
-and it is currently valid. The approval should be returned once. Later polls
-with the same `device_code` should return `expired_token`.
+and it's currently valid. return the approval once. later polls with the same
+`device_code` should get `expired_token`
 
-## Signing rules
+## signing rules
 
-The controller signs the CSR with a dedicated **client CA**. That CA is used
-for nothing else, and is not the CA that issues the controller's own server
-certificate.
+the controller signs the CSR with a dedicated **client CA**. that CA is used
+for nothing else and is NOT the CA that issues the controller's own server
+certificate
 
-- Take only the public key from the CSR. Do not copy the requested subject or
-  extensions.
-- Set extended key usage to `clientAuth` only, key usage to
-  `digitalSignature`, and basic constraints to `CA:FALSE`.
-- Bind the certificate to the host. For example, set the subject CN to
-  `host_id`, or add a `URI` SAN such as `urn:ultramarine:tetra:host:<host_id>`.
-  Record the serial number and SPKI fingerprint against the host.
-- Choose a validity period with renewal in mind. Tetra renews at two-thirds
-  of the lifetime (see [Certificate renewal](#certificate-renewal)), so
-  90 days gives a 30-day window to fix a broken renewal before the host drops
-  off.
+- take only the public key from the CSR. don't copy the requested subject or
+  extensions
+- set extended key usage to `clientAuth` only, key usage to
+  `digitalSignature`, and basic constraints to `CA:FALSE`
+- bind the certificate to the host, e.g. set the subject CN to `host_id` or
+  add a `URI` SAN like `urn:ultramarine:tetra:host:<host_id>`. record the
+  serial number and SPKI fingerprint against the host
+- pick a validity period with renewal in mind. Tetra renews at two-thirds of
+  the lifetime (see [certificate renewal](#certificate-renewal)), so 90 days
+  gives you a 30-day window to fix a broken renewal before the host drops off
 
 ## WSS endpoint
 
-The endpoint at `control_plane_url` must:
+the endpoint at `control_plane_url` has to:
 
-1. Require a client certificate during the TLS handshake and verify it
-   against the client CA only (not public roots).
-2. Map the verified certificate (serial or SPKI fingerprint) to exactly one
-   host record, and refuse revoked or unknown certificates.
-3. Check that the `host_id` in the first `hello` frame matches the host the
-   certificate maps to, and close the connection otherwise.
+1. require a client certificate during the TLS handshake and verify it
+   against the client CA only (not public roots)
+2. map the verified certificate (serial or SPKI fingerprint) to exactly one
+   host record, and refuse revoked or unknown certificates
+3. check that the `host_id` in the first `hello` frame matches the host the
+   certificate maps to, and close the connection if it doesn't
 
-The frame protocol after the handshake is described in
-[agent-protocol.md](agent-protocol.md). Hosts that renew certificates send
-`protocol_version` `2026-10-18` or later in `hello`. The host runs every
-module action the controller sends, as root (a command's `user` field is
-ignored), and records it in its action log with the host id. Commands are not
-signed; the mTLS session is what authenticates them.
+the frame protocol after the handshake is in
+[agent-protocol.md](agent-protocol.md). hosts that renew certificates send
+`protocol_version` `2026-10-18` or later in `hello`. the host runs every
+module action the controller sends as root (a command's `user` field is
+ignored) and records it in its action log with the host id. commands aren't
+signed, the mTLS session is what authenticates them
 
-## Certificate renewal
+## certificate renewal
 
-The host renews its client certificate over the existing mTLS session, with
-no administrator involved. The controller authorizes a renewal by the
-certificate the session was opened with: a host may only renew its own
-certificate.
+the host renews its client certificate over the existing mTLS session with no
+admin involved. the controller authorizes a renewal by the certificate the
+session was opened with, so a host can only renew its own certificate
 
-### When the host renews
+### when the host renews
 
-At two-thirds of the current certificate's lifetime (`notBefore` plus
-two-thirds of `notAfter - notBefore`), the host generates a new ECDSA P-256
-key and sends a CSR for it. If a host connects after that point, it renews
-right after `hello`. After a failed attempt it waits a tenth of the remaining
-lifetime, at least one minute and at most one hour, before trying again, even
-across reconnects.
+at two-thirds of the current certificate's lifetime (`notBefore` plus
+two-thirds of `notAfter - notBefore`) the host generates a new ECDSA P-256 key
+and sends a CSR for it. if a host connects after that point it renews right
+after `hello`. after a failed attempt it waits a tenth of the remaining
+lifetime (at least one minute, at most one hour) before trying again, even
+across reconnects
 
-### Frames
+### frames
 
-Host to controller:
+host to controller:
 
 ```json
 {
@@ -157,11 +152,11 @@ Host to controller:
 }
 ```
 
-The CSR has the same shape as the enrollment CSR: a new key (never the
+the CSR has the same shape as the enrollment one: a new key (never the
 current one), key usage `digitalSignature`, extended key usage `clientAuth`.
-The host has at most one renewal in flight per session.
+the host has at most one renewal in flight per session
 
-Controller to host, on success:
+controller to host, on success:
 
 ```json
 {
@@ -170,69 +165,68 @@ Controller to host, on success:
 }
 ```
 
-On failure:
+on failure:
 
 ```json
 { "type": "renew_failed", "error": "human-readable reason" }
 ```
 
-If the controller does not answer within five minutes, the host treats the
-attempt as failed. A controller that does not support renewal should answer
-`renew_failed` rather than close the connection.
+if the controller doesn't answer within five minutes the host treats the
+attempt as failed. a controller that doesn't support renewal should answer
+`renew_failed` instead of closing the connection
 
-### Controller rules
+### controller rules
 
-1. Verify the CSR signature, and refuse a CSR whose public key equals the
-   current certificate's key.
-2. Sign it with the client CA under the same [signing rules](#signing-rules)
+1. verify the CSR signature, and refuse a CSR whose public key equals the
+   current certificate's key
+2. sign it with the client CA under the same [signing rules](#signing-rules)
    as enrollment, bound to the `host_id` of the certificate that opened the
-   session. Never take the identity from the CSR.
-3. Record the new serial and SPKI fingerprint against the host **before**
-   sending `renewed`. The host reconnects with the new certificate right away,
-   and the WSS endpoint has to accept it.
-4. Keep the old certificate valid. The host goes back to it if the new one is
-   refused, so revoking it on issue can strand the host. Revoke the old
-   certificate once the host has completed a handshake with the new one, or
-   let it expire.
+   session. never take the identity from the CSR
+3. record the new serial and SPKI fingerprint against the host **before**
+   sending `renewed`. the host reconnects with the new certificate right away
+   and the WSS endpoint has to accept it
+4. keep the old certificate valid. the host falls back to it if the new one is
+   refused, so revoking it on issue can strand the host. revoke the old one
+   once the host has completed a handshake with the new one, or just let it
+   expire
 
-Renewal does not change the server CA. Rotating `server_ca_certificate` still
-needs a re-enrollment.
+renewal doesn't change the server CA. rotating `server_ca_certificate` still
+needs a re-enrollment
 
-### What the host does with the answer
+### what the host does with the answer
 
-The host checks that the returned leaf is for the key it just generated,
-allows `clientAuth`, and is currently valid. If any check fails, nothing is
-written and the attempt counts as failed. Otherwise it:
+the host checks that the returned leaf is for the key it just generated,
+allows `clientAuth`, and is currently valid. if any check fails nothing gets
+written and the attempt counts as failed. otherwise it:
 
 1. writes the new certificate and key next to the current ones as
-   `client.crt.next` and `client.key.next`,
-2. closes the session and reconnects with the new pair,
+   `client.crt.next` and `client.key.next`
+2. closes the session and reconnects with the new pair
 3. if the WebSocket upgrade succeeds, renames the new files over
-   `client.crt` and `client.key` and carries on with that session,
+   `client.crt` and `client.key` and carries on with that session
 4. if it fails but the old pair still connects, deletes the `.next` files and
-   keeps using the old certificate. If neither connects, it keeps both and
-   tries the new pair first on the next reconnect.
+   keeps using the old certificate. if neither connects, it keeps both and
+   tries the new pair first on the next reconnect
 
-The renames are ordered so that a crash at any point leaves either the old or
-the new pair, never a key that does not match its certificate.
+the renames are ordered so a crash at any point leaves either the old or the
+new pair, never a key that doesn't match its certificate
 
-## Unenrollment and revocation
+## unenrollment and revocation
 
-`tetra unenroll` is local. It deletes the key, certificate, server CA and
-controller record (and any renewal in progress), and makes the running agent drop its session. It does not
-call the controller. The controller should:
+`tetra unenroll` is local only. it deletes the key, certificate, server CA and
+controller record (and any renewal in progress) and makes the running agent
+drop its session. it doesn't call the controller. the controller should:
 
-- let an administrator remove a host, which revokes its certificate so the
-  WSS endpoint refuses it, and
-- treat a host that re-enrolls as a new CSR. A new key and certificate are
-  issued every time.
+- let an admin remove a host, which revokes its certificate so the WSS
+  endpoint refuses it
+- treat a host that re-enrolls as a new CSR. a new key and certificate get
+  issued every time
 
-Turning `remote.enabled` off on the host keeps the enrollment and only stops
-connecting, so the controller will see the host go offline rather than
-disappear.
+turning `remote.enabled` off on the host keeps the enrollment and just stops
+connecting, so the controller sees the host go offline instead of disappearing
 
-## Open questions
+## open questions
 
-- **Unenroll notification.** A future `DELETE` endpoint, authenticated with
+- **unenroll notification.** a future `DELETE` endpoint, authenticated with
   the client certificate, would let `tetra unenroll` revoke the certificate
-  itself.
+  itself

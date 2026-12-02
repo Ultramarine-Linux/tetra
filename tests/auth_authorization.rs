@@ -1,6 +1,3 @@
-//! Authorization of module actions: admins, default permissions, grants and
-//! the action log.
-
 mod common;
 
 use common::{Dashboard, StubUsers, call, dispatch, fails, host, host_with_dispatcher, login, ok};
@@ -10,8 +7,6 @@ use tetra::auth::{
     audit::{AuditLog, Origin},
 };
 
-/// Whether `module.action` got past authorization (it may still fail on this
-/// test machine for other reasons).
 async fn allowed(
     service: &tetra::auth::AuthService,
     token: &str,
@@ -39,7 +34,7 @@ async fn non_admins_only_get_the_launcher_by_default() {
     assert!(allowed(&host.service, &alice, "storage", "capabilities").await);
     assert!(allowed(&host.service, &alice, "services", "capabilities").await);
     for (module, action) in [
-        // System units and the journal are administrator-only by default.
+        // system units and the journal are administrator-only by default
         ("services", "list"),
         ("services", "status"),
         ("services", "logs"),
@@ -71,7 +66,7 @@ async fn admins_may_run_privileged_actions_and_lose_that_immediately() {
     .await;
     assert_eq!(result["dry_run"], true);
 
-    // Membership is checked on every action, not at login.
+    // membership is checked on every action, not at login
     host.accounts.update("admin", |account| {
         account.groups.retain(|group| group != "wheel");
     });
@@ -110,7 +105,7 @@ async fn admins_grant_page_permissions_per_uid() {
         json!({"launcher": "view", "storage": "view", "network": "manage"})
     );
 
-    // Grants apply to existing sessions right away.
+    // grants apply to existing sessions right away
     assert!(allowed(&host.service, &alice, "storage", "list").await);
     assert!(!allowed(&host.service, &alice, "storage", "mount").await);
     assert!(allowed(&host.service, &alice, "network", "status").await);
@@ -281,7 +276,7 @@ async fn files_cannot_be_granted_and_config_dir_is_admin_only() {
     let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
-    // The files module reads any path as root.
+    // the files module reads any path as root
     fails(
         &host.service,
         Dashboard,
@@ -353,9 +348,9 @@ async fn dispatch_outside_auth_invalidates_live_and_persisted_sessions() {
     ] {
         let host = host();
         let token = login(&host.service, "alice").await;
-        // Simulate agent-dispatch: a separate store/cache instance, while the
-        // daemon keeps its live session store. The same dispatcher also serves
-        // remote commands through the queue.
+        // simulate agent-dispatch: a separate store/cache instance, while the daemon
+        // keeps its live session store. the same dispatcher also serves remote commands
+        // through the queue.
         let dispatcher = tetra::agent::Dispatcher::new()
             .with_module(users_stub())
             .with_session_revocation(
@@ -431,7 +426,6 @@ async fn a_new_password_ends_all_account_sessions() {
                "payload": {"name": name, "password_hash": "$6$x", "dry_run": dry_run}})
     };
 
-    // A dry run changes nothing.
     ok(
         &host.service,
         Dashboard,
@@ -475,7 +469,7 @@ async fn a_new_password_ends_all_account_sessions() {
     )
     .await;
 
-    // The dispatcher invalidates all sessions, including the caller's own.
+    // the dispatcher invalidates all sessions, including the caller's own
     ok(
         &host.service,
         Dashboard,
@@ -531,8 +525,6 @@ async fn grant_changes_are_in_the_action_log() {
     assert_eq!(logged["ok"], true);
 }
 
-/// A `podman` module that reports who it ran as, defaulting to the apps
-/// account like the real one.
 struct StubPodman;
 
 impl tetra::agent::modules::Mod for StubPodman {
@@ -611,7 +603,7 @@ async fn container_views_default_to_the_apps_account() {
         )
         .await;
     }
-    // Environments (app secrets) are for administrators.
+    // environments (app secrets) are for administrators
     let inspect = |show_env: bool| {
         json!({"module": "podman", "action": "inspect",
                "payload": {"name": "db", "show_env": show_env}})

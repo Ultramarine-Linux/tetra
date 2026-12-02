@@ -14,32 +14,25 @@ use crate::{
 
 use super::AuthService;
 
-/// `caddy.service` drop-in that loads the DNS-01 environment file.
 const CADDY_DROP_IN: &str = "caddy.service.d/50-tetra.conf";
 
-/// The Caddy files `access.set` writes, rendered before anything changes.
 pub(super) struct CaddyPlan {
     site: String,
-    /// `None` without DNS-01, which removes the stored credentials.
+    // `None` (no DNS-01) removes the stored credentials
     dns: Option<DnsFiles>,
 }
 
 struct DnsFiles {
-    /// [`StoredDnsCredentials`] as JSON, to seal.
     sealed: Vec<u8>,
-    /// Caddy's environment file with the secrets.
     env: String,
-    /// The `caddy.service` drop-in that loads it.
     drop_in: String,
 }
 
-/// The written dashboard site, and the Caddy reload it still needs.
 pub(super) struct CaddyReload {
     dashboard_site: Value,
     changes: CaddyChanges,
 }
 
-/// Which of Caddy's DNS-01 files `access.set` changed.
 #[derive(Debug, Clone, Copy)]
 struct CaddyChanges {
     env: bool,
@@ -47,8 +40,6 @@ struct CaddyChanges {
 }
 
 impl CaddyPlan {
-    /// The dashboard's site and, for DNS-01, the credentials to seal and
-    /// Caddy's environment file and drop-in.
     pub(super) fn render(
         service: &AuthService,
         config: &AccessConfig,
@@ -81,8 +72,6 @@ impl CaddyPlan {
         Ok(Self { site, dns })
     }
 
-    /// Write the dashboard's site, then seal the DNS-01 credentials and write
-    /// Caddy's environment file and drop-in, or forget them all.
     pub(super) fn write(self, service: &AuthService) -> Result<CaddyReload, ApiError> {
         let paths = &service.inner.config;
         let secrets = SecretStore::new(paths.secrets_dir());
@@ -93,8 +82,8 @@ impl CaddyPlan {
         )?;
         let changes = if let Some(dns) = &self.dns {
             secrets.put(service.inner.sealer.as_ref(), DNS_CREDENTIALS, &dns.sealed)?;
-            // Written with its final mode, so an unchanged file is not seen
-            // as drifted (and Caddy restarted) on every `access.set`.
+            // written with its final mode, otherwise an unchanged file looks
+            // drifted (and Caddy restarts) on every `access.set`
             let caddy = caddy_group()?;
             let mode = if caddy.is_some() || !nix::unistd::geteuid().is_root() {
                 0o640
@@ -123,9 +112,6 @@ impl CaddyPlan {
 }
 
 impl CaddyReload {
-    /// Reload Caddy, or restart it (without waiting, as this request may be
-    /// passing through it) when its environment changed. Returns the written
-    /// site and the reload's outcome. Failures are reported in the result.
     pub(super) fn reload(self, service: &AuthService) -> (Value, Value) {
         let Self {
             dashboard_site,
@@ -138,6 +124,7 @@ impl CaddyReload {
         }
         let restart = changes.env || changes.drop_in;
         errors.extend(error_text(if restart {
+            // no waiting bc this request may be passing through Caddy
             host.systemctl(&["--no-block", "try-restart", CADDY_UNIT])
         } else {
             host.systemctl(&["try-reload-or-restart", CADDY_UNIT])
@@ -154,7 +141,6 @@ impl CaddyReload {
     }
 }
 
-/// The `caddy` group, when running as root and it exists.
 fn caddy_group() -> Result<Option<nix::unistd::Gid>> {
     if !nix::unistd::geteuid().is_root() {
         return Ok(None);
@@ -162,9 +148,8 @@ fn caddy_group() -> Result<Option<nix::unistd::Gid>> {
     Ok(nix::unistd::Group::from_name("caddy")?.map(|group| group.gid))
 }
 
-/// Make a root-owned file readable by the `caddy` group (`root:caddy`). The
-/// caller writes it `0640` when the group exists and `0600` (root-only)
-/// otherwise; systemd reads `EnvironmentFile=` as root either way.
+// systemd reads `EnvironmentFile=` as root either way, the group is so Caddy
+// itself can read it too
 fn share_with_caddy(path: &Path, caddy: Option<nix::unistd::Gid>) -> Result<()> {
     let Some(gid) = caddy else {
         return Ok(());

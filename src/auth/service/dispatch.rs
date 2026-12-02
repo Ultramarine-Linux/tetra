@@ -1,5 +1,3 @@
-//! Module actions: `module.dispatch`.
-
 use std::sync::Arc;
 
 use crate::{
@@ -14,14 +12,6 @@ use crate::{
 use super::{AuthService, Caller, blocking};
 
 impl AuthService {
-    // --- Module actions --------------------------------------------------
-
-    /// The setup session's rules for `module.dispatch` beyond the
-    /// authorization table: [`authz::SETUP_ONLY_WITHOUT_ADMIN`] actions only
-    /// while no administrator exists, and [`authz::SETUP_OWN_ACCOUNTS_ONLY`]
-    /// actions only on an account the session created (never `root`).
-    /// Returns the account a `users.create` (not a dry run) is about to make,
-    /// which the session may then set up. `None` for other callers.
     fn setup_dispatch_guard(
         &self,
         caller: &Caller,
@@ -63,9 +53,6 @@ impl AuthService {
         }
     }
 
-    /// Run `p` through the dispatch queue for `caller`. The checks before
-    /// and the bookkeeping after it read and write the stores, so they run
-    /// on the blocking pool; no store lock is held while waiting.
     pub(super) async fn dispatch(
         &self,
         caller: Arc<Caller>,
@@ -80,7 +67,9 @@ impl AuthService {
         } else {
             None
         };
-        // Accounts the setup session creates are the ones it may then set up.
+        // the store checks run on the blocking pool, and no store lock is held
+        // while we wait on the queue. accounts the setup session creates here
+        // are the ones it's allowed to set up afterwards
         let (p, created) = {
             let (this, caller) = (self.clone(), Arc::clone(&caller));
             blocking(move || {

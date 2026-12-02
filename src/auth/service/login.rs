@@ -1,5 +1,3 @@
-//! Login: `auth.*` (password, second factor, passkey).
-
 use std::sync::Arc;
 
 use serde_json::json;
@@ -25,25 +23,15 @@ use super::{
     user_owner,
 };
 
-/// Seconds between the password and the second factor.
 const LOGIN_TTL: i64 = 300;
-/// Consecutive wrong second-factor codes per account, across logins, before
-/// each further attempt has to wait.
+// wrong codes per account (across logins) before each attempt has to wait
 const SECOND_FACTOR_FREE_FAILURES: u32 = 10;
-/// Longest wait between second-factor attempts per account, in seconds.
 const SECOND_FACTOR_MAX_BACKOFF: i64 = 900;
 
-/// Second-factor failures that are not a wrong code, raised inside a
-/// [`UserStore::update`](crate::auth::users::UserStore::update) and mapped by
-/// [`second_factor_error`].
 #[derive(Debug)]
 pub(super) enum SecondFactorError {
-    /// Neither or both of `code` and `recovery_code`.
-    Bad,
-    /// Too many wrong codes.
-    Locked {
-        retry_after: i64,
-    },
+    NeedsExactlyOneCode,
+    Locked { retry_after: i64 },
     NotEnrolled,
     AlreadyEnrolled,
 }
@@ -53,7 +41,6 @@ pub(super) enum SecondFactorError {
 pub(super) struct PasswordParams {
     username: String,
     password: String,
-    /// The browser's address, for PAM (`PAM_RHOST`) and logs.
     #[serde(default)]
     remote_addr: Option<String>,
 }
@@ -73,10 +60,8 @@ pub(super) struct SecondFactorParams {
 pub(super) struct PasskeyBeginParams {
     #[serde(default)]
     username: Option<String>,
-    /// The browser's address. Pending ceremonies are limited per address.
     #[serde(default)]
     remote_addr: Option<String>,
-    /// Keep conditional mediation (autofill UI) on a usernameless challenge.
     #[serde(default)]
     conditional: bool,
 }
@@ -91,8 +76,6 @@ pub(super) struct PasskeyFinishParams {
 }
 
 impl AuthService {
-    // --- Login -----------------------------------------------------------
-
     pub(super) async fn auth_password(&self, client: ClientKind, p: PasswordParams) -> ApiResult {
         let PasswordParams {
             username,
@@ -122,19 +105,16 @@ impl AuthService {
         blocking(move || this.finish_password_login(client, &username, expired)).await?
     }
 
-    /// The rest of `auth.password` once PAM accepted the password (`expired`
-    /// or not), on the blocking pool: it reads the user record and writes
-    /// the session file.
     fn finish_password_login(
         &self,
         client: ClientKind,
         username: &str,
         expired: bool,
     ) -> ApiResult {
-        // Eligibility is checked after PAM so that failures take the same
-        // time whether or not the account exists, and before reporting an
-        // expired password so that root and other accounts that may never log
-        // in do not learn that a guess was right.
+        // eligibility is checked after PAM so failures take the same time
+        // whether or not the account exists, and before reporting an expired
+        // password so root (and other accounts that can never log in) don't
+        // learn that a guess was right
         let Some(account) = self.eligible_by_name(username)? else {
             return Err(ApiError::invalid_credentials());
         };
@@ -174,8 +154,6 @@ impl AuthService {
         }))
     }
 
-    /// Run a PAM transaction on the blocking pool, at most
-    /// [`PAM_CONCURRENCY`](super::PAM_CONCURRENCY) at a time.
     async fn pam(
         &self,
         run: impl FnOnce(&dyn PasswordBackend) -> PamOutcome + Send + 'static,
@@ -190,15 +168,15 @@ impl AuthService {
         blocking(move || run(passwords.as_ref())).await
     }
 
-    /// Check a TOTP code or recovery code against `record`, consuming it.
-    ///
-    /// Wrong TOTP codes are counted on the record, across logins, so knowing
-    /// the password does not give unlimited guesses at the 6-digit code: after
-    /// [`SECOND_FACTOR_FREE_FAILURES`] each attempt waits twice as long as the
-    /// last, up to [`SECOND_FACTOR_MAX_BACKOFF`], and fails with
-    /// [`SecondFactorError::Locked`] meanwhile. Recovery codes (50 bits each) are too
-    /// strong to guess and stay usable during the wait, so someone holding
-    /// the password cannot lock the real user out of their account with it.
+    /* wrong TOTP codes are counted on the record across logins, so knowing the
+     * password doesn't get you unlimited guesses at a 6-digit code. after
+     * `SECOND_FACTOR_FREE_FAILURES` each attempt waits twice as long as the
+     * last, up to `SECOND_FACTOR_MAX_BACKOFF`
+     *
+     * recovery codes (50 bits each) are too strong to guess, so they stay
+     * usable during the wait. otherwise someone holding the password could
+     * lock the real user out with it
+     */
     pub(super) fn verify_second_factor(
         &self,
         record: &mut UserRecord,
@@ -252,7 +230,7 @@ impl AuthService {
             (None, Some(recovery_code)) => Ok((record.totp.is_some()
                 && recovery::redeem(&mut record.recovery_codes, recovery_code, now))
             .then_some(AuthMethod::PasswordRecoveryCode)),
-            _ => bail!(SecondFactorError::Bad),
+            _ => bail!(SecondFactorError::NeedsExactlyOneCode),
         }
     }
 
@@ -289,8 +267,8 @@ impl AuthService {
             }
             Err(error) => second_factor_error(error),
         };
-        // The same login may be retried, unless its attempts are used up or
-        // Tetra itself failed.
+        // the same login can be retried unless its attempts are used up or
+        // Tetra itself failed
         if error.code != ErrorCode::Internal {
             self.inner.logins.retry(login, SECOND_FACTOR_ATTEMPTS, now);
         }
@@ -305,8 +283,8 @@ impl AuthService {
         let webauthn = self.webauthn()?;
         let known = match p.username.as_deref() {
             Some(name) => self.eligible_by_name(name)?.and_then(|account| {
-                // A store error takes the decoy path like an unknown user,
-                // but is not silent.
+                // a store error takes the decoy path like an unknown user, but
+                // still gets logged
                 let record = self
                     .record(account.uid, &account.name)
                     .inspect_err(|error| {
@@ -340,9 +318,9 @@ impl AuthService {
         let mut options = json_value(&options);
         if let (Some(name), AuthenticationState::Discoverable(_)) = (p.username.as_deref(), &state)
         {
-            // Answer like a user with one passkey, so the response does not
-            // reveal whether `name` exists or has passkeys. No authenticator
-            // holds the decoy, so the ceremony cannot complete.
+            // answer like a user with one passkey so the response doesn't leak
+            // whether `name` exists or has passkeys. no authenticator holds the
+            // decoy, so the ceremony can't complete
             let seed = self
                 .key()?
                 .keyed_hash(passkey::DECOY_PURPOSE, name.as_bytes());
@@ -380,7 +358,7 @@ impl AuthService {
             .pam(move |passwords| passwords.check_account(&name, rhost.as_deref()))
             .await?;
         match outcome {
-            // An expired password does not stop a passwordless login.
+            // an expired password doesn't stop a passwordless login
             PamOutcome::Success | PamOutcome::PasswordExpired => {}
             PamOutcome::Denied => {
                 eprintln!("passkey login refused by PAM account stack for `{username}`");
@@ -393,8 +371,6 @@ impl AuthService {
             .await?
     }
 
-    /// The first half of `auth.passkey_finish`, on the blocking pool: check
-    /// the assertion of `p`'s ceremony and find its eligible account.
     fn identify_passkey(
         &self,
         client: ClientKind,
@@ -450,17 +426,14 @@ impl AuthService {
             }
         };
 
-        // A passkey proves who the user is, not that the account may still
-        // log in: check eligibility (and the caller runs PAM's account stack).
+        // a passkey proves who the user is, not that the account may still log
+        // in, so check eligibility here (the caller runs PAM's account stack)
         let Some(account) = self.eligible_by_uid(uid, &username)? else {
             return Err(ApiError::invalid_credentials());
         };
         Ok((account, uid, username, result))
     }
 
-    /// The rest of `auth.passkey_finish` once PAM's account stack allowed
-    /// the login, on the blocking pool: record the passkey's use and issue
-    /// the session.
     fn finish_passkey_login(
         &self,
         client: ClientKind,
@@ -488,8 +461,7 @@ impl AuthService {
     }
 }
 
-/// Whether `name` could be an account name worth asking PAM about. Control
-/// characters would also let a caller forge lines in the journal.
+// control characters would also let a caller forge lines in the journal
 fn plausible_username(name: &str) -> bool {
     !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
 }
@@ -497,7 +469,9 @@ fn plausible_username(name: &str) -> bool {
 impl std::fmt::Display for SecondFactorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Bad => f.write_str("pass exactly one of `code` or `recovery_code`"),
+            Self::NeedsExactlyOneCode => {
+                f.write_str("pass exactly one of `code` or `recovery_code`")
+            }
             Self::Locked { retry_after } => {
                 write!(f, "too many wrong codes; retry in {retry_after} seconds")
             }
@@ -509,11 +483,10 @@ impl std::fmt::Display for SecondFactorError {
 
 impl std::error::Error for SecondFactorError {}
 
-/// The API error for a failed second-factor update.
 pub(super) fn second_factor_error(error: anyhow::Error) -> ApiError {
     match error.downcast::<SecondFactorError>() {
         Ok(SecondFactorError::Locked { retry_after }) => ApiError::rate_limited(retry_after),
-        Ok(error @ SecondFactorError::Bad) => ApiError::bad_request(error),
+        Ok(error @ SecondFactorError::NeedsExactlyOneCode) => ApiError::bad_request(error),
         Ok(error @ SecondFactorError::NotEnrolled) => {
             ApiError::new(ErrorCode::NotFound, error.to_string())
         }

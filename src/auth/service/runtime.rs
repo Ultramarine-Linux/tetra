@@ -1,6 +1,3 @@
-//! The core of [`AuthService`]: construction, routing, sessions, and the
-//! helpers the operation modules share.
-
 use std::{
     sync::{Arc, Mutex, RwLock},
     time::Duration,
@@ -53,8 +50,6 @@ const fn client_name(client: ClientKind) -> &'static str {
     }
 }
 
-/// Owner of pending state that belongs to a user, for
-/// [`Pending`].
 pub(super) fn user_owner(uid: u32) -> String {
     format!("uid:{uid}")
 }
@@ -79,15 +74,11 @@ pub(super) fn session_json(session: &Session, current: Option<&Session>) -> Valu
 }
 
 impl AuthService {
-    /// Load stored state and the access configuration.
-    ///
-    /// # Errors
-    /// Fails when the state directory or stored sessions cannot be read.
     pub fn new(config: AuthConfig, backends: Backends, queue: DispatchQueue) -> Result<Self> {
         let auth_dir = config.auth_dir();
         crate::auth::store::private_dir(&config.state_dir)?;
         crate::auth::store::private_dir(&auth_dir)?;
-        // pam_faillock records dashboard failures here (see the PAM file).
+        // pam_faillock records dashboard failures here (see the PAM file)
         crate::auth::store::private_dir(&config.state_dir.join(crate::auth::pam::FAILLOCK_DIR))?;
         let now = backends.clock.now();
         let sessions =
@@ -107,8 +98,7 @@ impl AuthService {
             .flatten()
             .map(Arc::new);
         let launcher = LauncherStore::new(config.launcher_path(), config.public_dir.clone());
-        // Bring the public page in line with the stored entries, for example
-        // after a rollback or a manual edit.
+        // the stored entries may have changed under us (rollback, manual edit)
         if let Err(error) = launcher.refresh_public_page(access.as_ref()) {
             eprintln!("failed to write the launcher's public page: {error:#}");
         }
@@ -144,14 +134,11 @@ impl AuthService {
         })
     }
 
-    /// The action log, shared with the remote-control transport.
     #[must_use]
     pub fn audit(&self) -> AuditLog {
         self.inner.audit.clone()
     }
 
-    /// Refuse to change how the caller logs in unless their session is
-    /// younger than [`REAUTH_WINDOW`].
     pub(super) fn require_recent_login(&self, caller: &Caller) -> Result<(), ApiError> {
         if self.now().saturating_sub(caller.session.created_at) <= REAUTH_WINDOW {
             Ok(())
@@ -167,17 +154,11 @@ impl AuthService {
         self.inner.clock.now()
     }
 
-    /// Facts for the `hello` frame, read on the blocking pool (the setup
-    /// marker is a file).
-    ///
-    /// # Errors
-    /// Fails only when the blocking task panics.
     pub async fn hello(&self) -> Result<HelloFacts> {
         let this = self.clone();
         Ok(tokio::task::spawn_blocking(move || this.hello_facts()).await?)
     }
 
-    /// Facts for the `hello` frame.
     pub(super) fn hello_facts(&self) -> HelloFacts {
         HelloFacts {
             setup_required: !self.inner.setup.is_complete(),
@@ -185,7 +166,6 @@ impl AuthService {
         }
     }
 
-    /// Write session `last_seen` updates every `interval`, forever.
     #[expect(
         clippy::infinite_loop,
         reason = "runs for the daemon's lifetime; the caller selects on it"
@@ -194,7 +174,7 @@ impl AuthService {
         let mut ticker = tokio::time::interval(interval);
         loop {
             ticker.tick().await;
-            // Writes and syncs the session file, so off the async workers.
+            // this fsyncs the session file, so keep it off the async workers
             let this = self.clone();
             let flushed = tokio::task::spawn_blocking(move || this.flush_sessions()).await;
             match flushed {
@@ -205,24 +185,16 @@ impl AuthService {
         }
     }
 
-    /// Write pending session updates now (for shutdown).
-    ///
-    /// # Errors
-    /// Fails when the session file cannot be written.
     pub fn flush_sessions(&self) -> Result<()> {
         self.inner.sessions.flush(self.now())
     }
 
-    /// Run one request from `client`.
     pub async fn handle(&self, client: ClientKind, request: Request) -> Response {
         let request = Arc::new(request);
         let result = self.route(client, &request).await;
         Response::new(request.id.clone(), result)
     }
 
-    /// Run `request`. Logins wait for PAM and `module.dispatch` for the
-    /// dispatch queue here; everything else reads and writes the stores, so
-    /// it runs in one [`blocking`] call ([`Self::route_sync`]).
     async fn route(&self, client: ClientKind, request: &Arc<Request>) -> ApiResult {
         let p = &request.params;
         let op = Op::from_name(&request.op);
@@ -231,8 +203,8 @@ impl AuthService {
             Some(Op::AuthPasskeyFinish) => {
                 return self.auth_passkey_finish(client, params(p)?).await;
             }
-            // Turns a connection into a shell stream, so the transport
-            // handles it, and only as a connection's first request.
+            // this turns the connection into a shell stream, so the transport
+            // handles it and only as a connection's first request
             Some(Op::ShellOpen) => {
                 return Err(ApiError::bad_request(
                     "shell.open must be the first request on a new connection",
@@ -243,18 +215,12 @@ impl AuthService {
         let this = self.clone();
         let shared = Arc::clone(request);
         match blocking(move || this.route_sync(client, op, &shared)).await?? {
-            Routed::Done(value) => Ok(value),
-            // Module actions are recorded by `dispatch`, with their own
-            // outcome.
+            Routed::Answered(value) => Ok(value),
+            // `dispatch` records module actions itself, with their own outcome
             Routed::Dispatch(caller) => self.dispatch(caller, &request.id, params(p)?).await,
         }
     }
 
-    /// The synchronous part of [`Self::route`]: authenticate, authorize and
-    /// run every operation but the logins that need PAM, and record the
-    /// [`Op::audited`] ones before answering. `module.dispatch` comes back
-    /// authenticated, for `route` to queue. `op` is `None` for a name that
-    /// is not an operation.
     pub(super) fn route_sync(
         &self,
         client: ClientKind,
@@ -264,7 +230,7 @@ impl AuthService {
         if let Some(op) = op.filter(|op| op.unauthenticated()) {
             return self
                 .route_unauthenticated(client, op, request)
-                .map(Routed::Done);
+                .map(Routed::Answered);
         }
         let p = &request.params;
         let caller = self.authenticate(client, request.token.as_deref())?;
@@ -319,7 +285,7 @@ impl AuthService {
             | Op::LauncherCanAccess
             | Op::ShellOpen => unreachable!("{} is routed before authentication", op.as_str()),
         };
-        // Requests refused before anything changed are not recorded.
+        // requests refused before anything changed don't get recorded
         let refused = matches!(
             &result,
             Err(ApiError {
@@ -334,11 +300,9 @@ impl AuthService {
                 .map_err(|error| error.message.as_str());
             self.record_action(&caller, &request.id, op.module(), op.action(), outcome);
         }
-        result.map(Routed::Done)
+        result.map(Routed::Answered)
     }
 
-    /// The [`Op::unauthenticated`] operations that [`Self::route`] leaves to
-    /// [`Self::route_sync`].
     fn route_unauthenticated(&self, client: ClientKind, op: Op, request: &Request) -> ApiResult {
         let p = &request.params;
         match op {
@@ -351,14 +315,10 @@ impl AuthService {
         }
     }
 
-    // --- Accounts and sessions ------------------------------------------
-
-    /// The account `name`, if it exists and may log in.
     pub(super) fn eligible_by_name(&self, name: &str) -> Result<Option<Account>, ApiError> {
         Ok(self.eligible(self.inner.accounts.by_name(name)?))
     }
 
-    /// The account `uid`, if it still has the name `username` and may log in.
     pub(super) fn eligible_by_uid(
         &self,
         uid: u32,
@@ -372,7 +332,6 @@ impl AuthService {
         ))
     }
 
-    /// `account`, if the login policy lets it log in.
     pub(super) fn eligible(&self, account: Option<Account>) -> Option<Account> {
         let account = account?;
         match self.inner.policy.check(&account) {
@@ -461,16 +420,12 @@ impl AuthService {
         })
     }
 
-    /// End `session` because it may no longer be used.
     fn revoke_session(&self, session: &Session) -> ApiError {
         let id = session.id.clone();
         self.inner.sessions.revoke(|s| s.id == id).ok();
         ApiError::unauthenticated()
     }
 
-    /// The principal of a user session, after checking that its account
-    /// still exists under the same name, may still log in, and has not ended
-    /// its sessions since (session epoch). Ends the session otherwise.
     pub(super) fn user_principal(
         &self,
         session: &Session,
@@ -478,8 +433,8 @@ impl AuthService {
         let (Some(uid), Some(username)) = (session.uid, session.username.clone()) else {
             return Err(self.revoke_session(session));
         };
-        // Account state is checked on every request, so locking or
-        // deleting an account ends its sessions immediately.
+        // account state gets checked on every request, so locking or deleting
+        // an account ends its sessions immediately
         let Some(account) = self.eligible_by_uid(uid, &username)? else {
             return Err(self.revoke_session(session));
         };
@@ -501,8 +456,6 @@ impl AuthService {
         Ok((principal, account))
     }
 
-    // --- Store key, relying party, access configuration -----------------
-
     pub(super) fn key(&self) -> Result<Arc<StoreKey>> {
         let mut key = self
             .inner
@@ -512,7 +465,8 @@ impl AuthService {
         if let Some(key) = key.as_ref() {
             return Ok(Arc::clone(key));
         }
-        // Held while loading, so concurrent first uses create one key.
+        // still holding the lock while loading so concurrent first uses don't
+        // each create a key
         let loaded = Arc::new(StoreKey::load_or_create(
             &self.inner.config.store_key_path(),
             self.inner.sealer.as_ref(),
@@ -531,10 +485,6 @@ impl AuthService {
             .ok_or_else(passkeys_unavailable)
     }
 
-    /// The stored access configuration.
-    ///
-    /// # Errors
-    /// Fails when `access.json` exists but cannot be read.
     pub(super) fn access_config(&self) -> Result<Option<Arc<AccessConfig>>> {
         let path = self.inner.config.access_path();
         let cached = self.inner.access.get((), &path, || {
@@ -543,16 +493,12 @@ impl AuthService {
         Ok(cached.as_ref().clone())
     }
 
-    /// [`Self::access_config`] for callers that work without one: a
-    /// broken file is logged and reads as none.
     pub(super) fn access(&self) -> Option<Arc<AccessConfig>> {
         self.access_config().unwrap_or_else(|error| {
             eprintln!("ignoring the access configuration: {error:#}");
             None
         })
     }
-
-    // --- Module actions --------------------------------------------------
 
     pub(super) fn record_action(
         &self,
@@ -585,14 +531,11 @@ impl AuthService {
         });
     }
 
-    /// Record that the setup session `session_id` created the account
-    /// `name`, which lets it set that account's password and SSH keys.
     pub(crate) fn record_setup_account(&self, session_id: &str, name: &str) -> Result<()> {
         self.inner.sessions.add_created_account(session_id, name)
     }
 }
 
-/// The answer for a session that cannot be used.
 pub(super) fn session_error(error: SessionError) -> ApiError {
     match error {
         SessionError::WrongClient => ApiError::new(
@@ -603,7 +546,6 @@ pub(super) fn session_error(error: SessionError) -> ApiError {
     }
 }
 
-/// Run `work` on the blocking pool.
 pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -612,8 +554,6 @@ pub(super) async fn blocking<T: Send + 'static>(
         .map_err(|error| anyhow::anyhow!(error).into())
 }
 
-/// A failure as reported in a result, for steps that must not stop the
-/// operation.
 pub(super) fn error_text<T>(result: Result<T>) -> Option<String> {
     result.err().map(|error| format!("{error:#}"))
 }

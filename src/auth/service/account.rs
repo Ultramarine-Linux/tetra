@@ -1,6 +1,3 @@
-//! The caller's own sessions and account: `session.*` and `account.*`
-//! (TOTP, recovery codes, passkey registration).
-
 use serde_json::json;
 use webauthn_rs::prelude::{RegisterPublicKeyCredential, Uuid};
 
@@ -25,7 +22,6 @@ use super::{
     session_json, totp_purpose, user_owner,
 };
 
-/// Seconds to confirm a TOTP enrollment.
 const ENROLLMENT_TTL: i64 = 600;
 const MAX_PASSKEY_NAME: usize = 64;
 
@@ -74,8 +70,6 @@ pub(super) struct SessionIdParams {
 }
 
 impl AuthService {
-    // --- Sessions --------------------------------------------------------
-
     pub(super) fn session_info(caller: &Caller) -> Value {
         let user = match &caller.principal {
             Principal::User {
@@ -139,8 +133,6 @@ impl AuthService {
         }
         Ok(json!({ "revoked": revoked }))
     }
-
-    // --- Second factor ---------------------------------------------------
 
     pub(super) fn account_status(&self, caller: &Caller) -> ApiResult {
         let (uid, username) = caller.user()?;
@@ -231,8 +223,6 @@ impl AuthService {
         Ok(json!({ "recovery_codes": codes }))
     }
 
-    /// Verify the caller's current second factor and apply `change` to the
-    /// record in the same locked update.
     fn with_second_factor<R>(
         &self,
         caller: &Caller,
@@ -272,8 +262,6 @@ impl AuthService {
         Ok(json!({ "recovery_codes": codes }))
     }
 
-    // --- Passkey registration -------------------------------------------
-
     pub(super) fn passkey_register_begin(
         &self,
         caller: &Caller,
@@ -298,10 +286,10 @@ impl AuthService {
         let (options, state) = webauthn
             .start_passkey_registration(handle, username, username, Some(exclude))
             .map_err(|error| anyhow::anyhow!("webauthn: {error}"))?;
-        // webauthn-rs asks for a non-discoverable credential. Prefer a
-        // discoverable one so usernameless login (and autofill) works, while
-        // keys that cannot store one still register; webauthn-rs does not
-        // check this setting when it verifies the result.
+        // webauthn-rs asks for a non-discoverable credential. we prefer a
+        // discoverable one so usernameless login (and autofill) works, but keys
+        // that can't store one still register. webauthn-rs doesn't check this
+        // setting when it verifies the result, so overriding it is fine
         let mut options = json_value(&options);
         options["publicKey"]["authenticatorSelection"]["residentKey"] = json_value(&"preferred");
         let name = passkey_name(p.name)?;
@@ -357,8 +345,8 @@ impl AuthService {
             None => registration.name,
         };
         let added = self.inner.users.update(uid, username, |record| {
-            // A credential must belong to exactly one account. Checked under
-            // the store lock, so two registrations cannot both pass.
+            // a credential must belong to exactly one account. this runs under
+            // the store lock so two registrations can't both pass
             let users = self.inner.users.all()?;
             if users
                 .iter()
@@ -412,15 +400,8 @@ impl AuthService {
     }
 }
 
-/// Reset `username`'s second factor.
-///
-/// Removes TOTP and recovery codes, and passkeys when `passkeys` is set.
-/// Every session of the user is invalidated. Used by
-/// the root-only `tetra auth reset-2fa` console command; works without the
-/// store key, so it also recovers from a lost TPM.
-///
-/// # Errors
-/// Fails when the account does not exist or the record cannot be written.
+// this works without the store key on purpose, so `tetra auth reset-2fa` also
+// recovers from a lost TPM
 pub fn reset_second_factor(
     state_dir: &Path,
     accounts: &dyn AccountSource,

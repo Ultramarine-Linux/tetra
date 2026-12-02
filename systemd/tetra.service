@@ -2,21 +2,21 @@
 Description=Tetra Host Agent
 Requires=tetra.socket
 After=tetra.socket
-# No network-online.target: clients come over the Unix socket, and the OOBE
-# needs Tetra to bring the network up in the first place (Wi-Fi). The
-# outbound control-plane connection retries with backoff until it is up.
+# no network-online.target on purpose. clients come in over the Unix socket and
+# the OOBE needs Tetra to bring the network up in the first place (Wi-Fi). the
+# outbound control-plane connection just retries with backoff.
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/tetra agent-serve --identity-dir /var/lib/tetra/identity
 ExecReload=/bin/kill -HUP $MAINPID
-# Web shells are transient units of their own; a shell that ignores SIGHUP
-# must not outlive Tetra. (The next start also sweeps leftovers.)
+# web shells are their own transient units and a shell that ignores SIGHUP
+# can't outlive Tetra (the next start sweeps leftovers too)
 ExecStopPost=-/usr/bin/systemctl stop --no-block --no-ask-password tetra-shell-*.service
 Restart=on-failure
 RestartSec=5
-# Credentials, grants, sessions, the setup marker and the dashboard's
-# pam_faillock tally. Root only.
+# credentials, grants, sessions, the setup marker and the dashboard's
+# pam_faillock tally, root only
 StateDirectory=tetra tetra/faillock
 StateDirectoryMode=0700
 

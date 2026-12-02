@@ -1,13 +1,3 @@
-//! Confinement of keyfile reads and writes to NetworkManager's
-//! `system-connections` directory.
-//!
-//! Tetra runs as root, so every keyfile path from a payload is checked here:
-//! it must name a `.nmconnection` file directly inside the directory, contain
-//! no `..`, and (when it exists) be a regular, singly-linked file rather than
-//! a symlink. Reads open with `O_NOFOLLOW`; writes go through a fresh `0600`
-//! temporary file that is renamed into place, so a symlink planted at the
-//! target is replaced rather than followed.
-
 use std::{
     ffi::OsStr,
     fs::OpenOptions,
@@ -18,21 +8,12 @@ use std::{
 
 use crate::prelude::*;
 
-/// Where NetworkManager reads system-wide keyfile profiles from.
 pub(super) const SYSTEM_CONNECTIONS_DIR: &str = "/etc/NetworkManager/system-connections";
 
-/// Keyfile extension NetworkManager loads from [`SYSTEM_CONNECTIONS_DIR`].
 pub(super) const KEYFILE_EXTENSION: &str = ".nmconnection";
 
-/// Largest keyfile Tetra will read or write.
 const MAX_KEYFILE_BYTES: u64 = 1024 * 1024;
 
-/// Check that `path` names a keyfile directly inside `dir`.
-///
-/// # Errors
-/// Errs when the path is relative, contains `..`, lives outside `dir`, does
-/// not end in `.nmconnection`, or exists as anything other than a regular
-/// file (a symlink, directory, FIFO, ...).
 pub(super) fn validate_keyfile_path(dir: &Path, path: &Path) -> Result<PathBuf> {
     let display = path.display();
     ensure!(
@@ -47,8 +28,8 @@ pub(super) fn validate_keyfile_path(dir: &Path, path: &Path) -> Result<PathBuf> 
             .any(|w| w == b".."),
         "keyfile path `{display}` must not contain `..`"
     );
-    // `components()` silently drops `.` and repeated or trailing slashes, so
-    // also require the path to already be in that normalized form.
+    // `components()` quietly drops `.` and repeated or trailing slashes,
+    // so the path also has to already be in that normalized form
     ensure!(
         path.components()
             .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
@@ -69,10 +50,6 @@ pub(super) fn validate_keyfile_path(dir: &Path, path: &Path) -> Result<PathBuf> 
     Ok(path.to_path_buf())
 }
 
-/// The keyfile path for connection `name` inside `dir`.
-///
-/// # Errors
-/// Errs when `name` would not produce a valid keyfile name.
 pub(super) fn keyfile_path_for(dir: &Path, name: &str) -> Result<PathBuf> {
     validate_keyfile_path(dir, &dir.join(format!("{name}{KEYFILE_EXTENSION}")))
 }
@@ -85,8 +62,8 @@ fn validate_file_name(name: &str) -> Result<()> {
         !stem.is_empty(),
         "keyfile `{name}` needs a name before the extension"
     );
-    // NetworkManager ignores hidden files; Tetra's own temporary files are
-    // hidden, so never let a payload address one.
+    // NetworkManager ignores hidden files and Tetra's own temp
+    // files are hidden, so never let a payload address one
     ensure!(
         !stem.starts_with('.'),
         "keyfile `{name}` must not be hidden"
@@ -113,11 +90,6 @@ fn ensure_regular_or_missing(path: &Path) -> Result<()> {
     }
 }
 
-/// Read a validated keyfile, returning `None` when it does not exist.
-///
-/// # Errors
-/// Errs when the file is a symlink, not a regular file, hard-linked
-/// elsewhere, too large, or unreadable.
 pub(super) fn read_keyfile(path: &Path) -> Result<Option<Vec<u8>>> {
     let display = path.display();
     let file = match OpenOptions::new()
@@ -146,10 +118,8 @@ pub(super) fn read_keyfile(path: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(contents))
 }
 
-/// Atomically replace a validated keyfile with `contents`, mode `0600`.
-///
-/// # Errors
-/// Errs when the contents are too large or any filesystem step fails.
+// goes through a fresh temp file renamed into place, so a symlink
+// planted at the target gets replaced instead of followed
 pub(super) fn write_keyfile(path: &Path, contents: &[u8]) -> Result<()> {
     ensure!(
         u64::try_from(contents.len()).is_ok_and(|len| len <= MAX_KEYFILE_BYTES),
@@ -158,10 +128,6 @@ pub(super) fn write_keyfile(path: &Path, contents: &[u8]) -> Result<()> {
     crate::auth::store::replace(path, contents, 0o600)
 }
 
-/// Remove a validated keyfile; a missing file is not an error.
-///
-/// # Errors
-/// Errs when the path exists but cannot be removed.
 pub(super) fn remove_keyfile(path: &Path) -> Result<()> {
     crate::auth::store::remove(path)
 }
@@ -232,7 +198,6 @@ mod tests {
 
         validate_keyfile_path(dir.path(), &link).unwrap_err();
         validate_keyfile_path(dir.path(), &subdir).unwrap_err();
-        // Even when called directly, reads refuse to follow the link.
         assert!(
             read_keyfile(&link)
                 .unwrap_err()
@@ -269,7 +234,6 @@ mod tests {
             read_keyfile(&path).unwrap().unwrap(),
             b"[connection]\nid=eth0\n"
         );
-        // No temporary files are left behind.
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
         remove_keyfile(&path).unwrap();

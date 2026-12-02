@@ -1,26 +1,3 @@
-//! Update policy: install updates automatically, or leave them to an
-//! administrator.
-//!
-//! The policy is stored in `/var/lib/tetra/updates.json`, with the same
-//! versioned-header and rollback rules as the auth files
-//! ([`store`]). For now it only enables or disables the timer
-//! that applies updates on this install variant:
-//!
-//! - **bootc** (image-based, `/run/ostree-booted` exists):
-//!   `bootc-fetch-apply-updates.timer`, which stages the new image and
-//!   reboots into it.
-//! - **mutable** (package-based): `dnf5-automatic.timer` from
-//!   `dnf5-plugin-automatic`. On its own `dnf5 automatic` only downloads
-//!   (`apply_updates = no` by default), so `automatic` also installs a
-//!   `dnf5-automatic.service` drop-in that runs it with `--installupdates`,
-//!   which overrides the configuration file. The rest of
-//!   `/etc/dnf/automatic.conf` (upgrade type, reboot, emitters) still applies.
-//!
-//! `get_policy` reports the timer's real state next to the stored policy.
-//! The OOBE does not know which variant it runs on, so the choice lives
-//! here. Full update management (status, history, manual runs) is a later
-//! module.
-
 use serde_json::json;
 
 use crate::agent::modules::Mod;
@@ -31,13 +8,9 @@ use crate::agent::module_support::{ModuleInfo, ModuleStatus, NoPayload, parse_ac
 use crate::auth::service::{AuthConfig, DEFAULT_STATE_DIR};
 use crate::auth::store::{self, Extra, Header, Record};
 
-/// The updates module, with the system's [`Paths`]. See
-/// [`UpdatesModule::with_paths`] for others.
 #[derive(Clone, Copy, Debug)]
 pub struct UpdatesModule;
 
-/// [`UpdatesModule`] with its files at other [`Paths`], such as the ones an
-/// [`AuthConfig`] configures.
 #[derive(Clone, Debug)]
 pub struct UpdatesWithPaths(Paths);
 
@@ -50,16 +23,11 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["set_policy"],
 };
 
-/// Present on bootc (and other ostree) deployments.
 const OSTREE_BOOTED: &str = "/run/ostree-booted";
 pub const BOOTC_TIMER: &str = "bootc-fetch-apply-updates.timer";
-/// `dnf-automatic.timer` is an alias of this unit in `dnf5-plugin-automatic`.
 pub const DNF_TIMER: &str = "dnf5-automatic.timer";
-/// The service [`DNF_TIMER`] starts.
 const DNF_SERVICE: &str = "dnf5-automatic.service";
-/// Makes `dnf5 automatic` install what it downloads, whatever
-/// `apply_updates` says. The `ExecStart=` is the packaged one plus
-/// `--installupdates`.
+// `dnf5 automatic` only downloads by default (`apply_updates = no`), so force it to install
 const DNF_DROP_IN: &str = "# Managed by Tetra (updates.set_policy).\n\
      [Service]\n\
      ExecStart=\n\
@@ -68,11 +36,7 @@ const DNF_DROP_IN: &str = "# Managed by Tetra (updates.set_policy).\n\
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Policy {
-    /// The variant's timer installs updates.
     Automatic,
-    /// The timer is off: nothing is downloaded or installed until an
-    /// administrator does it. (Nothing sends a notification either; the
-    /// name is kept for compatibility.)
     Notify,
 }
 
@@ -83,12 +47,9 @@ pub enum Variant {
     Mutable,
 }
 
-/// Where this module keeps its files.
 #[derive(Debug, Clone)]
 pub struct Paths {
-    /// The stored policy (`/var/lib/tetra/updates.json`).
     pub policy: PathBuf,
-    /// Unit drop-ins (`/etc/systemd/system`).
     pub systemd_dir: PathBuf,
 }
 
@@ -103,8 +64,6 @@ struct PolicyFile {
     extra: Extra,
 }
 
-/// An action and its payload. Not declared with `actions!`, whose handlers
-/// cannot see the module's [`Paths`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
@@ -120,7 +79,6 @@ struct SetPolicy {
 }
 
 impl UpdatesModule {
-    /// The module with its files at `paths`.
     #[must_use]
     pub const fn with_paths(paths: Paths) -> UpdatesWithPaths {
         UpdatesWithPaths(paths)
@@ -146,14 +104,12 @@ impl Variant {
 }
 
 impl Default for Paths {
-    /// The paths of [`AuthConfig::system`] in its default state directory.
     fn default() -> Self {
         Self::for_config(&AuthConfig::system(DEFAULT_STATE_DIR.into()))
     }
 }
 
 impl Paths {
-    /// The paths under `config`'s state and systemd directories.
     #[must_use]
     pub fn for_config(config: &AuthConfig) -> Self {
         Self {
@@ -222,10 +178,6 @@ fn handle(paths: &Paths, action: &str, payload: Value) -> Result<Value> {
     }
 }
 
-/// The policy the host follows: `automatic` while the timer is enabled (on
-/// mutable hosts, with Tetra's drop-in), `notify` while it is not, and
-/// `None` when `dnf5-automatic.timer` is enabled without the drop-in (it
-/// then installs only if `/etc/dnf/automatic.conf` says so).
 fn effective_policy(paths: &Paths, variant: Variant, timer_enabled: bool) -> Option<Policy> {
     match (timer_enabled, variant) {
         (false, _) => Some(Policy::Notify),
@@ -234,9 +186,6 @@ fn effective_policy(paths: &Paths, variant: Variant, timer_enabled: bool) -> Opt
     }
 }
 
-/// The stored policy (`null` until one is set), the variant, its timer and
-/// what the host actually does, with `mismatch` set when a stored policy
-/// differs from it (the timer was changed outside Tetra).
 fn get_policy(paths: &Paths, variant: Variant, timer_enabled: bool) -> Result<Value> {
     let policy = store::read::<PolicyFile>(&paths.policy)?.map(|file| file.policy);
     let effective = effective_policy(paths, variant, timer_enabled);
@@ -251,11 +200,6 @@ fn get_policy(paths: &Paths, variant: Variant, timer_enabled: bool) -> Result<Va
     }))
 }
 
-/// Enable or disable the variant's timer (and on mutable hosts install or
-/// remove the drop-in that makes it install updates) with `commands`, then
-/// store the policy unless they are a dry run. The policy is only stored
-/// once the host matches it; `timer_enabled` confirms that when disabling
-/// the timer fails.
 fn set_policy(
     paths: &Paths,
     variant: Variant,
@@ -264,8 +208,7 @@ fn set_policy(
     timer_enabled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     let dry_run = commands.dry_run();
-    // Before changing the host: a file only a newer release may read is
-    // refused, and one it can read keeps the fields it does not know.
+    // read before touching the host so a file from a newer release gets refused first
     let stored = store::read::<PolicyFile>(&paths.policy)?;
     let timer = variant.timer();
     let drop_in = paths.dnf_drop_in();
@@ -277,9 +220,8 @@ fn set_policy(
             commands.run("systemctl", &["enable", "--now", timer])?;
         }
         Policy::Notify => {
-            // Fails when the timer is not installed (no
-            // dnf5-plugin-automatic), and then nothing installs updates
-            // either; what matters is that the timer is not enabled.
+            // fails when dnf5-plugin-automatic isn't installed, which is fine,
+            // all that matters is the timer isn't enabled
             if let Err(error) = commands.run("systemctl", &["disable", "--now", timer])
                 && timer_enabled()
             {
@@ -340,16 +282,12 @@ mod tests {
         }
     }
 
-    /// `set_policy` as a dry run.
     fn plan(paths: &Paths, variant: Variant, policy: Policy) -> Result<Value> {
         set_policy(paths, variant, policy, Commands::new(true), &|| {
             unreachable!("a dry run does not check the timer")
         })
     }
 
-    /// `set_policy` for real, with a `systemctl` that fails `failing`
-    /// commands and succeeds otherwise, and a timer that is enabled when
-    /// `timer_enabled` says so.
     fn apply(
         paths: &Paths,
         variant: Variant,
@@ -408,7 +346,6 @@ mod tests {
             assert_eq!(commands(&response), expected);
             assert_eq!(response["stored"], false);
         }
-        // Dry runs store nothing.
         assert!(!paths.policy.exists());
         assert!(!paths.dnf_drop_in().exists());
     }
@@ -427,13 +364,11 @@ mod tests {
             "# Managed by Tetra (updates.set_policy).\n[Service]\nExecStart=\n\
              ExecStart=/usr/bin/dnf5 automatic --timer --installupdates\n"
         );
-        // Once in place, systemd is not reloaded again.
         let response = plan(&paths, Variant::Mutable, Policy::Automatic).unwrap();
         assert_eq!(
             commands(&response),
             ["systemctl enable --now dnf5-automatic.timer"]
         );
-        // Turning it off removes the drop-in (here only planned).
         let response = plan(&paths, Variant::Mutable, Policy::Notify).unwrap();
         assert_eq!(
             commands(&response),
@@ -449,7 +384,6 @@ mod tests {
     fn get_policy_reports_what_the_host_does() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
-        // Nothing stored: no mismatch, whatever the timer does.
         let response = get_policy(&paths, Variant::Bootc, true).unwrap();
         assert_eq!(response["policy"], Value::Null);
         assert_eq!(response["timer_enabled"], true);
@@ -464,7 +398,6 @@ mod tests {
         for (variant, timer_enabled, drop_in, effective, mismatch) in [
             (Variant::Bootc, true, false, json!("automatic"), false),
             (Variant::Bootc, false, false, json!("notify"), true),
-            // dnf5 automatic without the drop-in may only download.
             (Variant::Mutable, true, false, Value::Null, true),
             (Variant::Mutable, true, true, json!("automatic"), false),
             (Variant::Mutable, false, true, json!("notify"), true),
@@ -493,7 +426,6 @@ mod tests {
             get_policy(&paths, Variant::Bootc, false).unwrap()["policy"],
             Value::Null
         );
-        // A file written by a newer release keeps its unknown fields.
         fs::write(
             path,
             r#"{"schema": 2, "compat": 1, "policy": "automatic", "window": "sun 03:00"}"#,
@@ -512,7 +444,6 @@ mod tests {
         assert_eq!(stored["window"], "sun 03:00");
         assert_eq!(stored["schema"], store::SCHEMA);
 
-        // A file only a newer release may read is refused.
         fs::write(path, r#"{"schema": 9, "compat": 9, "policy": "notify"}"#).unwrap();
         get_policy(&paths, Variant::Bootc, false).unwrap_err();
     }
@@ -533,8 +464,6 @@ mod tests {
         assert_eq!(stored["window"], "sun 03:00");
         assert!(stored["updated_at"].as_i64().unwrap() > 0);
 
-        // A file only a newer release may read is left alone, and so is
-        // the host.
         let newer = r#"{"schema": 9, "compat": 9, "policy": "notify"}"#;
         fs::write(&paths.policy, newer).unwrap();
         let error = apply(
@@ -555,20 +484,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         let disable = "systemctl disable --now dnf5-automatic.timer";
-        // The timer is still enabled: the failure stands and nothing is
-        // stored.
         let error = apply(&paths, Variant::Mutable, Policy::Notify, disable, true).unwrap_err();
         assert!(error.to_string().contains(disable), "{error}");
         assert!(!paths.policy.exists());
-        // Not enabled (here, not installed): the failure is listed and the
-        // policy stored.
         let response = apply(&paths, Variant::Mutable, Policy::Notify, disable, false).unwrap();
         assert_eq!(response["commands"][0]["command"], disable);
         assert!(response["commands"][0]["error"].is_string());
         assert_eq!(response["stored"], true);
         let file = store::read::<PolicyFile>(&paths.policy).unwrap().unwrap();
         assert_eq!(file.policy, Policy::Notify);
-        // Enabling has no such allowance.
         apply(
             &paths,
             Variant::Mutable,
@@ -605,7 +529,6 @@ mod tests {
         .unwrap();
         for payload in [Value::Null, json!({})] {
             let response = module.handle("get_policy", payload, None).unwrap();
-            // Read from the module's paths.
             assert_eq!(response["policy"], "notify");
         }
     }

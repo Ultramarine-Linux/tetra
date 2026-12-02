@@ -1,6 +1,3 @@
-//! Expiring, single-use, bounded in-memory state, and the browser-address
-//! helpers that key it.
-
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
@@ -12,13 +9,10 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
-/// Upper bound on concurrent pending entries, so unauthenticated callers cannot
-/// grow Tetra's memory without limit.
+// caps memory unauthenticated callers can make us hold
 pub const MAX_PENDING: usize = 4096;
-/// Pending entries per owner; more replace the owner's oldest.
 pub const MAX_PER_OWNER: usize = 16;
 
-/// Expiring, single-use, bounded in-memory state keyed by a random ID.
 pub struct Pending<T> {
     entries: Mutex<HashMap<String, Entry<T>>>,
 }
@@ -27,13 +21,10 @@ struct Entry<T> {
     owner: Option<String>,
     created: u64,
     expires_at: i64,
-    /// Failed attempts so far, counted by [`Attempt::failed`].
     failures: u32,
     value: T,
 }
 
-/// An entry taken out by [`Pending::take_attempt`], which
-/// [`Pending::retry`] can put back after a failed attempt.
 pub struct Attempt<T> {
     id: String,
     owner: Option<String>,
@@ -51,10 +42,6 @@ impl<T> Default for Pending<T> {
 }
 
 impl<T> Pending<T> {
-    /// Store `value` for `owner` until `expires_at`, returning its ID, or
-    /// `None` when [`MAX_PENDING`] entries are pending. An owner that already
-    /// has [`MAX_PER_OWNER`] entries loses its oldest instead; entries without
-    /// an owner only count against [`MAX_PENDING`].
     pub fn insert(
         &self,
         owner: Option<&str>,
@@ -69,13 +56,10 @@ impl<T> Pending<T> {
             .then_some(id)
     }
 
-    /// Remove and return the live entry for `id`.
     pub fn take(&self, id: &str, now: i64) -> Option<T> {
         self.take_attempt(id, now).map(|attempt| attempt.value)
     }
 
-    /// Remove the live entry for `id`, keeping what [`Self::retry`] needs to
-    /// put it back.
     pub fn take_attempt(&self, id: &str, now: i64) -> Option<Attempt<T>> {
         let (id, entry) = self.lock().remove_entry(id)?;
         (entry.expires_at > now).then_some(Attempt {
@@ -87,9 +71,6 @@ impl<T> Pending<T> {
         })
     }
 
-    /// Put `attempt` back under its ID, owner and expiry, so it may be tried
-    /// again, unless it has failed `max_failures` times. Under the same limits as
-    /// [`Self::insert`].
     pub fn retry(&self, attempt: Attempt<T>, max_failures: u32, now: i64) {
         if attempt.failures < max_failures {
             self.put(
@@ -144,7 +125,6 @@ impl<T> Pending<T> {
         true
     }
 
-    /// Drop every entry matching `select`.
     pub fn remove_where<F: Fn(&T) -> bool>(&self, select: F) {
         self.lock().retain(|_, entry| !select(&entry.value));
     }
@@ -157,7 +137,6 @@ impl<T> Pending<T> {
 }
 
 impl<T> Attempt<T> {
-    /// Count a failed attempt towards [`Pending::retry`]'s limit.
     pub const fn failed(&mut self) {
         self.failures = self.failures.saturating_add(1);
     }
@@ -171,16 +150,13 @@ impl<T> std::ops::Deref for Attempt<T> {
     }
 }
 
-/// Insertion order, for replacing an owner's oldest entry.
 fn next_sequence() -> u64 {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     SEQUENCE.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The browser's IP address from `remote_addr`, without the port.
-///
-/// Accepts `ip`, `[ipv6]`, `ip:port` or `[ipv6]:port`; `None` for anything
-/// else, so text a client made up never reaches PAM (`PAM_RHOST`).
+// only real IPs come out of this so text a client made up never reaches PAM
+// (PAM_RHOST)
 #[must_use]
 pub(crate) fn client_ip(remote_addr: Option<&str>) -> Option<IpAddr> {
     let remote_addr = remote_addr?.trim();
@@ -195,12 +171,8 @@ pub(crate) fn client_ip(remote_addr: Option<&str>) -> Option<IpAddr> {
     Some(ip.to_canonical())
 }
 
-/// The owner of a login ceremony (and the setup-code throttle's key): the
-/// browser's IP address, given as `ip`, `[ipv6]`, `ip:port` or `[ipv6]:port`.
-///
-/// IPv6 is grouped by `/64`, what one host typically controls. `None` when
-/// the dashboard sent no address or one that is not an IP address, so a
-/// caller cannot mint owners from arbitrary strings.
+// IPv6 is grouped by /64 since that's what one host usually controls. no
+// address means no owner, so callers can't mint owners from arbitrary strings
 #[must_use]
 pub(crate) fn source_owner(remote_addr: Option<&str>) -> Option<String> {
     Some(match client_ip(remote_addr)? {
@@ -248,7 +220,6 @@ mod tests {
             pending.insert(None, (), 100, 0).unwrap();
         }
         assert!(pending.insert(Some("new"), (), 100, 0).is_none());
-        // Retrying does not exceed the limit either.
         let retried = Attempt {
             id: "retried".into(),
             owner: Some("new".into()),
@@ -258,7 +229,6 @@ mod tests {
         };
         pending.retry(retried, 1, 0);
         assert!(pending.take("retried", 0).is_none());
-        // Expired entries make room again.
         assert!(pending.insert(Some("new"), (), 200, 100).is_some());
     }
 
@@ -283,7 +253,6 @@ mod tests {
         assert_eq!(owner("2001:db8:1:2::1"), owner("2001:db8:1:2:ffff::9"));
         assert_ne!(owner("2001:db8:1:2::1"), owner("2001:db8:1:3::1"));
         assert_eq!(owner("::ffff:192.0.2.1"), owner("192.0.2.1"));
-        // Any source port, with or without brackets, is the same source.
         assert_eq!(owner("198.51.100.7:51234").as_deref(), Some("198.51.100.7"));
         assert_eq!(owner("198.51.100.7:51235"), owner("198.51.100.7"));
         assert_eq!(
@@ -291,7 +260,6 @@ mod tests {
             Some("2001:db8:1:2::/64")
         );
         assert_eq!(owner("[2001:db8:1:2::8]"), owner("[2001:db8:1:2::7]:1"));
-        // Not an address: no owner, rather than one per distinct string.
         assert_eq!(owner("x, 192.0.2.1"), None);
         assert_eq!(source_owner(None), None);
     }

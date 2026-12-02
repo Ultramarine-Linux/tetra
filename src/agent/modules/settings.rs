@@ -1,15 +1,3 @@
-//! Always-available settings module.
-//!
-//! Unlike the feature-gated modules in this crate, `settings` is compiled
-//! unconditionally so the control plane can always discover basic host facts
-//! (OS, architecture, family) via `get_system`. It is also the simplest
-//! reference implementation of the `AgentModule` trait for new contributors.
-//!
-//! The host-wide console settings the OOBE asks for are here too:
-//! `set_keymap` (`localectl set-x11-keymap`, which also converts the layout to
-//! the virtual console keymap), `set_locale` (`localectl set-locale`) and
-//! `set_timezone` (`timedatectl set-timezone`).
-
 use serde_json::json;
 
 use crate::agent::host_command::HostCommand;
@@ -17,17 +5,12 @@ use crate::agent::module_support::{ModuleInfo, ModuleStatus};
 use crate::prelude::*;
 use crate::{actions, module_impl};
 
-/// Marker type for the always-on settings module. It carries no state: all
-/// behavior is expressed through the `Mod` impl and the static
-/// [`INFO`] descriptor below.
 #[derive(Clone, Copy, Debug)]
 pub struct SettingsModule;
 
 const INFO: ModuleInfo = ModuleInfo {
     name: "settings",
-    // "core" is a pseudo-feature: this module has no Cargo feature flag and is
-    // always compiled in. The field exists only so the descriptor shape matches
-    // the other modules.
+    // not a real Cargo feature, settings is always compiled in
     feature: "core",
     description: "Agent and host settings that are always available.",
     status: ModuleStatus::Available,
@@ -45,9 +28,6 @@ const INFO: ModuleInfo = ModuleInfo {
 module_impl!(SettingsModule, INFO, Action);
 
 actions!(Action [payload user action] => {
-    // `std::env::consts` are compile-time constants derived from the
-    // target triple, so `get_system` performs no host probe and is safe
-    // to call in any context.
     GetSystem => Ok(json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -67,9 +47,7 @@ actions!(Action [payload user action] => {
             .into_json())
     },
     SetKeymap {
-        /// X11 layout, such as `us` or `de` (comma-separated for several).
         layout: String,
-        /// X11 variant, such as `dvorak` or `nodeadkeys`.
         #[serde(default)]
         variant: Option<String>,
         #[serde(default)]
@@ -80,8 +58,7 @@ actions!(Action [payload user action] => {
         if let Some(variant) = variant {
             validate_keymap_part("variant", variant)?;
         }
-        // `set-x11-keymap LAYOUT [MODEL [VARIANT]]`; an empty model keeps
-        // the default. localectl also converts it to the console keymap.
+        // `set-x11-keymap LAYOUT [MODEL [VARIANT]]`, and an empty model keeps the default
         let mut args = vec!["set-x11-keymap", payload.layout.as_str()];
         if let Some(variant) = variant {
             args.extend(["", variant]);
@@ -94,7 +71,6 @@ actions!(Action [payload user action] => {
             .into_json())
     },
     SetLocale {
-        /// System locale (`LANG`), such as `en_US.UTF-8`.
         locale: String,
         #[serde(default)]
         dry_run: bool,
@@ -109,7 +85,6 @@ actions!(Action [payload user action] => {
             .into_json())
     },
     SetTimezone {
-        /// IANA time zone, such as `Europe/Berlin` or `UTC`.
         timezone: String,
         #[serde(default)]
         dry_run: bool,
@@ -124,9 +99,6 @@ actions!(Action [payload user action] => {
     },
 });
 
-/// A hostname for `hostnamectl set-hostname`, which also accepts a "pretty"
-/// name (spaces, Unicode). Refuses what would be read as an option (the
-/// setup session can call this) and control characters.
 fn validate_hostname(hostname: &str) -> Result<()> {
     crate::agent::module_support::positional("hostname", hostname)?;
     ensure!(
@@ -136,8 +108,6 @@ fn validate_hostname(hostname: &str) -> Result<()> {
     Ok(())
 }
 
-/// XKB layout and variant names: letters, digits, `_`, `-`, and `,` between
-/// several layouts.
 fn validate_keymap_part(field: &str, value: &str) -> Result<()> {
     ensure!(
         (1..=64).contains(&value.len())
@@ -150,7 +120,6 @@ fn validate_keymap_part(field: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// `language[_TERRITORY][.codeset][@modifier]`, as in `/usr/share/i18n`.
 fn validate_locale(locale: &str) -> Result<()> {
     ensure!(
         (1..=64).contains(&locale.len())
@@ -163,8 +132,6 @@ fn validate_locale(locale: &str) -> Result<()> {
     Ok(())
 }
 
-/// A relative path under `/usr/share/zoneinfo`; timedatectl checks that it
-/// exists.
 fn validate_timezone(timezone: &str) -> Result<()> {
     ensure!(
         (1..=64).contains(&timezone.len())
@@ -200,7 +167,6 @@ mod tests {
             json!({"layout": "us", "variant": "dvorak", "dry_run": true}),
         )
         .unwrap();
-        // The empty model argument keeps the default model.
         assert_eq!(response["command"], "localectl set-x11-keymap us  dvorak");
     }
 

@@ -1,5 +1,3 @@
-//! Serving shell sessions: opening, resizing, pumping, and closing them.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -71,8 +69,6 @@ impl ShellServer {
         }
     }
 
-    /// Shells through `systemd-run --pty` with the PAM service
-    /// `pam_service`, under the default limits.
     #[must_use]
     pub fn system(pam_service: String) -> Self {
         Self::new(
@@ -81,16 +77,11 @@ impl ShellServer {
         )
     }
 
-    /// Shells open right now.
     #[must_use]
     pub fn open_shells(&self) -> usize {
         self.inner.lock().per_user.values().sum()
     }
 
-    /// Stop the web shell units a previous run of Tetra left behind (it
-    /// crashed or was restarted), leaving this run's own shells alone.
-    /// Best-effort and logged; see [`pty::stop_leftover_units`]. For
-    /// startup.
     pub async fn stop_leftover_units(&self) {
         self.stop_leftover_units_with(pty::SYSTEMCTL.as_ref()).await;
     }
@@ -99,7 +90,6 @@ impl ShellServer {
         pty::stop_leftover_units(systemctl, |unit| self.inner.lock().units.contains(unit)).await;
     }
 
-    /// Take a slot for a shell of `uid` in `unit`.
     fn acquire(&self, uid: u32, unit: ShellUnit) -> Result<Slot, ApiError> {
         let limits = self.inner.limits;
         let mut open = self.inner.lock();
@@ -121,8 +111,7 @@ impl ShellServer {
             ));
         }
         open.per_user.insert(uid, mine.saturating_add(1));
-        // Before the unit exists, so the startup sweep never sees it as a
-        // leftover.
+        // before the unit exists, so the startup sweep never sees it as a leftover
         open.units.insert(unit.clone());
         drop(open);
         Ok(Slot {
@@ -132,12 +121,6 @@ impl ShellServer {
         })
     }
 
-    /// Serve `request` (a `shell.open`, the connection's first request)
-    /// from `client`: answer it, then run the shell on this connection until
-    /// it ends.
-    ///
-    /// # Errors
-    /// Fails only when the connection breaks before the answer is sent.
     pub(crate) async fn serve<S>(
         &self,
         auth: &AuthService,
@@ -149,8 +132,8 @@ impl ShellServer {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        // Redeeming reads the session and user stores, and starting the shell
-        // runs systemd-run: both block, so keep them off the async workers.
+        // redeeming reads the session and user stores and starting the shell runs
+        // systemd-run. both block, so keep them off the async workers
         let opened = {
             let (this, auth, request) = (self.clone(), auth.clone(), request.clone());
             tokio::task::spawn_blocking(move || this.open(&auth, client, &request))
@@ -203,13 +186,12 @@ impl ShellServer {
         })
         .await
         .ok();
-        // Only now does the shell stop counting: once a caller sees it gone,
-        // its close is in the action log.
+        // only stop counting it now, so once a caller sees it gone its close is
+        // already in the action log
         drop(slot);
         Ok(())
     }
 
-    /// Redeem the ticket, take a slot and start the shell.
     fn open(
         &self,
         auth: &AuthService,
@@ -257,8 +239,6 @@ impl ShellServer {
         }
     }
 
-    /// Pump bytes between the connection and the shell until it ends, then
-    /// stop the shell and tell the dashboard why.
     async fn run<S>(
         &self,
         auth: &AuthService,
@@ -305,9 +285,9 @@ impl ShellServer {
         {
             stop(&mut pumps.output, false).await;
         }
-        // The exit frame waits behind queued output, and both behind a
-        // dashboard that may have stopped reading: bound the whole, so the
-        // shell's slot is always given back.
+        // the exit frame waits behind queued output and both wait on a dashboard
+        // that may have stopped reading, so bound the whole thing and the slot
+        // always comes back
         let exit = if end.reason == ExitReason::ClientClosed {
             None
         } else {
@@ -325,7 +305,6 @@ impl ShellServer {
             (&mut writer).await.ok();
         };
         if tokio::time::timeout(CLOSE_GRACE, close).await.is_err() {
-            // The dashboard stopped reading; drop the connection.
             stop(&mut writer, false).await;
         }
         eprintln!(
@@ -335,8 +314,6 @@ impl ShellServer {
         end
     }
 
-    /// Wait until the shell exits, the connection closes, the session ends or
-    /// the shell has been idle too long.
     async fn supervise(
         &self,
         auth: &AuthService,
@@ -347,7 +324,7 @@ impl ShellServer {
         let limits = self.inner.limits;
         let mut ticker = tokio::time::interval(limits.check_interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // The first tick is immediate.
+        // the first tick fires immediately
         ticker.tick().await;
         let started = Instant::now();
         let mut last_input = started;
@@ -356,7 +333,7 @@ impl ShellServer {
                 ended = &mut pumps.input, if !pumps.input_done => {
                     pumps.input_done = true;
                     match ended {
-                        // The shell is exiting; the other branches see it.
+                        // the shell is exiting, the other branches see it
                         Ok(InputEnd::TerminalClosed) => {}
                         Ok(InputEnd::TooLarge) => return End::because(ExitReason::ProtocolError),
                         Ok(InputEnd::Closed) | Err(_) => return End::because(ExitReason::ClientClosed),
@@ -367,7 +344,6 @@ impl ShellServer {
                     if !matches!(ended, Ok(OutputEnd::HungUp)) {
                         return End::because(ExitReason::ClientClosed);
                     }
-                    // The terminal hung up: the shell is exiting.
                     let status = tokio::time::timeout(EXIT_GRACE, process.wait()).await;
                     return End {
                         reason: ExitReason::Exited,
@@ -375,7 +351,7 @@ impl ShellServer {
                     };
                 }
                 status = process.wait() => {
-                    // Let what it wrote last reach the dashboard.
+                    // let the last output reach the dashboard
                     if !pumps.output_done
                         && tokio::time::timeout(EXIT_GRACE, &mut pumps.output).await.is_ok()
                     {
@@ -413,8 +389,7 @@ impl ShellServer {
     }
 }
 
-/// Abort `task` (unless it already finished) and wait until it is gone, so
-/// the PTY descriptors it holds are closed.
+// wait until it's actually gone so the pty fds it holds get closed
 async fn stop<T>(task: &mut JoinHandle<T>, finished: bool) {
     if !finished {
         task.abort();
@@ -422,7 +397,6 @@ async fn stop<T>(task: &mut JoinHandle<T>, finished: bool) {
     }
 }
 
-/// Dashboard to shell: input bytes and resizes.
 async fn pump_input<S, W>(
     mut source: SplitStream<WebSocketStream<S>>,
     mut terminal: W,
@@ -457,7 +431,6 @@ where
     InputEnd::Closed
 }
 
-/// Shell to dashboard: output bytes, until the terminal hangs up.
 async fn pump_output<R: AsyncRead + Unpin>(
     mut terminal: R,
     outbox: mpsc::Sender<Message>,

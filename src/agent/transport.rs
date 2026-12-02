@@ -4,15 +4,8 @@ use anyhow::{Context as _, Result, ensure};
 use rustls::pki_types::{CertificateDer, pem::PemObject as _};
 use serde::{Deserialize, Serialize};
 
-/// Connection parameters the `agent-connect` subcommand loads from a JSON
-/// config file.
-///
-/// `control_plane_url` must be `wss://`; the TLS paths configure mTLS to the
-/// control plane. Turn it into an [`MtlsEndpoint`] with
-/// [`TransportConfig::endpoint`] before dialing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct TransportConfig {
-    /// The control-plane URL, which selects the transport kind and endpoint.
     pub control_plane_url: String,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -25,8 +18,6 @@ pub struct TransportConfig {
     pub server_ca_path: Option<PathBuf>,
 }
 
-/// A validated outbound control-plane endpoint: a `wss://` URL and the mTLS
-/// material to present and verify.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MtlsEndpoint {
     pub url: String,
@@ -36,11 +27,6 @@ pub struct MtlsEndpoint {
 }
 
 impl TransportConfig {
-    /// The validated endpoint this config describes.
-    ///
-    /// # Errors
-    /// Fails for any scheme but `wss://` (`ws://` is development-only and not
-    /// accepted here) or when a TLS path is missing.
     pub fn endpoint(&self) -> Result<MtlsEndpoint> {
         let url = self.control_plane_url.as_str();
         ensure!(
@@ -65,11 +51,6 @@ impl TransportConfig {
     }
 }
 
-/// A root store of the CA certificates in `pem`, which `what` names in
-/// errors.
-///
-/// # Errors
-/// Fails when `pem` does not parse or holds no certificates.
 pub(crate) fn root_store(pem: &[u8], what: &str) -> Result<rustls::RootCertStore> {
     let mut roots = rustls::RootCertStore::empty();
     for certificate in CertificateDer::pem_slice_iter(pem) {

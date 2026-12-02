@@ -37,7 +37,7 @@ fn disk_snapshot_and_bundled_templates_pass() {
         "[Container]\nImage=nginx:latest\n",
     )
     .unwrap();
-    // Rendering uses the verified snapshot, not later changes to disk.
+    // rendering uses the verified snapshot, not later changes to disk
     assert_eq!(source.verify(Some(&provenance), false).unwrap(), provenance);
     let (_, resources) = source
         .render(&mut BTreeMap::from([(

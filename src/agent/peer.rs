@@ -1,14 +1,5 @@
-//! Identify which local client is on the other end of the Unix socket.
-//!
-//! The kernel reports the connecting process's credentials (`SO_PEERCRED`),
-//! which the client cannot forge. The dashboard container runs as the fixed
-//! host UID of the `ultramarine-dashboard` account (rootful Quadlet, no user
-//! namespace) and the OOBE service as `ultramarine-oobe`. Any other peer,
-//! root included, is refused. The token on each request then identifies the
-//! user; the peer identifies the client the token must belong to.
-//!
-//! Account names are resolved on every connection, so accounts created by
-//! `systemd-sysusers` after Tetra started are picked up.
+// account names get resolved on every connection, so accounts
+// systemd-sysusers creates after tetra started still get picked up
 
 use nix::unistd::{Group, User};
 
@@ -16,17 +7,12 @@ use crate::auth::sessions::ClientKind;
 
 pub const DEFAULT_DASHBOARD_USER: &str = "ultramarine-dashboard";
 pub const DEFAULT_OOBE_USER: &str = "ultramarine-oobe";
-/// Group that owns the local socket (`systemd/tetra.socket`).
 pub const SOCKET_GROUP: &str = "tetra";
-/// Fixed GID of [`SOCKET_GROUP`] (`systemd/tetra.sysusers.conf`). The
-/// dashboard's rootful Quadlet adds the group by this number.
+// the dashboard's rootful quadlet adds the group by this number
 pub const SOCKET_GID: u32 = 241;
 
-/// Warn when the socket group does not have its fixed GID.
-///
-/// That happens on a host where the group was created dynamically before the
-/// GID was fixed; the dashboard container would then be unable to open the
-/// socket.
+// a group created dynamically before the gid was fixed means the dashboard
+// container can't open the socket
 pub fn check_socket_group() {
     match Group::from_name(SOCKET_GROUP) {
         Ok(Some(group)) if group.gid.as_raw() == SOCKET_GID => {}
@@ -40,12 +26,9 @@ pub fn check_socket_group() {
     }
 }
 
-/// How to recognize one client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PeerMatch {
-    /// The UID of this account.
     User(String),
-    /// A fixed UID (tests).
     Uid(u32),
 }
 
@@ -76,9 +59,8 @@ impl PeerPolicy {
         }
     }
 
-    /// The client a peer UID belongs to, or `None` to refuse it. If both
-    /// clients resolve to the same UID neither is accepted, since Tetra could
-    /// not tell them apart.
+    // if both clients resolve to the same uid neither gets in, we couldn't tell
+    // them apart
     #[must_use]
     pub fn classify(&self, uid: u32) -> Option<ClientKind> {
         let dashboard = self.dashboard.uid();

@@ -1,5 +1,3 @@
-//! Tracking and stopping the transient units shells run in.
-
 use std::fmt;
 use std::path::Path;
 use std::process::Stdio;
@@ -13,8 +11,9 @@ use super::{
 };
 use crate::auth::sessions::hex;
 
+const SYSTEMCTL_EXIT_NO_SUCH_UNIT: i32 = 5;
+
 impl ShellUnit {
-    /// A fresh unit for a shell of `uid`.
     #[must_use]
     pub fn random(uid: u32) -> Self {
         let mut random = [0_u8; 6];
@@ -22,9 +21,7 @@ impl ShellUnit {
         Self(format!("{UNIT_PREFIX}{uid}-{}", hex(&random)))
     }
 
-    /// The shell unit `name` (`tetra-shell-<uid>-<random>.service`) names,
-    /// or `None` for anything else, so nothing else is passed to
-    /// `systemctl stop`.
+    // None for anything else, so nothing else ever gets passed to systemctl stop
     #[must_use]
     pub fn from_service(name: &str) -> Option<Self> {
         let unit = name.strip_suffix(".service")?;
@@ -36,7 +33,6 @@ impl ShellUnit {
         valid.then(|| Self(unit.to_owned()))
     }
 
-    /// The unit's full name, `<unit>.service`.
     #[must_use]
     pub fn service(&self) -> String {
         format!("{}.service", self.0)
@@ -61,16 +57,14 @@ impl ShellProcess for SystemdRunProcess {
 
     fn terminate(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            // Always, even when systemd-run has exited: it also exits while
-            // its unit runs on, when the user detaches it (`^]` three times)
-            // or when it is hung up, and a shell that ignores `SIGHUP` would
-            // then outlive whatever ended it (logout, revocation, a lock,
-            // the idle timeout or the maximum lifetime).
+            // always stop it, even when systemd-run already exited. it also exits while
+            // the unit runs on (the user detached with ^] three times, or it got hung
+            // up), and a shell that ignores SIGHUP would outlive whatever ended it
             stop_units(&self.systemctl, std::slice::from_ref(&self.unit)).await;
             if matches!(self.child.try_wait(), Ok(None))
                 && let Some(pid) = self.child.id().and_then(|pid| i32::try_from(pid).ok())
             {
-                // Its own session and process group (setsid).
+                // own session and process group (setsid)
                 nix::sys::signal::killpg(
                     nix::unistd::Pid::from_raw(pid),
                     nix::sys::signal::Signal::SIGHUP,
@@ -83,15 +77,11 @@ impl ShellProcess for SystemdRunProcess {
             {
                 self.child.start_kill().ok();
             }
-            // Reap it, so no zombie is left behind.
             self.child.wait().await.ok();
         })
     }
 }
 
-/// `systemctl stop --no-block <units>`: `SIGTERM` and `SIGHUP` to every
-/// process of the units, `SIGKILL` after `TimeoutStopSec`. Failures are
-/// logged.
 async fn stop_units(systemctl: &Path, units: &[ShellUnit]) {
     let services: Vec<String> = units.iter().map(ShellUnit::service).collect();
     let mut command = systemctl_command(systemctl);
@@ -102,16 +92,13 @@ async fn stop_units(systemctl: &Path, units: &[ShellUnit]) {
     let units = services.join(" ");
     match tokio::time::timeout(SYSTEMCTL_TIMEOUT, command.status()).await {
         Ok(Ok(status)) if status.success() => {}
-        // 5: a unit is already gone.
-        Ok(Ok(status)) if status.code() == Some(5) => {}
+        Ok(Ok(status)) if status.code() == Some(SYSTEMCTL_EXIT_NO_SUCH_UNIT) => {}
         Ok(Ok(status)) => eprintln!("`systemctl stop {units}` failed: {status}"),
         Ok(Err(error)) => eprintln!("failed to run `systemctl stop {units}`: {error}"),
         Err(_) => eprintln!("`systemctl stop {units}` timed out"),
     }
 }
 
-/// `systemctl` with a minimal environment and no stdin or stderr, killed if
-/// Tetra stops waiting for it.
 fn systemctl_command(systemctl: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(systemctl);
     command
@@ -124,14 +111,9 @@ fn systemctl_command(systemctl: &Path) -> tokio::process::Command {
     command
 }
 
-/// Stop the web shell units (`tetra-shell-*.service`) still loaded, apart
-/// from those `live` claims.
-///
-/// At startup, those are the shells of a previous run of Tetra that crashed
-/// or was restarted. Stopping Tetra kills its
-/// systemd-run processes, which hangs up their shells, but a shell that
-/// ignores `SIGHUP` keeps running in its unit. Best-effort: failures are
-/// logged.
+// at startup these are shells of a previous tetra that crashed or restarted.
+// stopping tetra kills systemd-run, which hangs up the shells, but one that
+// ignores SIGHUP keeps running in its unit
 pub async fn stop_leftover_units<F: Fn(&ShellUnit) -> bool>(systemctl: &Path, live: F) {
     let mut command = systemctl_command(systemctl);
     command
@@ -181,9 +163,8 @@ pub async fn stop_leftover_units<F: Fn(&ShellUnit) -> bool>(systemctl: &Path, li
     stop_units(systemctl, &leftovers).await;
 }
 
-/// The web shell units in `systemctl list-units --plain --no-legend`
-/// output: one unit per line, its name in the first column (after a `●`,
-/// or `*` without UTF-8, when it failed or was not found).
+// list-units puts a ● (or * without utf-8) before the name of a failed or
+// not-found unit
 pub(super) fn shell_units(listing: &str) -> Vec<ShellUnit> {
     listing
         .lines()

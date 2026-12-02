@@ -1,12 +1,3 @@
-//! Storage inspection and configuration module.
-//!
-//! Surfaces host storage state (`/proc/mounts`, `/proc/partitions`, `df`) and
-//! performs mount/unmount and `/etc/fstab` edits. The `mount` and `configure`
-//! actions also accept the shared `selinux` payload so the control plane can
-//! label a freshly mounted or configured path in the same request — important
-//! on SELinux-enabled hosts where an unlabeled mount point would be denied
-//! access to its intended service.
-
 use serde_json::json;
 
 use crate::prelude::*;
@@ -17,11 +8,9 @@ use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::agent::selinux::apply_selinux;
 use crate::types::SelinuxOptions;
 
-/// Storage module entry point registered under feature `storage`.
 #[derive(Clone, Copy, Debug)]
 pub struct StorageModule;
 
-/// Static capability metadata published via `capabilities`/`plan`.
 const INFO: ModuleInfo = ModuleInfo {
     name: "storage",
     feature: "storage",
@@ -42,15 +31,12 @@ const INFO: ModuleInfo = ModuleInfo {
 
 actions!(Action [payload user action] => {
     List => Ok(json!({
-        // unwrap_or_default swallows read/parse errors and yields an
-        // empty list — `list` is best-effort inventory, not a health
-        // probe, so a missing `/proc/*` file should not fail the call.
+        // best-effort inventory, a missing `/proc` file shouldn't fail the call
         "mounts": read_mounts("/proc/mounts").unwrap_or_default(),
         "partitions": read_partitions("/proc/partitions").unwrap_or_default(),
     })),
     Status {
         path: PathBuf,
-        /// Also run [`discover_zfs`], which the `zfs` action does alone.
         #[serde(default)]
         zfs: bool,
     } => {
@@ -131,9 +117,6 @@ actions!(Action [payload user action] => {
 
 module_impl!(StorageModule, INFO, Action);
 
-/// Discover ZFS without making its absence an error. Distributions may expose
-/// the tools in different locations, so invoking by PATH is preferable to
-/// assuming `/usr/sbin` or `/sbin`. Both commands are read-only.
 fn discover_zfs() -> Value {
     let kernel_module = Path::new("/sys/module/zfs").exists()
         || fs::read_to_string("/proc/modules")
@@ -201,16 +184,10 @@ fn run_zfs_list(program: &str, args: &[&str], fields: &[&str]) -> (bool, Vec<Val
     (true, rows)
 }
 
-/// Default fstab location used when `configure` is invoked without an
-/// explicit `fstab_path`.
 fn default_fstab_path() -> PathBuf {
     PathBuf::from("/etc/fstab")
 }
 
-/// Parses `/proc/mounts`, whose rows are whitespace-delimited as
-/// `source target fstype opts dump pass`. Only the first four fields are
-/// surfaced; rows with fewer than four fields are skipped rather than
-/// erroring, so a malformed kernel-provided line never breaks the call.
 fn read_mounts(path: impl Into<PathBuf>) -> Result<Vec<Value>> {
     let path = path.into();
     let text = fs::read_to_string(&path)
@@ -231,10 +208,6 @@ fn read_mounts(path: impl Into<PathBuf>) -> Result<Vec<Value>> {
         .collect())
 }
 
-/// Parses `/proc/partitions`, which has a two-line header (a column line
-/// followed by a blank line) and then `major minor blocks name` rows.
-/// `skip(2)` drops the header; the strict four-field filter then keeps only
-/// real partition rows.
 fn read_partitions(path: impl Into<PathBuf>) -> Result<Vec<Value>> {
     let path = path.into();
     let text = fs::read_to_string(&path)
@@ -256,40 +229,24 @@ fn read_partitions(path: impl Into<PathBuf>) -> Result<Vec<Value>> {
         .collect())
 }
 
-/// Appends a single entry to an fstab file safely.
-///
-/// Reads the existing file (treating a missing file as empty), guarantees a
-/// newline separates any existing content from the new entry, trims trailing
-/// whitespace from the entry, and ensures the file ends with exactly one
-/// newline. This sidesteps the two common fstab foot-guns: joining two lines
-/// into one (no separator), and leaving the file without a terminating
-/// newline (which some fstab parsers reject).
-///
-/// Only a missing file counts as empty: any other read error would otherwise
-/// rewrite `/etc/fstab` with just the new entry. The file is replaced
-/// atomically.
 fn append_fstab_entry(path: &Path, entry: &str) -> Result<()> {
     let mut text = match fs::read_to_string(path) {
         Ok(text) => text,
+        // only NotFound counts as empty, anything else would rewrite fstab with just the new entry
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => {
             return Err(error).with_context(|| format!("failed to read `{}`", path.display()));
         }
     };
-    // Only add a separator when there is existing content that lacks a
-    // trailing newline; an empty file or one already ending in `\n` needs
-    // none, and adding one would create a stray blank line.
     if !text.ends_with('\n') && !text.is_empty() {
         text.push('\n');
     }
     text.push_str(entry.trim_end());
-    // Always terminate the file with a newline so subsequent appends and most
-    // fstab parsers stay happy.
+    // some fstab parsers reject a file without a trailing newline
     text.push('\n');
     crate::auth::store::replace(path, text.as_bytes(), 0o644)
 }
 
-/// One fstab line: `spec file [vfstype [options [freq [passno]]]]`.
 fn validate_fstab_entry(entry: &str) -> Result<()> {
     let entry = entry.trim();
     ensure!(

@@ -1,44 +1,3 @@
-//! Quadlet file management for Podman-backed systemd services.
-//!
-//! Quadlets are systemd unit files (`.container`, `.volume`, `.network`,
-//! `.pod`, `.kube`) that Podman scans to generate corresponding `.service`
-//! units. This module owns their full lifecycle on behalf of the Ultramarine
-//! Server control plane: `list`, `read`, `write`, `delete`, `validate`,
-//! `install`, and `list_files`.
-//!
-//! Two distinct kinds of files are managed, and the distinction matters:
-//!
-//! - **Quadlet unit files** live in the directories Podman scans
-//!   (`~ultramarine-apps/.config/containers/systemd` for apps scope,
-//!   `/etc/containers/systemd` for system scope). They must have a supported
-//!   extension and contain a matching Quadlet section header such as
-//!   `[Container]`.
-//!
-//! - **Companion files** are arbitrary app content/config (an nginx site
-//!   config, an `index.html`, ...) referenced by a Quadlet. They are *not*
-//!   scanned by Podman and do not need a Quadlet extension. They live in a
-//!   separate mutable data root (`~ultramarine-apps/.local/share/tetra/quadlets`
-//!   for apps scope, `/var/lib/tetra/quadlets` for system scope), under a per-app
-//!   bundle directory named after the primary Quadlet's stem — so
-//!   `app.container`'s companions live under `.../quadlets/app/`.
-//!
-//! The split exists because on bootc-style image systems the Quadlet scan
-//! directories may sit on an immutable image layer, while companion content
-//! is mutable app data and must live in a writable data root. Keeping the
-//! two roots separate also lets SELinux policy and config backups apply
-//! independently to each.
-//!
-//! Scope is selected per request via `scope: "apps" | "system"` (default
-//! `apps`, see [`AppScope`](crate::types::AppScope)). Apps-scope files are rootless Quadlets of the
-//! `ultramarine-apps` account and are handed to it after each write; system
-//! scope is rootful, for real system services. Every action also accepts
-//! optional `base_dir` / `files_base_dir` overrides, which is what makes the
-//! protocol testable without touching real system paths.
-//!
-//! This module only writes files. It deliberately does *not* run
-//! `systemctl daemon-reload`; the caller does that through the separate
-//! `services` module's `daemon_reload` action once writes are confirmed.
-
 use serde_json::json;
 
 use crate::agent::module_support::{ModuleInfo, ModuleStatus};
@@ -54,15 +13,9 @@ use crate::types::QuadletLocation;
 use crate::types::SelinuxOptions;
 use crate::{actions, module_impl};
 
-/// Agent module backing the `quadlets` feature. See the module-level docs
-/// for the unit-vs-companion distinction and the scope model.
 #[derive(Clone, Copy, Debug)]
 pub struct QuadletsModule;
 
-/// Static module descriptor advertised to the control plane via
-/// `capabilities`/`plan`. Marked `Available` because this module has no
-/// optional host dependencies — it only touches the filesystem and shells
-/// out for SELinux when explicitly requested.
 const INFO: ModuleInfo = ModuleInfo {
     name: "quadlets",
     feature: "quadlets",
@@ -82,11 +35,6 @@ const INFO: ModuleInfo = ModuleInfo {
     privileged_actions: &["write", "delete", "install"],
 };
 
-/// A single file within an `install` payload. The same shape is reused for
-/// both Quadlet `resources` and companion `files`; the surrounding payload
-/// decides which directory each one is written into. Per-resource `selinux`
-/// lets one file be labeled differently from the rest, on top of any
-/// payload-level labeling applied to the Quadlet base directory.
 #[derive(Debug, Deserialize)]
 struct InstallResource {
     filename: String,
@@ -95,17 +43,13 @@ struct InstallResource {
     selinux: Option<SelinuxOptions>,
 }
 
-/// Response entry for a discovered Quadlet unit file. `path` is absolute so
-/// the control plane can address the file without reconstructing the base dir.
 #[derive(Debug, Serialize)]
 struct QuadletFile {
     filename: String,
     path: PathBuf,
 }
 
-/// Mode of unit files, which can hold secrets (`Environment=...`).
 const UNIT_MODE: u32 = 0o600;
-/// Mode of companion files, which containers read through bind mounts.
 const COMPANION_MODE: u32 = 0o644;
 
 actions!(Action [payload user] => {
@@ -130,7 +74,6 @@ actions!(Action [payload user] => {
             &scope_tree(&files_base_dir, scope, None),
             &files_base_dir,
         )?);
-        // Quadlet entries first, then companions, each group sorted by filename.
         files.sort_by(|left, right| {
             left.is_quadlet()
                 .cmp(&right.is_quadlet())
@@ -223,10 +166,8 @@ actions!(Action [payload user] => {
     } => {
         let scope = payload.location.scope;
         let base_dir = payload.location.quadlet_dir();
-        // The companion bundle is named after the first Quadlet
-        // resource's stem (`site.container` -> `site`). Callers are
-        // expected to put the primary unit first; with no Quadlets,
-        // companions land directly under files_base_dir.
+        // callers put the primary unit first, so the bundle is named after its stem
+        // (`site.container` -> `site`)
         let bundle_name = payload
             .resources
             .first()
@@ -234,9 +175,7 @@ actions!(Action [payload user] => {
             .transpose()?;
         let files_base_dir = payload.location.files_dir(bundle_name.as_deref())?;
         let owner = scope_owner(scope, payload.dry_run, &[&base_dir, &files_base_dir])?;
-        // Create both roots up front so a permission or disk failure
-        // surfaces before any file is written, rather than midway
-        // through the bundle.
+        // make both roots first so a permission or disk error fails before we write half a bundle
         let units = scope_tree(&base_dir, scope, owner.clone());
         let companions = scope_tree(&files_base_dir, scope, owner);
         if !payload.dry_run {
@@ -275,11 +214,7 @@ actions!(Action [payload user] => {
             )?);
             files.push(ManagedFile::new(resource.filename, path, false));
         }
-        // Payload-level selinux labels the Quadlet scan directory
-        // (typically with `recursive: true`), on top of any
-        // per-resource labels above. Companion files under
-        // files_base_dir are not labeled here — callers label them
-        // per-resource when needed.
+        // companion files aren't labeled here, callers label them per-resource
         selinux_ops.extend(apply_selinux(
             payload.selinux.as_ref(),
             Some(&base_dir),
@@ -298,9 +233,6 @@ actions!(Action [payload user] => {
 module_impl!(QuadletsModule, INFO, Action);
 
 impl QuadletFile {
-    /// List Quadlet unit files directly under `base_dir` (non-recursive). Only
-    /// flat files with a Quadlet extension are returned; subdirectories and
-    /// non-Quadlet files are skipped, mirroring how Podman scans the directory.
     fn list(tree: &Tree, base_dir: &Path) -> Result<Vec<Self>> {
         let mut files = Vec::new();
         for (name, kind) in tree.read_dir(base_dir)?.unwrap_or_default() {
@@ -320,9 +252,6 @@ impl QuadletFile {
 }
 
 impl ManagedFile {
-    /// Same scan as [`QuadletFile::list`] but returns [`ManagedFile`] entries tagged
-    /// `quadlet: true`, so `list_files` can merge Quadlet and companion results
-    /// into a single response.
     fn list(tree: &Tree, base_dir: &Path) -> Result<Vec<Self>> {
         Ok(QuadletFile::list(tree, base_dir)?
             .into_iter()
@@ -331,13 +260,7 @@ impl ManagedFile {
     }
 }
 
-/// Derive the companion bundle name from a Quadlet filename
-/// (`app.container` -> `app`). This is also the first line of defense
-/// against path-traversal in filenames: it rejects absolute paths and any
-/// `..`/`Prefix` component before `safe_join` runs at write time.
 fn quadlet_bundle_name(pathstr: &str) -> Result<String> {
-    // Reject absolute paths and `..` up front so the derived bundle name
-    // can't be used to escape the data root later.
     let path = safe_join(Path::new(""), pathstr)?;
     let base_name = path
         .file_name()
@@ -352,11 +275,6 @@ fn quadlet_bundle_name(pathstr: &str) -> Result<String> {
     Ok(stem.to_owned())
 }
 
-/// The directory and path of a Quadlet (`companion: false`) or companion
-/// file named by a `read`/`delete` payload. Companion files are addressed by
-/// their full relative path (e.g. `site/index.html`), so no bundle is
-/// derived; Quadlets resolve against the flat scan directory. The path may
-/// not leave the directory; the [`Tree`] that opens it refuses symlinks.
 fn target(
     location: &QuadletLocation,
     filename: &str,
@@ -438,15 +356,12 @@ mod tests {
                 .unwrap(),
             home.join(".local/share/tetra/quadlets/app")
         );
-        // Overrides win in any scope.
         assert_eq!(
             location(AppScope::Apps, Some("/srv/q")).quadlet_dir(),
             Path::new("/srv/q")
         );
         assert_eq!(owner_name(AppScope::Apps), "ultramarine-apps");
         assert_eq!(owner_name(AppScope::System), "root");
-        // Nothing is given away on a dry run, in system scope, or outside
-        // the account's home (an override); none of these needs the account.
         let apps_home = home.join(".config/containers/systemd");
         assert!(
             scope_owner(AppScope::Apps, true, &[&apps_home])
@@ -504,7 +419,6 @@ mod tests {
         assert_eq!(mode(&base.join("site.container")), 0o600);
         assert_eq!(mode(&files.join("nginx/default.conf")), 0o644);
 
-        // A dry run gives nothing away.
         assert!(
             scope_owner(AppScope::Apps, true, &[&base])
                 .unwrap()

@@ -1,5 +1,4 @@
-//! A [`PtySpawner`] whose shells the test drives.
-#![allow(clippy::missing_panics_doc, clippy::unwrap_in_result)]
+#![allow(clippy::unwrap_in_result)]
 
 use std::sync::{
     Mutex,
@@ -16,10 +15,8 @@ use super::{
     SpawnedShell, WindowSize,
 };
 
-/// Bytes buffered in each direction of a fake terminal.
 const BUFFER: usize = 64 * 1024;
 
-/// Hands every shell it "starts" to the test.
 #[derive(Debug)]
 pub struct FakeSpawner {
     shells: mpsc::UnboundedSender<FakeShell>,
@@ -27,7 +24,6 @@ pub struct FakeSpawner {
 }
 
 impl FakeSpawner {
-    /// The spawner and where its shells arrive.
     #[must_use]
     pub fn new() -> (Self, mpsc::UnboundedReceiver<FakeShell>) {
         let (shells, receiver) = mpsc::unbounded_channel();
@@ -40,20 +36,16 @@ impl FakeSpawner {
         )
     }
 
-    /// Make every spawn fail from now on.
     pub fn fail(&self) {
         self.fail.store(true, Ordering::SeqCst);
     }
 }
 
-/// One fake shell: the terminal's far end, and what Tetra did to it.
 #[derive(Debug)]
 pub struct FakeShell {
     pub grant: ShellGrant,
     pub unit: ShellUnit,
     pub size: WindowSize,
-    /// Bytes Tetra writes arrive here; bytes written here reach Tetra.
-    /// Dropping it hangs up the terminal.
     pub terminal: DuplexStream,
     pub resizes: Arc<Mutex<Vec<WindowSize>>>,
     pub terminated: Arc<AtomicBool>,
@@ -61,7 +53,6 @@ pub struct FakeShell {
 }
 
 impl FakeShell {
-    /// Make the process exit with `status`.
     pub fn exit(&self, status: Option<i32>) {
         self.exit.send_replace(Status::Exited(status));
     }
@@ -81,15 +72,12 @@ impl Resize for FakeResizer {
     }
 }
 
-/// A fake process's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
     Running,
-    /// With its exit status, or `None` when a signal ended it.
     Exited(Option<i32>),
 }
 
-/// Kill a running fake process; whether it was running.
 fn hang_up(status: &mut Status) -> bool {
     let running = *status == Status::Running;
     if running {
@@ -158,7 +146,6 @@ impl PtySpawner for FakeSpawner {
 }
 
 #[cfg(test)]
-/// A `systemctl` that logs its arguments and lists `listing`.
 pub(crate) struct FakeSystemctl {
     dir: tempfile::TempDir,
 }
@@ -181,8 +168,8 @@ impl FakeSystemctl {
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let fake = Self { dir };
-        // Another test's fork may briefly hold the script open for
-        // writing (ETXTBSY); once it runs, nothing can any more.
+        // another test's fork may briefly hold the script open for writing
+        // (ETXTBSY), once it runs nothing can anymore
         for _ in 0..100 {
             match std::process::Command::new(&path).arg("probe").status() {
                 Ok(_) => {

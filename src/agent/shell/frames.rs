@@ -1,19 +1,9 @@
-//! Frames of a shell stream, after `shell.open` succeeded.
-//!
-//! Binary messages carry terminal bytes both ways. Text messages are small
-//! JSON control frames: [`ClientControl`] from the dashboard,
-//! [`ServerControl`] from Tetra.
-
 use serde::{Deserialize, Serialize};
 
-/// Largest terminal side Tetra accepts, in cells.
 pub const MAX_DIMENSION: u16 = 1000;
-/// Largest control frame read; longer text messages are ignored.
 pub const MAX_CONTROL_BYTES: usize = 1024;
-/// Terminal size when `shell.open` names none.
 pub const DEFAULT_SIZE: WindowSize = WindowSize { cols: 80, rows: 24 };
 
-/// A terminal size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowSize {
     pub cols: u16,
@@ -21,10 +11,6 @@ pub struct WindowSize {
 }
 
 impl WindowSize {
-    /// A size of 1 to [`MAX_DIMENSION`] cells each way.
-    ///
-    /// # Errors
-    /// Says which side is out of range.
     pub fn new(cols: u16, rows: u16) -> Result<Self, String> {
         for (name, value) in [("cols", cols), ("rows", rows)] {
             if !(1..=MAX_DIMENSION).contains(&value) {
@@ -35,11 +21,9 @@ impl WindowSize {
     }
 }
 
-/// `shell.open` parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenParams {
-    /// From `shell.ticket`.
     pub ticket: String,
     #[serde(default = "default_cols")]
     pub cols: u16,
@@ -55,18 +39,15 @@ const fn default_rows() -> u16 {
     DEFAULT_SIZE.rows
 }
 
-/// A control frame from the dashboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientControl {
-    /// The browser's terminal changed size.
     Resize { cols: u16, rows: u16 },
 }
 
 impl ClientControl {
-    /// Parse a text message. Anything that is not a known, valid control
-    /// frame is `None` and ignored, so newer dashboards can send frames this
-    /// build does not know.
+    // anything unknown or invalid gets ignored so newer dashboards can send
+    // frames this build doesn't know
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_CONTROL_BYTES {
@@ -80,31 +61,20 @@ impl ClientControl {
     }
 }
 
-/// Why a shell ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExitReason {
-    /// The shell exited (the user typed `exit`, or it was killed).
     Exited,
-    /// Its session ended: logout, revocation, expiry, or the account may no
-    /// longer log in or open a shell.
     SessionEnded,
-    /// No input for the idle timeout.
     IdleTimeout,
-    /// Open for the maximum lifetime, whatever its use.
     MaxLifetime,
-    /// The dashboard closed the connection (never sent: it is gone).
     ClientClosed,
-    /// The dashboard broke the protocol (an oversized input message).
     ProtocolError,
 }
 
-/// A control frame from Tetra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerControl {
-    /// The shell has ended; Tetra closes the connection next. `status` is the
-    /// exit status when the shell exited by itself with one, else `null`.
     Exit {
         status: Option<i32>,
         reason: ExitReason,

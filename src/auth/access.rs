@@ -1,25 +1,3 @@
-//! How browsers reach this server: `/var/lib/tetra/access.json`.
-//!
-//! Set by the OOBE (or an administrator) through `access.set`. It decides
-//!
-//! - the dashboard's Caddy site, regenerated through the `reverse_proxy`
-//!   module on every change, and
-//! - the WebAuthn relying party: the RP ID is the hostname and the origin is
-//!   `https://<hostname>[:port]`.
-//!
-//! **Domain mode** covers custom domains and Tailscale `*.ts.net` names; Caddy
-//! obtains certificates automatically, with the HTTP-01 challenge by default
-//! or DNS-01 through one of terra-caddy's DNS provider modules
-//! ([`dns`]). For `*.ts.net` names Caddy asks tailscaled instead,
-//! which `remote_access.tailscale_up` permits and forwards the tailnet (and,
-//! with Funnel, the internet) to Caddy for. DNS credentials are never stored here. **IP mode** serves the dashboard on an
-//! IP address with Caddy's internal CA. Browsers do not allow WebAuthn on IP
-//! addresses, so passkeys are unavailable in IP mode.
-//!
-//! This lives in its own file rather than `/etc/tetra/tetra.json` because that
-//! file is parsed with `deny_unknown_fields`, and a rolled-back Tetra would
-//! refuse a config containing a new section.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use webauthn_rs::{Webauthn, WebauthnBuilder, prelude::Url};
@@ -31,72 +9,60 @@ use super::{
     store::{self, Extra, Header, Record},
 };
 
-/// Where the dashboard container listens unless `tetra agent-serve
-/// --dashboard-upstream` or `access.set` says otherwise. To be confirmed
-/// against the dashboard Quadlet's published port.
+// still needs checking against the dashboard Quadlet's published port
 pub const DEFAULT_DASHBOARD_UPSTREAM: &str = "127.0.0.1:3972";
-/// Relying party name shown by browsers and authenticators.
 const RP_NAME: &str = "Ultramarine Server";
-/// The default HTTPS port, which origins leave out.
 pub const HTTPS_PORT: u16 = 443;
-/// Port browsers use for the OOBE's Caddy site.
 pub const SETUP_PORT: u16 = 6623;
-/// Port the OOBE listens on (loopback only), behind its Caddy site.
 pub const SETUP_UPSTREAM_PORT: u16 = 6624;
-/// Caddy's admin API: proxying to it would hand out control of Caddy.
 pub const CADDY_ADMIN_PORT: u16 = 2019;
-/// Ports the dashboard may not use: none, plain HTTP (Caddy would serve
-/// HTTP there while the origin says `https`), Caddy's admin endpoint, and
-/// the OOBE's site and the OOBE itself (Caddy listens on every address, so
-/// it would collide with a loopback listener too). The dashboard's upstream
-/// may not use them either, nor may the site use the upstream's port; see
-/// [`AccessConfig::from_request`].
+/* 80 bc Caddy would serve plain HTTP there while the origin says https, 2019
+ * bc proxying to Caddy's admin API hands out control of Caddy, and the setup
+ * ports bc Caddy listens on every address so it'd collide with a loopback
+ * listener too. `from_request` also keeps the site off the upstream's port
+ */
 const RESERVED_PORTS: [u16; 5] = [0, 80, CADDY_ADMIN_PORT, SETUP_PORT, SETUP_UPSTREAM_PORT];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessMode {
-    /// A DNS name (custom domain or Tailscale `ts.net`), with automatic HTTPS.
     Domain,
-    /// An IP address, with Caddy's internal CA. No passkeys.
+    // browsers don't allow WebAuthn on IP addresses, so no passkeys here
     Ip,
 }
 
-/// How Caddy proves control of the domain to the ACME CA.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AcmeChallenge {
-    /// Caddy answers on port 80 (and TLS-ALPN on 443).
     #[default]
     #[serde(rename = "http-01")]
     Http01,
-    /// Caddy creates a TXT record through the DNS provider's API.
     #[serde(rename = "dns-01")]
     Dns01,
 }
 
+// this lives in its own file instead of `/etc/tetra/tetra.json` bc that one is
+// parsed with `deny_unknown_fields`, and a rolled-back Tetra would refuse a
+// config with a new section in it
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessConfig {
     #[serde(flatten)]
     header: Header,
     pub mode: AccessMode,
-    /// DNS name in domain mode, IP address in IP mode.
     pub hostname: String,
-    /// HTTPS port, when not 443.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     #[serde(default = "default_upstream")]
     pub dashboard_upstream: String,
-    /// Always `http-01` in IP mode, where Caddy uses its internal CA.
+    // always http-01 in IP mode, where Caddy uses its internal CA
     #[serde(default)]
     pub challenge: AcmeChallenge,
-    /// The DNS provider for `dns-01`. Its credentials are sealed separately.
+    // the provider's credentials are sealed separately
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_provider: Option<DnsProvider>,
     #[serde(flatten)]
     extra: Extra,
 }
 
-/// `access.set` parameters. `Debug` leaves out the credentials' values.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessRequest {
@@ -108,16 +74,13 @@ pub struct AccessRequest {
     pub dashboard_upstream: Option<String>,
     #[serde(default)]
     pub challenge: AcmeChallenge,
-    /// Required with `dns-01`.
     #[serde(default)]
     pub dns_provider: Option<DnsProvider>,
-    /// With `dns-01`: the provider's credentials. May be left out to keep
-    /// the ones already stored for the same provider.
+    // leave this out to keep the ones already stored for the same provider
     #[serde(default)]
     pub dns_credentials: Option<DnsCredentials>,
 }
 
-/// Fails when `port` (named `what` in the error) is in [`RESERVED_PORTS`].
 fn ensure_unreserved(what: &str, port: u16) -> Result<()> {
     ensure!(
         !RESERVED_PORTS.contains(&port),
@@ -142,14 +105,6 @@ impl Record for AccessConfig {
 }
 
 impl AccessConfig {
-    /// Validate and normalize a request, including its DNS credentials,
-    /// which are not part of the result. `default_upstream` is used when the
-    /// request does not name the dashboard's address.
-    ///
-    /// # Errors
-    /// Fails when the hostname does not match the mode or is not a valid
-    /// name or address, or the DNS settings do not match the challenge and
-    /// provider.
     pub fn from_request(request: &AccessRequest, default_upstream: &str) -> Result<Self> {
         let hostname = match request.mode {
             AccessMode::Domain => validate_dns_name(&request.hostname)?,
@@ -194,9 +149,9 @@ impl AccessConfig {
         if let Some(port) = request.port {
             ensure_unreserved("port", port)?;
         }
-        // Caddy (or the setup) listens there, not the dashboard.
+        // Caddy (or the setup) listens there, not the dashboard
         ensure_unreserved("dashboard_upstream port", upstream_port)?;
-        // Caddy must not proxy the dashboard's site to itself.
+        // Caddy must not proxy the dashboard's site to itself
         let port = request.port.unwrap_or(HTTPS_PORT);
         ensure!(
             upstream_port != port,
@@ -214,17 +169,13 @@ impl AccessConfig {
         })
     }
 
-    /// The stored configuration. A mode this build does not know (written by
-    /// a newer build) reads as no configuration, so passkeys are off and app
-    /// URLs are not built; the file is left as it is until `access.set`
-    /// replaces it.
-    ///
-    /// # Errors
-    /// Fails when the file exists but cannot be read.
     pub fn load(path: &Path) -> Result<Option<Self>> {
         let Some(value) = store::read_value(path)? else {
             return Ok(None);
         };
+        // a mode from a newer build reads as no config (so passkeys are off and
+        // app URLs aren't built). the file stays as-is until `access.set`
+        // replaces it
         if let Some(mode) = value.get("mode")
             && AccessMode::deserialize(mode).is_err()
         {
@@ -239,13 +190,10 @@ impl AccessConfig {
             .with_context(|| format!("failed to parse `{}`", path.display()))
     }
 
-    /// # Errors
-    /// Fails when the file cannot be written.
     pub fn save(&mut self, path: &Path) -> Result<()> {
         store::write(path, self)
     }
 
-    /// The hostname as it appears in a URL: IPv6 addresses in brackets.
     #[must_use]
     pub fn url_host(&self) -> String {
         match self.hostname.parse::<IpAddr>() {
@@ -254,22 +202,12 @@ impl AccessConfig {
         }
     }
 
-    /// `https://<host>[:port]`.
-    ///
-    /// # Errors
-    /// Fails only for a hostname that is not a valid URL host.
     pub fn origin(&self) -> Result<Url> {
         let port = self.port.map_or_default(|port| format!(":{port}"));
         Url::parse(&format!("https://{}{port}", self.url_host()))
             .context("invalid dashboard origin")
     }
 
-    /// The dashboard's origin as browsers send it: `https://<host>[:port]`,
-    /// IPv6 addresses bracketed, no trailing slash. This is the dashboard's
-    /// `ORIGIN` and the URL the OOBE sends people to.
-    ///
-    /// # Errors
-    /// Fails only for a hostname that is not a valid URL host.
     pub fn origin_string(&self) -> Result<String> {
         Ok(self.origin()?.origin().ascii_serialization())
     }
@@ -279,11 +217,6 @@ impl AccessConfig {
         self.mode == AccessMode::Domain
     }
 
-    /// The WebAuthn relying party for this configuration, or `None` in IP
-    /// mode.
-    ///
-    /// # Errors
-    /// Fails when webauthn-rs rejects the RP ID or origin.
     pub fn webauthn(&self) -> Result<Option<Webauthn>> {
         if !self.passkeys_available() {
             return Ok(None);
@@ -297,13 +230,6 @@ impl AccessConfig {
         Ok(Some(webauthn))
     }
 
-    /// The dashboard's Caddy site for this configuration, serving the
-    /// launcher's public page from `public_root` when given. `dns` holds the
-    /// credentials for `dns-01`; only the keys and settings are used, secrets
-    /// become environment placeholders.
-    ///
-    /// # Errors
-    /// Fails when `dns-01` is configured without credentials.
     #[cfg(feature = "reverse-proxy")]
     pub fn dashboard_site(
         &self,
@@ -316,6 +242,8 @@ impl AccessConfig {
             AccessMode::Domain => DashboardSite {
                 address: format!("{}{port}", self.hostname),
                 tls: match (self.challenge, self.dns_provider) {
+                    // only the keys and settings get used here, secrets turn
+                    // into env placeholders
                     (AcmeChallenge::Dns01, Some(provider)) => DashboardTls::Dns {
                         provider: provider.name(),
                         fields: dns::caddy_fields(
@@ -338,15 +266,13 @@ impl AccessConfig {
     }
 }
 
-/// Whether `name` is a Tailscale `MagicDNS` name, whose certificate Caddy
-/// gets from tailscaled (Caddy treats every `*.ts.net` name this way).
+// Caddy gets the cert for every `*.ts.net` name from tailscaled
 fn is_tailnet_name(name: &str) -> bool {
     name.ends_with(".ts.net")
 }
 
-/// The dashboard's upstream as `host:port`: an IPv4 address, a bracketed
-/// IPv6 address or a DNS name, and a decimal port. No scheme or path, so the
-/// port checked against [`RESERVED_PORTS`] is the one Caddy dials.
+// no scheme or path allowed, so the port we check against `RESERVED_PORTS` is
+// the one Caddy actually dials
 fn parse_upstream(upstream: &str) -> Result<(String, u16)> {
     let upstream = upstream.trim();
     let parsed = upstream.rsplit_once(':').and_then(|(host, port)| {
@@ -366,8 +292,6 @@ fn parse_upstream(upstream: &str) -> Result<(String, u16)> {
     Ok((upstream.to_owned(), port))
 }
 
-/// Normalize and validate a DNS name: lowercase, no trailing dot, LDH labels,
-/// and not an IP address (which belongs in IP mode).
 fn validate_dns_name(name: &str) -> Result<String> {
     let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
     ensure!(
@@ -378,12 +302,10 @@ fn validate_dns_name(name: &str) -> Result<String> {
     Ok(name)
 }
 
-/// Whether `name` is a DNS name of LDH labels (no trailing dot).
 pub(crate) fn is_dns_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 253 && name.split('.').all(is_dns_label)
 }
 
-/// Whether `label` is one DNS label: letters, digits and inner hyphens.
 pub(crate) fn is_dns_label(label: &str) -> bool {
     !label.is_empty()
         && label.len() <= 63
@@ -474,7 +396,6 @@ mod tests {
             .unwrap_err();
             assert!(error.to_string().contains("reserved"), "{port}: {error}");
         }
-        // The dashboard's port is the one it listens on, wherever that is.
         let mut moved = request(AccessMode::Domain, "server.example.com", Some(8443));
         moved.dashboard_upstream = Some("127.0.0.1:8443".into());
         let error = AccessConfig::from_request(&moved, DEFAULT_DASHBOARD_UPSTREAM).unwrap_err();
@@ -487,7 +408,6 @@ mod tests {
         assert!(error.to_string().contains("reserved"), "{error}");
         moved.dashboard_upstream = None;
         AccessConfig::from_request(&moved, DEFAULT_DASHBOARD_UPSTREAM).unwrap();
-        // Nor may the dashboard listen where Caddy or the setup does.
         for port in [0, 80, 2019, SETUP_PORT, SETUP_UPSTREAM_PORT] {
             moved.dashboard_upstream = Some(format!("127.0.0.1:{port}"));
             let error = AccessConfig::from_request(&moved, DEFAULT_DASHBOARD_UPSTREAM).unwrap_err();
@@ -499,7 +419,7 @@ mod tests {
             );
         }
         moved.dashboard_upstream = None;
-        // With the port omitted the site is on 443.
+        // with no port the site is on 443
         let mut default_port = request(AccessMode::Domain, "server.example.com", None);
         default_port.dashboard_upstream = Some("127.0.0.1:443".into());
         let error =
@@ -609,19 +529,14 @@ mod tests {
     #[test]
     fn dns_01_is_validated() {
         for body in [
-            // No provider.
             serde_json::json!({"mode": "domain", "hostname": "a.example.com", "challenge": "dns-01"}),
-            // IP mode has no ACME.
             serde_json::json!({"mode": "ip", "hostname": "192.0.2.1", "challenge": "dns-01", "dns_provider": "desec"}),
-            // Credentials for the wrong provider.
             serde_json::json!({"mode": "domain", "hostname": "a.example.com", "challenge": "dns-01",
                 "dns_provider": "desec", "dns_credentials": {"api_token": "x"}}),
-            // No credentials at all, or an oversized secret.
             serde_json::json!({"mode": "domain", "hostname": "a.example.com", "challenge": "dns-01",
                 "dns_provider": "cloudflare", "dns_credentials": {}}),
             serde_json::json!({"mode": "domain", "hostname": "a.example.com", "challenge": "dns-01",
                 "dns_provider": "cloudflare", "dns_credentials": {"api_token": "x".repeat(5000)}}),
-            // DNS settings without dns-01.
             serde_json::json!({"mode": "domain", "hostname": "a.example.com", "dns_provider": "desec"}),
             serde_json::json!({"mode": "domain", "hostname": "a.example.com",
                 "dns_credentials": {"api_token": "x"}}),

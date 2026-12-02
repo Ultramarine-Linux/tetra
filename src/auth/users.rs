@@ -1,11 +1,3 @@
-//! Per-user credential records, one file per UID under
-//! `/var/lib/tetra/auth/users/<uid>.json`.
-//!
-//! A record also stores the username it was created for. If the account is
-//! deleted and its UID reused, the names no longer match and the old record
-//! is ignored (and replaced on the next write), so a new account never
-//! inherits someone else's second factor or passkeys.
-
 use std::{ffi::OsStr, sync::Arc};
 
 use webauthn_rs::prelude::{Passkey, Uuid};
@@ -23,10 +15,8 @@ pub struct UserRecord {
     header: Header,
     pub uid: u32,
     pub username: String,
-    /// Bumped to invalidate every existing session of this user.
     #[serde(default)]
     pub session_epoch: u64,
-    /// Stable WebAuthn user handle, assigned on first passkey registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webauthn_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,10 +25,8 @@ pub struct UserRecord {
     pub recovery_codes: Vec<RecoveryCode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passkeys: Vec<PasskeyRecord>,
-    /// Consecutive wrong second-factor codes, across logins.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub second_factor_failures: u32,
-    /// No second-factor code is checked before this time.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub second_factor_retry_at: i64,
     #[serde(flatten)]
@@ -76,7 +64,6 @@ impl UserRecord {
         }
     }
 
-    /// Unused recovery codes left.
     #[must_use]
     pub fn recovery_codes_left(&self) -> usize {
         self.recovery_codes
@@ -88,10 +75,8 @@ impl UserRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TotpRecord {
-    /// The shared secret, encrypted with the store key.
     pub secret: Sealed,
     pub enrolled_at: i64,
-    /// Last accepted time step; a code is never accepted twice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_step: Option<u64>,
     #[serde(flatten)]
@@ -100,7 +85,6 @@ pub struct TotpRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecoveryCode {
-    /// SHA-256 of the normalized code.
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_at: Option<i64>,
@@ -110,24 +94,19 @@ pub struct RecoveryCode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PasskeyRecord {
-    /// Base64url credential ID.
     pub id: String,
     pub name: String,
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<i64>,
-    /// Public key and signature counter. Not secret.
     pub passkey: Passkey,
     #[serde(flatten)]
     pub extra: Extra,
 }
 
-/// The `users/` directory.
 #[derive(Debug, Clone)]
 pub struct UserStore {
     dir: PathBuf,
-    /// Records last read, by UID: every request of a user session checks
-    /// its record's `session_epoch`.
     cache: Cached<Option<Arc<UserRecord>>, u32>,
 }
 
@@ -144,13 +123,6 @@ impl UserStore {
         self.dir.join(format!("{uid}.json"))
     }
 
-    /// The record for `uid`, if one exists and was created for `username`.
-    ///
-    /// # Errors
-    /// Fails when the record exists but cannot be read, or belongs to another
-    /// name and holds a TOTP secret: that is a renamed account (`usermod -l`)
-    /// as often as a reused UID, and ignoring its second factor would fail
-    /// open. `tetra auth reset-2fa` clears it.
     pub fn get(&self, uid: u32, username: &str) -> Result<Option<Arc<UserRecord>>> {
         let cached = self.cache.get(uid, &self.path(uid), || {
             self.read_uid(uid).map(|record| record.map(Arc::new))
@@ -158,6 +130,10 @@ impl UserStore {
         let Some(record) = cached.as_ref() else {
             return Ok(None);
         };
+        // the username check means a reused UID never inherits someone else's second
+        // factor or passkeys. a mismatch with a TOTP secret is refused instead of
+        // ignored bc a rename (`usermod -l`) is as likely as a reused UID, and
+        // skipping its 2fa would fail open
         if record.username == username {
             return Ok(Some(Arc::clone(record)));
         }
@@ -170,36 +146,25 @@ impl UserStore {
         Ok(None)
     }
 
-    /// The session epoch of `uid`'s record for `username`, 0 without one.
-    ///
-    /// # Errors
-    /// Fails as [`Self::get`] does.
     pub fn session_epoch(&self, uid: u32, username: &str) -> Result<u64> {
         Ok(self
             .get(uid, username)?
             .map_or(0, |record| record.session_epoch))
     }
 
-    /// The stored record for `uid`, whoever it was created for.
     fn read_uid(&self, uid: u32) -> Result<Option<UserRecord>> {
         Ok(store::read::<UserRecord>(&self.path(uid))?.filter(|record| record.uid == uid))
     }
 
-    /// Read-modify-write the record for `uid` under the store lock, starting
-    /// from an empty record when there is none (or it belonged to a previous
-    /// owner of the UID). The record is written only when `change` succeeds.
-    ///
-    /// # Errors
-    /// Fails when `change` fails or the record cannot be read or written.
     pub fn update<R, F>(&self, uid: u32, username: &str, change: F) -> Result<R>
     where
         F: FnOnce(&mut UserRecord) -> Result<R>,
     {
         let _lock = StoreLock::acquire(&self.dir)?;
-        // A previous owner's record is discarded here (not refused as in
-        // `get`), so `reset-2fa` can recover a renamed account.
         let mut record = self
             .read_uid(uid)?
+            // a previous owner's record gets dropped here instead of refused like in
+            // `get`, so `reset-2fa` can recover a renamed account
             .filter(|record| record.username == username)
             .unwrap_or_else(|| UserRecord::new(uid, username));
         let result = change(&mut record)?;
@@ -208,10 +173,6 @@ impl UserStore {
         Ok(result)
     }
 
-    /// Every stored record. Unreadable files are logged and skipped.
-    ///
-    /// # Errors
-    /// Fails when the directory exists but cannot be listed.
     pub fn all(&self) -> Result<Vec<UserRecord>> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -254,7 +215,6 @@ mod tests {
             .unwrap();
         assert_eq!(users.get(1000, "alice").unwrap().unwrap().session_epoch, 3);
 
-        // alice was deleted and bob got her UID.
         assert!(users.get(1000, "bob").unwrap().is_none());
         let epoch = users
             .update(1000, "bob", |record| Ok(record.session_epoch))
@@ -278,9 +238,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        // `usermod -l alice alice2`: refuse rather than skip the second factor.
         users.get(1000, "alice2").unwrap_err();
-        // Resetting (an update under the new name) starts a fresh record.
         users.update(1000, "alice2", |_| Ok(())).unwrap();
         assert!(users.get(1000, "alice2").unwrap().unwrap().totp.is_none());
     }
