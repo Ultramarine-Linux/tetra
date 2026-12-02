@@ -125,9 +125,9 @@ pub struct Entry {
 
 /// Who is looking at the launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Viewer {
-    pub username: String,
-    pub groups: Vec<String>,
+pub struct Viewer<'a> {
+    pub username: &'a str,
+    pub groups: &'a [String],
     pub admin: bool,
 }
 
@@ -294,7 +294,7 @@ fn is_path_segment(segment: &str) -> bool {
 impl Entry {
     /// The one visibility rule behind `list`, `get` and `can_access`.
     #[must_use]
-    fn visible_to(&self, viewer: &Viewer) -> bool {
+    fn visible_to(&self, viewer: &Viewer<'_>) -> bool {
         if viewer.admin {
             return true;
         }
@@ -307,7 +307,7 @@ impl Entry {
             Visibility::Everyone => true,
             Visibility::Admins => false,
             Visibility::Members { users, groups } => {
-                users.contains(&viewer.username)
+                users.iter().any(|user| user == viewer.username)
                     || groups.iter().any(|group| viewer.groups.contains(group))
             }
         }
@@ -486,7 +486,7 @@ impl LauncherStore {
     ///
     /// # Errors
     /// Fails when the file exists but cannot be read.
-    pub fn visible(&self, viewer: &Viewer) -> Result<Vec<Entry>> {
+    pub fn visible(&self, viewer: &Viewer<'_>) -> Result<Vec<Entry>> {
         Ok(self
             .entries()?
             .iter()
@@ -500,7 +500,7 @@ impl LauncherStore {
     ///
     /// # Errors
     /// Fails when the file exists but cannot be read.
-    pub fn get(&self, id: &str, viewer: &Viewer) -> Result<Option<Entry>> {
+    pub fn get(&self, id: &str, viewer: &Viewer<'_>) -> Result<Option<Entry>> {
         Ok(self
             .entries()?
             .iter()
@@ -670,10 +670,14 @@ mod tests {
     use crate::auth::access::{AccessRequest, DEFAULT_DASHBOARD_UPSTREAM};
     use serde_json::json;
 
-    fn viewer(username: &str, groups: &[&str], admin: bool) -> Viewer {
+    fn viewer(username: &'static str, groups: &[&str], admin: bool) -> Viewer<'static> {
         Viewer {
-            username: username.into(),
-            groups: groups.iter().map(|group| (*group).to_owned()).collect(),
+            username,
+            groups: groups
+                .iter()
+                .map(|group| (*group).to_owned())
+                .collect::<Vec<_>>()
+                .leak(),
             admin,
         }
     }

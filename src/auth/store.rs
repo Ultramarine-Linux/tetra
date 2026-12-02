@@ -147,14 +147,36 @@ pub fn read<T: Record>(path: &Path) -> Result<Option<T>> {
     };
     let record: T = serde_json::from_slice(&bytes)
         .with_context(|| format!("failed to parse `{}`", path.display()))?;
-    let header = record.header();
+    ensure_readable(path, *record.header())?;
+    Ok(Some(record))
+}
+
+/// Read `path` as JSON with a readable [`Header`], for records that must
+/// look at the value before choosing how to parse it. `None` when it does
+/// not exist.
+///
+/// # Errors
+/// Fails as [`read`] does.
+pub fn read_value(path: &Path) -> Result<Option<Value>> {
+    let Some(bytes) = read_optional(path)? else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("failed to parse `{}`", path.display()))?;
+    let header = Header::deserialize(&value)
+        .with_context(|| format!("failed to parse `{}`", path.display()))?;
+    ensure_readable(path, header)?;
+    Ok(Some(value))
+}
+
+fn ensure_readable(path: &Path, header: Header) -> Result<()> {
     ensure!(
         header.compat <= SCHEMA,
         "`{}` needs schema {} or newer, this Tetra reads schema {SCHEMA}",
         path.display(),
         header.compat
     );
-    Ok(Some(record))
+    Ok(())
 }
 
 /// Read `path`, or `None` when it does not exist.
@@ -387,7 +409,7 @@ impl<T: ?Sized, K: Ord> Cached<T, K> {
     }
 
     /// Forget `key`'s value, after writing its file.
-    fn invalidate(&self, key: &K) {
+    pub(crate) fn invalidate(&self, key: &K) {
         let mut state = self.lock();
         state.generation = state.generation.wrapping_add(1);
         state.entries.remove(key);

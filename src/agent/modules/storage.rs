@@ -50,13 +50,20 @@ actions!(Action [payload user action] => {
     })),
     Status {
         path: PathBuf,
+        /// Also run [`discover_zfs`], which the `zfs` action does alone.
+        #[serde(default)]
+        zfs: bool,
     } => {
         let result = HostCommand::new("df")
             .args(["-h", positional("path", &payload.path.to_string_lossy())?])
             .for_action(&INFO, action, user)
             .run()?
             .into_json();
-        Ok(json!({ "result": result, "zfs": discover_zfs() }))
+        let mut response = json!({ "result": result });
+        if payload.zfs {
+            response["zfs"] = discover_zfs();
+        }
+        Ok(response)
     },
     Zfs => Ok(discover_zfs()),
     Mount {
@@ -297,13 +304,20 @@ fn validate_fstab_entry(entry: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::modules::Act;
+    use crate::agent::modules::{Act, Mod};
 
     #[test]
     fn absent_zfs_is_reported_without_failing() {
         let discovery = discover_zfs();
         assert!(discovery["pools"].is_array());
         assert!(discovery["datasets"].is_array());
+    }
+
+    #[test]
+    fn status_discovers_zfs_only_when_asked() {
+        let status = |payload| StorageModule.handle("status", payload, None).unwrap();
+        assert!(status(json!({ "path": "/" })).get("zfs").is_none());
+        assert!(status(json!({ "path": "/", "zfs": true }))["zfs"]["pools"].is_array());
     }
 
     #[test]

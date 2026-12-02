@@ -60,6 +60,15 @@ pub struct Account {
     pub shadow: ShadowState,
 }
 
+/// An `/etc/passwd` entry: enough to rule an account out before resolving
+/// its groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalAccount {
+    pub uid: u32,
+    pub name: String,
+    pub shell: String,
+}
+
 /// Source of host accounts. [`SystemAccounts`] in production.
 pub trait AccountSource: Send + Sync {
     /// # Errors
@@ -68,12 +77,12 @@ pub trait AccountSource: Send + Sync {
     /// # Errors
     /// Fails when the account database cannot be read.
     fn by_uid(&self, uid: u32) -> Result<Option<Account>>;
-    /// Every local account name, used to look for an eligible administrator
+    /// Every local account, used to look for an eligible administrator
     /// before setup completes.
     ///
     /// # Errors
     /// Fails when the account database cannot be read.
-    fn names(&self) -> Result<Vec<String>>;
+    fn local_accounts(&self) -> Result<Vec<LocalAccount>>;
 }
 
 /// Accounts from NSS, with shadow state read from `/etc/shadow`.
@@ -181,6 +190,25 @@ fn parse_shadow(text: &str) -> ShadowTable {
     table
 }
 
+/// Entries of `/etc/passwd`. Lines without a name or numeric UID are
+/// skipped, NSS would not resolve them either.
+fn parse_passwd(text: &str) -> Vec<LocalAccount> {
+    text.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split(':').collect();
+            let name = *fields.first()?;
+            if name.is_empty() || name.starts_with('#') {
+                return None;
+            }
+            Some(LocalAccount {
+                uid: fields.get(2)?.parse().ok()?,
+                name: name.to_owned(),
+                shell: fields.get(6).copied().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
 impl AccountSource for SystemAccounts {
     fn by_name(&self, name: &str) -> Result<Option<Account>> {
         if name.is_empty() || name.contains('\0') {
@@ -197,15 +225,10 @@ impl AccountSource for SystemAccounts {
             .transpose()
     }
 
-    fn names(&self) -> Result<Vec<String>> {
+    fn local_accounts(&self) -> Result<Vec<LocalAccount>> {
         let text = fs::read_to_string(&self.passwd)
             .with_context(|| format!("failed to read `{}`", self.passwd.display()))?;
-        Ok(text
-            .lines()
-            .filter_map(|line| line.split(':').next())
-            .filter(|name| !name.is_empty() && !name.starts_with('#'))
-            .map(str::to_owned)
-            .collect())
+        Ok(parse_passwd(&text))
     }
 }
 
@@ -253,22 +276,35 @@ impl LoginPolicy {
     /// # Errors
     /// Returns the first rule the account fails.
     pub fn check(&self, account: &Account) -> Result<(), Ineligible> {
-        if self.excluded.iter().any(|name| name == &account.name) {
-            return Err(Ineligible::Excluded);
-        }
-        if account.uid < self.uid_min {
-            return Err(Ineligible::SystemAccount);
-        }
-        let shell = account.shell.as_str();
-        let no_login = shell.ends_with("/nologin") || shell.ends_with("/false");
-        if no_login || !self.shells.iter().any(|valid| valid == shell) {
-            return Err(Ineligible::NoLoginShell);
-        }
+        self.check_identity(&account.name, account.uid, &account.shell)?;
         match account.shadow {
             ShadowState::Locked => Err(Ineligible::Locked),
             ShadowState::Expired => Err(Ineligible::Expired),
             ShadowState::Active | ShadowState::Missing => Ok(()),
         }
+    }
+
+    /// The rules [`Self::check`] applies before shadow state, which need
+    /// neither groups nor `/etc/shadow`.
+    ///
+    /// # Errors
+    /// Returns the first rule the account fails.
+    pub fn check_local(&self, account: &LocalAccount) -> Result<(), Ineligible> {
+        self.check_identity(&account.name, account.uid, &account.shell)
+    }
+
+    fn check_identity(&self, name: &str, uid: u32, shell: &str) -> Result<(), Ineligible> {
+        if self.excluded.iter().any(|excluded| excluded == name) {
+            return Err(Ineligible::Excluded);
+        }
+        if uid < self.uid_min {
+            return Err(Ineligible::SystemAccount);
+        }
+        let no_login = shell.ends_with("/nologin") || shell.ends_with("/false");
+        if no_login || !self.shells.iter().any(|valid| valid == shell) {
+            return Err(Ineligible::NoLoginShell);
+        }
+        Ok(())
     }
 }
 
@@ -380,6 +416,36 @@ mod tests {
 
         let missing = LoginPolicy::load(&dir.path().join("x"), &dir.path().join("y"), vec![]);
         assert_eq!(missing.unwrap().uid_min, DEFAULT_UID_MIN);
+    }
+
+    #[test]
+    fn reads_passwd_entries() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\n\
+                      # comment\n\
+                      alice:x:1000:1000::/home/alice:/usr/bin/zsh\n\
+                      short:x:1001\n\
+                      broken:x:nope:0::/:/bin/sh\n\
+                      \n";
+        assert_eq!(
+            parse_passwd(passwd),
+            [
+                LocalAccount {
+                    uid: 0,
+                    name: "root".into(),
+                    shell: "/bin/bash".into(),
+                },
+                LocalAccount {
+                    uid: 1000,
+                    name: "alice".into(),
+                    shell: "/usr/bin/zsh".into(),
+                },
+                LocalAccount {
+                    uid: 1001,
+                    name: "short".into(),
+                    shell: String::new(),
+                },
+            ]
+        );
     }
 
     #[test]

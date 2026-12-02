@@ -74,7 +74,6 @@ use crate::types::{
 };
 use crate::{actions, module_impl};
 
-use super::ServicesModule;
 use install::{finish_install, validate_app_name};
 use secrets::{redact_secrets, secrets};
 
@@ -169,6 +168,41 @@ struct AppBundle {
     files: Tree,
 }
 
+/// The `list` response.
+#[derive(Debug, Default, Serialize)]
+struct AppList {
+    apps: Vec<AppSummary>,
+    /// Directories under a data root whose `app.json` cannot be read,
+    /// reported by name rather than failing the whole listing: corrupted
+    /// bundles or stray unmanaged directories, which the dashboard surfaces.
+    invalid: Vec<String>,
+    roots: Vec<AppRoot>,
+    /// The single root, when one scope was listed, as before `roots`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files_base_dir: Option<PathBuf>,
+}
+
+/// One installed app in the `list` response.
+#[derive(Debug, Serialize)]
+struct AppSummary {
+    name: String,
+    recipe_id: String,
+    recipe_version: String,
+    scope: AppScope,
+    units: Vec<String>,
+    services: Vec<String>,
+    created_at: u64,
+    updated_at: u64,
+    bundle_dir: PathBuf,
+}
+
+/// A data root the `list` response read.
+#[derive(Debug, Serialize)]
+struct AppRoot {
+    scope: AppScope,
+    files_base_dir: PathBuf,
+}
+
 /// Whether [`finish_install`] installs a new app or replaces an installed
 /// one's render.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,30 +232,22 @@ struct Systemd<'a> {
 
 actions!(Action [payload user] => {
     List: AppListRequest => {
-        let mut apps = Vec::new();
-        // Directories under the data root whose `app.json` cannot be read are
-        // reported by name rather than failing the whole listing — they are
-        // either corrupted bundles or stray unmanaged directories, both of
-        // which the dashboard should surface.
-        let mut invalid = Vec::new();
-        let mut roots = Vec::new();
+        let mut list = AppList::default();
         for &scope in payload.scope.scopes() {
             let dirs = AppDirs::resolve(&QuadletLocation {
                 scope,
                 base_dir: payload.base_dir.clone(),
                 files_base_dir: payload.files_base_dir.clone(),
             })?;
-            dirs.list(&mut apps, &mut invalid)?;
-            roots.push(json!({ "scope": scope, "files_base_dir": dirs.files_root() }));
+            dirs.list(&mut list.apps, &mut list.invalid)?;
+            list.roots.push(AppRoot { scope, files_base_dir: dirs.files_root().to_owned() });
         }
-        apps.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
-        invalid.sort();
-        let mut response = json!({ "apps": apps, "invalid": invalid, "roots": roots });
-        // One scope: keep the single root at the top level, as before.
-        if let [root] = roots.as_slice() {
-            response["files_base_dir"] = root["files_base_dir"].clone();
+        list.apps.sort_by(|left, right| left.name.cmp(&right.name));
+        list.invalid.sort();
+        if let [root] = list.roots.as_slice() {
+            list.files_base_dir = Some(root.files_base_dir.clone());
         }
-        Ok(response)
+        Ok(serde_json::to_value(list)?)
     },
     Get: AppGetRequest => {
         let dirs = AppDirs::resolve(&payload.location)?;

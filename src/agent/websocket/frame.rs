@@ -65,7 +65,7 @@ impl TransportFrame {
                 let logged = LoggedCommand::of(&command);
                 match dispatch_with_keepalive(socket, queue, command).await? {
                     Ok(response) => {
-                        remote.record(logged, &response);
+                        remote.record(logged, &response).await;
                         Self::Response { response }.send(socket).await?;
                     }
                     Err(QueueError::Full) => {

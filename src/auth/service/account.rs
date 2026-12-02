@@ -147,7 +147,7 @@ impl AuthService {
         let record = self.record(uid, username)?;
         Ok(json!({
             "totp_enrolled": record.as_ref().is_some_and(|r| r.totp.is_some()),
-            "recovery_codes_left": record.as_ref().map_or(0, UserRecord::recovery_codes_left),
+            "recovery_codes_left": record.as_ref().map_or(0, |r| r.recovery_codes_left()),
             "passkeys": record.as_ref().map_or(0, |r| r.passkeys.len()),
             "passkeys_available": self.webauthn().is_ok(),
         }))
@@ -388,10 +388,10 @@ impl AuthService {
 
     pub(super) fn passkey_list(&self, caller: &Caller) -> ApiResult {
         let (uid, username) = caller.user()?;
-        let passkeys: Vec<Value> = self
-            .record(uid, username)?
-            .map_or_default(|record| record.passkeys)
+        let record = self.record(uid, username)?;
+        let passkeys: Vec<Value> = record
             .iter()
+            .flat_map(|record| &record.passkeys)
             .map(|stored| json!({ "id": stored.id, "name": stored.name, "created_at": stored.created_at, "last_used_at": stored.last_used_at }))
             .collect();
         Ok(json!({ "passkeys": passkeys }))

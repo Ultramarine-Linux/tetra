@@ -13,6 +13,7 @@ use webauthn_rs::prelude::Webauthn;
 use crate::{agent::queue::DispatchQueue, prelude::*};
 
 use super::{
+    access::AccessConfig,
     accounts::{AccountSource, LoginPolicy},
     audit::AuditLog,
     authz::{GrantStore, Principal},
@@ -26,6 +27,7 @@ use super::{
     sessions::{ClientKind, Session, SessionStore},
     setup::Setup,
     shell::ShellTicket,
+    store::Cached,
     throttle::AddressThrottle,
     users::UserStore,
 };
@@ -121,6 +123,8 @@ struct Inner {
     setup_promotion: tokio::sync::Mutex<()>,
     /// Held for a whole `access.set`, which reads what the previous one wrote.
     access_lock: Mutex<()>,
+    /// `access.json` as last read. Follows edits from the CLI too.
+    access: Cached<Option<Arc<AccessConfig>>>,
     audit: AuditLog,
     key: Mutex<Option<Arc<StoreKey>>>,
     webauthn: RwLock<Option<Arc<Webauthn>>>,

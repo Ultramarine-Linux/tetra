@@ -41,8 +41,10 @@ impl LoggedCommand {
 }
 
 impl Remote {
-    pub(super) fn record(&self, command: LoggedCommand, response: &AgentResponse) {
-        self.audit.record(&audit::Entry {
+    /// Append the action to the log on the blocking pool, waiting for it so
+    /// entries stay in command order and land before the response is sent.
+    pub(super) async fn record(&self, command: LoggedCommand, response: &AgentResponse) {
+        let entry = audit::Entry {
             at: unix_timestamp(),
             origin: Origin::Remote,
             client: None,
@@ -55,7 +57,11 @@ impl Remote {
             ok: response.ok,
             error: response.error.clone(),
             detail: None,
-        });
+        };
+        let audit = self.audit.clone();
+        if let Err(error) = tokio::task::spawn_blocking(move || audit.record(&entry)).await {
+            eprintln!("failed to write the action log: {error}");
+        }
     }
 }
 

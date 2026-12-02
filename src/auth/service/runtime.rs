@@ -24,6 +24,7 @@ use crate::auth::{
         AuthMethod, ClientKind, NewSession, Session, SessionError, SessionKind, SessionStore,
     },
     setup::Setup,
+    store::Cached,
     throttle::AddressThrottle,
     users::{UserRecord, UserStore},
 };
@@ -120,6 +121,7 @@ impl AuthService {
                 redeem_throttle: AddressThrottle::default(),
                 setup_promotion: tokio::sync::Mutex::new(()),
                 access_lock: Mutex::new(()),
+                access: Cached::new(),
                 audit: AuditLog::new(config.state_dir.join("audit")),
                 sessions,
                 accounts: backends.accounts,
@@ -382,8 +384,16 @@ impl AuthService {
         }
     }
 
-    pub(super) fn record(&self, uid: u32, username: &str) -> Result<Option<UserRecord>, ApiError> {
+    pub(super) fn record(
+        &self,
+        uid: u32,
+        username: &str,
+    ) -> Result<Option<Arc<UserRecord>>, ApiError> {
         Ok(self.inner.users.get(uid, username)?)
+    }
+
+    pub(super) fn session_epoch(&self, uid: u32, username: &str) -> Result<u64, ApiError> {
+        Ok(self.inner.users.session_epoch(uid, username)?)
     }
 
     pub(super) fn issue_user_session(
@@ -392,9 +402,7 @@ impl AuthService {
         account: &Account,
         method: AuthMethod,
     ) -> ApiResult {
-        let epoch = self
-            .record(account.uid, &account.name)?
-            .map_or(0, |record| record.session_epoch);
+        let epoch = self.session_epoch(account.uid, &account.name)?;
         let (token, session) = self.inner.sessions.issue(
             NewSession {
                 uid: Some(account.uid),
@@ -475,9 +483,7 @@ impl AuthService {
         let Some(account) = self.eligible_by_uid(uid, &username)? else {
             return Err(self.revoke_session(session));
         };
-        let epoch = self
-            .record(uid, &username)?
-            .map_or(0, |record| record.session_epoch);
+        let epoch = self.session_epoch(uid, &username)?;
         if session.epoch != epoch {
             return Err(self.revoke_session(session));
         }
@@ -525,8 +531,22 @@ impl AuthService {
             .ok_or_else(passkeys_unavailable)
     }
 
-    pub(super) fn access(&self) -> Option<AccessConfig> {
-        AccessConfig::load(&self.inner.config.access_path()).unwrap_or_else(|error| {
+    /// The stored access configuration.
+    ///
+    /// # Errors
+    /// Fails when `access.json` exists but cannot be read.
+    pub(super) fn access_config(&self) -> Result<Option<Arc<AccessConfig>>> {
+        let path = self.inner.config.access_path();
+        let cached = self.inner.access.get((), &path, || {
+            AccessConfig::load(&path).map(|config| config.map(Arc::new))
+        })?;
+        Ok(cached.as_ref().clone())
+    }
+
+    /// [`Self::access_config`] for callers that work without one: a
+    /// broken file is logged and reads as none.
+    pub(super) fn access(&self) -> Option<Arc<AccessConfig>> {
+        self.access_config().unwrap_or_else(|error| {
             eprintln!("ignoring the access configuration: {error:#}");
             None
         })

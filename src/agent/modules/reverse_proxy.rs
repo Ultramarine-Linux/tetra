@@ -83,6 +83,15 @@ struct SiteMetadata {
     tls: bool,
 }
 
+/// A managed site in the `list` response.
+#[derive(Debug, Serialize)]
+struct ListedSite {
+    filename: String,
+    path: PathBuf,
+    #[serde(flatten)]
+    site: SiteMetadata,
+}
+
 #[derive(Debug, Deserialize)]
 struct SiteRequest {
     #[serde(default = "default_config_dir")]
@@ -377,7 +386,7 @@ fn ensure_managed(path: &Path) -> Result<()> {
 /// touched. Metadata is recovered from the `# tetra:` comment line; files
 /// without a parseable header are silently ignored. Results are sorted by
 /// domain for stable dashboard output.
-fn list_sites(config_dir: &Path) -> Result<Vec<Value>> {
+fn list_sites(config_dir: &Path) -> Result<Vec<ListedSite>> {
     let mut sites = Vec::new();
     if !config_dir.exists() {
         return Ok(sites);
@@ -403,14 +412,19 @@ fn list_sites(config_dir: &Path) -> Result<Vec<Value>> {
             .find_map(|line| line.strip_prefix("# tetra: "))
             .and_then(|raw| serde_json::from_str::<SiteMetadata>(raw).ok());
         if let Some(site) = metadata {
-            sites.push(json!({
-                "filename": path.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
-                "path": path, "domain": site.domain, "upstream": site.upstream, "tls": site.tls,
-            }));
+            sites.push(ListedSite {
+                filename: path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                path,
+                site,
+            });
         }
     }
 
-    sites.sort_by(|left, right| left["domain"].as_str().cmp(&right["domain"].as_str()));
+    sites.sort_by(|left, right| left.site.domain.cmp(&right.site.domain));
     Ok(sites)
 }
 

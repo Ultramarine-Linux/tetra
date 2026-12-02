@@ -267,13 +267,17 @@ impl super::accounts::AccountSource for StaticAccounts {
             .cloned())
     }
 
-    fn names(&self) -> Result<Vec<String>> {
+    fn local_accounts(&self) -> Result<Vec<super::accounts::LocalAccount>> {
         Ok(self
             .0
             .lock()
             .unwrap()
             .iter()
-            .map(|a| a.name.clone())
+            .map(|a| super::accounts::LocalAccount {
+                uid: a.uid,
+                name: a.name.clone(),
+                shell: a.shell.clone(),
+            })
             .collect())
     }
 }

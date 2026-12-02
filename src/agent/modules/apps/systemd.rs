@@ -2,11 +2,11 @@
 
 use serde_json::json;
 
-use crate::agent::modules::Mod;
+use crate::agent::modules::services::{UnitVerb, daemon_reload, systemctl};
 use crate::prelude::*;
 use crate::types::AppScope;
 
-use super::{ServicesModule, Systemd};
+use super::Systemd;
 
 impl<'a> Systemd<'a> {
     /// `systemctl` of the scope's manager: the apps account's user manager
@@ -21,35 +21,24 @@ impl<'a> Systemd<'a> {
 
     /// `systemctl daemon-reload` so Quadlet picks up the new unit set.
     pub(super) fn daemon_reload(self) -> Result<Value> {
-        ServicesModule.handle(
-            "daemon_reload",
-            json!({ "scope": self.scope, "dry_run": self.dry_run }),
-            self.user,
-        )
+        Ok(daemon_reload(self.scope, self.dry_run, self.user)?.into_json())
     }
 
-    /// One single-service `systemctl` action (`start`/`stop`/`restart`/
-    /// `enable`/`disable`).
-    fn service_action(self, action: &str, service: &str) -> Result<Value> {
-        ServicesModule.handle(
-            action,
-            json!({
-                "service": service,
-                "scope": self.scope,
-                "dry_run": self.dry_run,
-            }),
-            self.user,
-        )
+    /// One `systemctl <verb>` over all of `services`.
+    fn units_action(self, verb: UnitVerb, services: &[&str]) -> Result<Value> {
+        Ok(systemctl(self.scope, verb, services, self.dry_run, self.user)?.into_json())
     }
 
     /// The create/update phase: reload, then start (or restart, on update)
-    /// each app service. No `enable`: systemd refuses it for generated
-    /// units ("Unit ... is transient or generated"); the generator applies
-    /// the unit's `[Install]` section on every reload instead.
-    pub(super) fn converge(self, services: &[String], service_action: &str) -> Result<Vec<Value>> {
+    /// the app's services in one `systemctl` call. No `enable`: systemd
+    /// refuses it for generated units ("Unit ... is transient or
+    /// generated"); the generator applies the unit's `[Install]` section on
+    /// every reload instead.
+    pub(super) fn converge(self, services: &[String], verb: UnitVerb) -> Result<Vec<Value>> {
         let mut ops = vec![self.daemon_reload()?];
-        for service in services {
-            ops.push(self.service_action(service_action, service)?);
+        if !services.is_empty() {
+            let services: Vec<&str> = services.iter().map(String::as_str).collect();
+            ops.push(self.units_action(verb, &services)?);
         }
         Ok(ops)
     }
@@ -62,9 +51,10 @@ impl<'a> Systemd<'a> {
         services
             .iter()
             .map(|service| {
-                self.service_action("stop", service).unwrap_or_else(|error| {
-                    json!({ "action": "stop", "service": service, "error": error.to_string() })
-                })
+                self.units_action(UnitVerb::Stop, &[service.as_str()])
+                    .unwrap_or_else(|error| {
+                        json!({ "action": "stop", "service": service, "error": error.to_string() })
+                    })
             })
             .collect()
     }

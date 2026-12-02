@@ -143,26 +143,10 @@ pub(crate) fn output_with_timeout(
     output_with_deadline(command, input, COMMAND_TIMEOUT)
 }
 
-fn kill_command_group(child: &mut std::process::Child) {
-    if let Ok(pid) = i32::try_from(child.id()) {
+fn kill_command_group(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
         let group = nix::unistd::Pid::from_raw(pid);
         nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).ok();
-    }
-    child.wait().ok();
-}
-
-fn wait_before(
-    child: &mut std::process::Child,
-    deadline: std::time::Instant,
-) -> io::Result<std::process::ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -199,7 +183,7 @@ fn output_with_deadline(
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .map_err(|error| match error {
                 mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut.into(),
-                mpsc::RecvTimeoutError::Disconnected => io::Error::other("pipe worker panicked"),
+                mpsc::RecvTimeoutError::Disconnected => io::Error::other("command worker panicked"),
             })?
     }
     let deadline = Instant::now()
@@ -238,8 +222,10 @@ fn output_with_deadline(
         }
         _ => None,
     };
+    let pid = child.id();
+    let waiter = background(move || child.wait());
     let result = (|| {
-        let status = wait_before(&mut child, deadline)?;
+        let status = receive(&waiter, deadline)?;
         // The deadline covers pipe completion too: descendants can retain
         // any of these descriptors after the direct child has exited.
         let stdout = receive(&stdout, deadline)?;
@@ -263,7 +249,9 @@ fn output_with_deadline(
         ))
     })();
     if result.is_err() {
-        kill_command_group(&mut child);
+        kill_command_group(pid);
+        // reaps the child, or returns at once if the waiter already did
+        waiter.recv().ok();
         // Do not join pipe workers: even a descendant that escaped the group
         // must not prevent the dispatch worker from returning.
     }

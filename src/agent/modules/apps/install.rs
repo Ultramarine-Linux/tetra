@@ -6,6 +6,7 @@ use crate::agent::apps_account::{AppsAccount, HostPaths, Owner};
 use crate::agent::host_command::Commands;
 use crate::agent::module_support::unix_now;
 use crate::agent::modules::app_scope::owner_name;
+use crate::agent::modules::services::UnitVerb;
 use crate::agent::selinux::apply_selinux;
 use crate::catalog::RenderedResource;
 use crate::prelude::*;
@@ -50,12 +51,12 @@ pub(super) fn finish_install(
     let selinux = apply_selinux(selinux, Some(bundle.dir()), dry_run)?;
     let services = manifest.services();
     let (account, systemd) = if converge {
-        let service_action = match mode {
-            InstallMode::Create => "start",
-            InstallMode::Update => "restart",
+        let verb = match mode {
+            InstallMode::Create => UnitVerb::Start,
+            InstallMode::Update => UnitVerb::Restart,
         };
         let account = prepare_account(scope, dry_run)?;
-        let systemd = Systemd::new(scope, dry_run, user).converge(&services, service_action)?;
+        let systemd = Systemd::new(scope, dry_run, user).converge(&services, verb)?;
         (account, systemd)
     } else {
         (Vec::new(), Vec::new())

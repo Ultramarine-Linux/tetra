@@ -15,7 +15,7 @@ use crate::prelude::*;
 use crate::types::{AppManifest, AppScope, QuadletLocation};
 
 use super::{
-    APP_MANIFEST, AppBundle, AppDirs, InstallOutcome, MANIFEST_VERSION, PRIVATE_MODE,
+    APP_MANIFEST, AppBundle, AppDirs, AppSummary, InstallOutcome, MANIFEST_VERSION, PRIVATE_MODE,
     validate_app_name,
 };
 
@@ -67,7 +67,7 @@ impl AppDirs {
 
     /// Add the apps installed here to `apps`, and the names of bundles that
     /// cannot be read to `invalid`.
-    pub(super) fn list(&self, apps: &mut Vec<Value>, invalid: &mut Vec<String>) -> Result<()> {
+    pub(super) fn list(&self, apps: &mut Vec<AppSummary>, invalid: &mut Vec<String>) -> Result<()> {
         for (name, kind) in self.files.read_dir(&self.files_root)?.unwrap_or_default() {
             let name = name.to_string_lossy().into_owned();
             if kind == Kind::Symlink {
@@ -83,7 +83,7 @@ impl AppDirs {
             };
             match bundle.manifest() {
                 Ok(manifest) if manifest.name == name && manifest.scope == self.scope => {
-                    apps.push(bundle.summary(&manifest));
+                    apps.push(bundle.summary(manifest));
                 }
                 Ok(_) | Err(_) => invalid.push(name),
             }
@@ -413,10 +413,9 @@ impl AppBundle {
         Ok(())
     }
 
-    /// One-line summary of the installed app for the `list` action. Built
-    /// from a borrow of the manifest; the manifest itself stays available
-    /// for `get`.
-    pub(super) fn summary(&self, manifest: &AppManifest) -> Value {
+    /// One-line summary of the installed app for the `list` action.
+    pub(super) fn summary(&self, manifest: AppManifest) -> AppSummary {
+        let services = manifest.services();
         let AppManifest {
             name,
             recipe_id,
@@ -427,12 +426,17 @@ impl AppBundle {
             updated_at,
             ..
         } = manifest;
-        json!({
-            "name": name, "recipe_id": recipe_id, "recipe_version": recipe_version, "scope": scope, "units": units,
-            "services": manifest.services(),
-            "created_at": created_at, "updated_at": updated_at,
-            "bundle_dir": self.dir,
-        })
+        AppSummary {
+            name,
+            recipe_id,
+            recipe_version,
+            scope,
+            units,
+            services,
+            created_at,
+            updated_at,
+            bundle_dir: self.dir.clone(),
+        }
     }
 }
 

@@ -6,7 +6,7 @@
 //! is ignored (and replaced on the next write), so a new account never
 //! inherits someone else's second factor or passkeys.
 
-use std::ffi::OsStr;
+use std::{ffi::OsStr, sync::Arc};
 
 use webauthn_rs::prelude::{Passkey, Uuid};
 
@@ -128,7 +128,7 @@ pub struct UserStore {
     dir: PathBuf,
     /// Records last read, by UID: every request of a user session checks
     /// its record's `session_epoch`.
-    cache: Cached<Option<UserRecord>, u32>,
+    cache: Cached<Option<Arc<UserRecord>>, u32>,
 }
 
 impl UserStore {
@@ -151,15 +151,15 @@ impl UserStore {
     /// name and holds a TOTP secret: that is a renamed account (`usermod -l`)
     /// as often as a reused UID, and ignoring its second factor would fail
     /// open. `tetra auth reset-2fa` clears it.
-    pub fn get(&self, uid: u32, username: &str) -> Result<Option<UserRecord>> {
-        let cached = self
-            .cache
-            .get(uid, &self.path(uid), || self.read_uid(uid))?;
+    pub fn get(&self, uid: u32, username: &str) -> Result<Option<Arc<UserRecord>>> {
+        let cached = self.cache.get(uid, &self.path(uid), || {
+            self.read_uid(uid).map(|record| record.map(Arc::new))
+        })?;
         let Some(record) = cached.as_ref() else {
             return Ok(None);
         };
         if record.username == username {
-            return Ok(Some(record.clone()));
+            return Ok(Some(Arc::clone(record)));
         }
         ensure!(
             record.totp.is_none(),
@@ -168,6 +168,16 @@ impl UserStore {
             record.username
         );
         Ok(None)
+    }
+
+    /// The session epoch of `uid`'s record for `username`, 0 without one.
+    ///
+    /// # Errors
+    /// Fails as [`Self::get`] does.
+    pub fn session_epoch(&self, uid: u32, username: &str) -> Result<u64> {
+        Ok(self
+            .get(uid, username)?
+            .map_or(0, |record| record.session_epoch))
     }
 
     /// The stored record for `uid`, whoever it was created for.

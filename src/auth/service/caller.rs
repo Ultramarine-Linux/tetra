@@ -44,12 +44,12 @@ impl Caller {
     }
 
     /// The caller as a launcher viewer, after checking `launcher.action`.
-    pub(super) fn viewer(&self, action: &str) -> Result<Viewer, ApiError> {
+    pub(super) fn viewer(&self, action: &str) -> Result<Viewer<'_>, ApiError> {
         self.authorize("launcher", action)?;
         let (_, username) = self.user()?;
         Ok(Viewer {
-            username: username.to_owned(),
-            groups: self.groups.clone(),
+            username,
+            groups: &self.groups,
             admin: self.is_admin(),
         })
     }

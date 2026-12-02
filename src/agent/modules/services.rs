@@ -14,7 +14,7 @@
 
 use crate::agent::apps_account::{APPS_USER, AppsAccount};
 use crate::agent::dispatcher::RunAs;
-use crate::agent::host_command::HostCommand;
+use crate::agent::host_command::{CommandResult, HostCommand};
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional};
 use crate::prelude::*;
 use crate::{actions, module_impl};
@@ -23,6 +23,16 @@ use crate::types::{
     DaemonReloadRequest, ServiceListRequest, ServiceLogsRequest, ServiceRequest, ServiceScope,
     ServiceStatus,
 };
+
+/// A `systemctl` verb that acts on named units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitVerb {
+    Start,
+    Stop,
+    Restart,
+    Enable,
+    Disable,
+}
 
 /// Marker type for the services module. Stateless; all behavior lives in the
 /// [`Mod`](super::Mod) impl and the static [`INFO`] descriptor.
@@ -141,19 +151,13 @@ actions!(Action [payload user action] => {
             .into_json())
     },
     // `systemctl <verb> <service>` for the single-service mutations.
-    Start: ServiceRequest => unit_verb(action, &payload, user),
-    Stop: ServiceRequest => unit_verb(action, &payload, user),
-    Restart: ServiceRequest => unit_verb(action, &payload, user),
-    Enable: ServiceRequest => unit_verb(action, &payload, user),
-    Disable: ServiceRequest => unit_verb(action, &payload, user),
+    Start: ServiceRequest => unit_verb(UnitVerb::Start, &payload, user),
+    Stop: ServiceRequest => unit_verb(UnitVerb::Stop, &payload, user),
+    Restart: ServiceRequest => unit_verb(UnitVerb::Restart, &payload, user),
+    Enable: ServiceRequest => unit_verb(UnitVerb::Enable, &payload, user),
+    Disable: ServiceRequest => unit_verb(UnitVerb::Disable, &payload, user),
     DaemonReload: DaemonReloadRequest => {
-        let args = payload.scope.command_args(["daemon-reload"]);
-        Ok(HostCommand::new("systemctl")
-            .args(&args)
-            .for_action(&INFO, action, user)
-            .dry_run(payload.dry_run)
-            .run()?
-            .into_json())
+        Ok(daemon_reload(payload.scope, payload.dry_run, user)?.into_json())
     },
 });
 
@@ -163,17 +167,70 @@ fn as_apps(action: &str, user: Option<&str>) -> bool {
     INFO.effective_user(action, user) == Some(APPS_USER)
 }
 
-/// `systemctl <action> <service>`: these actions are named after the verb.
-fn unit_verb(action: &str, payload: &ServiceRequest, user: Option<&str>) -> Result<Value> {
-    let args = payload
-        .scope
-        .command_args([action, positional("service", &payload.service)?]);
-    Ok(HostCommand::new("systemctl")
+fn unit_verb(verb: UnitVerb, payload: &ServiceRequest, user: Option<&str>) -> Result<Value> {
+    let units = [payload.service.as_str()];
+    Ok(systemctl(payload.scope, verb, &units, payload.dry_run, user)?.into_json())
+}
+
+impl UnitVerb {
+    /// The `systemctl` verb, which is also the services action's name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+            Self::Enable => "enable",
+            Self::Disable => "disable",
+        }
+    }
+}
+
+/// `systemctl <verb> <units...>` in `scope`, as one command, or only
+/// planned when `dry_run` is set.
+///
+/// # Errors
+/// Fails when `units` is empty, a unit name would read as an option, or the
+/// command fails.
+pub fn systemctl(
+    scope: ServiceScope,
+    verb: UnitVerb,
+    units: &[&str],
+    dry_run: bool,
+    user: Option<&str>,
+) -> Result<CommandResult> {
+    ensure!(
+        !units.is_empty(),
+        "`systemctl {}` needs a unit",
+        verb.as_str()
+    );
+    let mut args = scope.command_args([verb.as_str()]);
+    for unit in units {
+        args.push(positional("service", unit)?);
+    }
+    HostCommand::new("systemctl")
         .args(&args)
-        .for_action(&INFO, action, user)
-        .dry_run(payload.dry_run)
-        .run()?
-        .into_json())
+        .for_action(&INFO, verb.as_str(), user)
+        .dry_run(dry_run)
+        .run()
+}
+
+/// `systemctl daemon-reload` in `scope`, or only planned when `dry_run` is
+/// set.
+///
+/// # Errors
+/// Fails when the command does.
+pub fn daemon_reload(
+    scope: ServiceScope,
+    dry_run: bool,
+    user: Option<&str>,
+) -> Result<CommandResult> {
+    let args = scope.command_args(["daemon-reload"]);
+    HostCommand::new("systemctl")
+        .args(&args)
+        .for_action(&INFO, "daemon_reload", user)
+        .dry_run(dry_run)
+        .run()
 }
 
 #[cfg(test)]
@@ -210,6 +267,24 @@ mod tests {
         assert_eq!(response["command"], "systemctl start sshd.service");
         assert_eq!(response["dry_run"], true);
         assert!(response["status"].is_null());
+    }
+
+    #[test]
+    fn systemctl_acts_on_all_units_in_one_command() {
+        let result = systemctl(
+            ServiceScope::Apps,
+            UnitVerb::Restart,
+            &["a.service", "b.service"],
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            result.command,
+            "systemctl --user -M ultramarine-apps@ restart a.service b.service"
+        );
+        systemctl(ServiceScope::System, UnitVerb::Stop, &[], true, None).unwrap_err();
+        systemctl(ServiceScope::System, UnitVerb::Stop, &["-a"], true, None).unwrap_err();
     }
 
     #[test]

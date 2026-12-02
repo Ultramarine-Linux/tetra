@@ -24,7 +24,7 @@ impl AuthService {
             .launcher
             .visible(&viewer)?
             .iter()
-            .map(|entry| entry.to_json(viewer.admin, access.as_ref()))
+            .map(|entry| entry.to_json(viewer.admin, access.as_deref()))
             .collect();
         Ok(json!({ "entries": entries }))
     }
@@ -38,7 +38,7 @@ impl AuthService {
             .launcher
             .get(&p.id, &viewer)?
             .ok_or_else(launcher_not_found)?;
-        Ok(json!({ "entry": entry.to_json(viewer.admin, self.access().as_ref()) }))
+        Ok(json!({ "entry": entry.to_json(viewer.admin, self.access().as_deref()) }))
     }
 
     pub(super) fn launcher_set(&self, caller: &Caller, p: LauncherSetParams) -> ApiResult {
@@ -47,16 +47,16 @@ impl AuthService {
         let entry = self
             .inner
             .launcher
-            .set(p.id.as_deref(), p.entry, access.as_ref())?
+            .set(p.id.as_deref(), p.entry, access.as_deref())?
             .map_err(launcher_change_error)?;
-        Ok(json!({ "entry": entry.to_json(true, access.as_ref()) }))
+        Ok(json!({ "entry": entry.to_json(true, access.as_deref()) }))
     }
 
     pub(super) fn launcher_remove(&self, caller: &Caller, p: &LauncherIdParams) -> ApiResult {
         caller.authorize("launcher", "remove")?;
         self.inner
             .launcher
-            .remove(&p.id, self.access().as_ref())?
+            .remove(&p.id, self.access().as_deref())?
             .map_err(launcher_change_error)?;
         Ok(json!({ "removed": p.id }))
     }
@@ -81,7 +81,7 @@ impl AuthService {
         caller.authorize("launcher", "public_set")?;
         self.inner
             .launcher
-            .set_public_page(p.enabled, self.access().as_ref())?;
+            .set_public_page(p.enabled, self.access().as_deref())?;
         self.launcher_public_json()
     }
 
@@ -91,17 +91,16 @@ impl AuthService {
     /// may not log in, unknown entries and hidden entries are all `false`.
     pub(super) fn launcher_can_access(&self, client: ClientKind, p: &CanAccessParams) -> ApiResult {
         require_client(client, ClientKind::Dashboard)?;
-        let viewer = match self.inner.accounts.by_uid(p.uid)? {
-            Some(account) if self.inner.policy.check(&account).is_ok() => Some(Viewer {
-                admin: account.is_admin(),
-                username: account.name,
-                groups: account.groups,
-            }),
-            _ => None,
-        };
-        let allowed = match viewer {
-            Some(viewer) => self.inner.launcher.get(&p.id, &viewer)?.is_some(),
-            None => false,
+        let allowed = match self.inner.accounts.by_uid(p.uid)? {
+            Some(account) if self.inner.policy.check(&account).is_ok() => {
+                let viewer = Viewer {
+                    admin: account.is_admin(),
+                    username: &account.name,
+                    groups: &account.groups,
+                };
+                self.inner.launcher.get(&p.id, &viewer)?.is_some()
+            }
+            _ => false,
         };
         Ok(json!({ "allowed": allowed }))
     }

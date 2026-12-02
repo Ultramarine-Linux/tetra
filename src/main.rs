@@ -333,8 +333,11 @@ async fn run_daemon(
         public_dir: cli.public_dir,
         ..AuthConfig::system(cli.state_dir)
     };
+    // awaited, so the sites are in place before the dispatcher serves `reverse_proxy`
     #[cfg(feature = "reverse-proxy")]
-    migrate_legacy_proxy_sites();
+    if let Err(error) = tokio::task::spawn_blocking(migrate_legacy_proxy_sites).await {
+        eprintln!("failed to move the reverse_proxy sites: {error}");
+    }
     let queue = DispatchQueue::spawn(config.dispatcher(), DEFAULT_QUEUE_CAPACITY);
     let auth = system_auth(config, cli.pam_service, queue.clone())?;
     // Off the serving path: it waits for systemctl.

@@ -207,8 +207,14 @@ pub async fn serve(listener: UnixListener, server: LocalServer, peers: PeerPolic
         let server = server.clone();
         let peers = peers.clone();
         async move {
-            // resolves account names, so off the accept loop
-            let client = cred.and_then(|cred| peers.classify(cred.uid()));
+            // getpwnam can block on NSS, so it goes to the blocking pool
+            let client = match cred {
+                Some(cred) => tokio::task::spawn_blocking(move || peers.classify(cred.uid()))
+                    .await
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
             server.handle(stream, client, peer).await;
         }
     })

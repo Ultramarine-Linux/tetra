@@ -22,8 +22,8 @@ impl AuthService {
     // --- Access ----------------------------------------------------------
 
     pub(in crate::auth::service) fn access_get(&self) -> ApiResult {
-        let access = AccessConfig::load(&self.inner.config.access_path())?;
-        Ok(json!({ "access": access, "passkeys_available": self.webauthn().is_ok() }))
+        let access = self.access_config()?;
+        Ok(json!({ "access": access.as_deref(), "passkeys_available": self.webauthn().is_ok() }))
     }
 
     pub(in crate::auth::service) fn access_set(
@@ -73,7 +73,9 @@ impl AuthService {
         let dashboard_env = self.render_dashboard_env(&origin)?;
 
         let caddy = caddy.write(self)?;
-        config.save(&self.inner.config.access_path())?;
+        let saved = config.save(&self.inner.config.access_path());
+        self.inner.access.invalidate(&());
+        saved?;
         *self
             .inner
             .webauthn
@@ -108,7 +110,8 @@ impl AuthService {
         if !crate::agent::modules::remote_access::tailscale_set_up(&paths.systemd_dir) {
             return Ok(());
         }
-        let current = AccessConfig::load(&paths.access_path())?
+        let current = self
+            .access_config()?
             .and_then(|current| current.port)
             .unwrap_or(HTTPS_PORT);
         let port = config.port.unwrap_or(HTTPS_PORT);

@@ -53,8 +53,9 @@ impl AuthService {
     // --- Setup -----------------------------------------------------------
 
     pub(super) fn admin_exists(&self) -> Result<bool> {
-        for name in self.inner.accounts.names()? {
-            if let Some(account) = self.inner.accounts.by_name(&name)?
+        let candidates = self.inner.accounts.local_accounts()?.into_iter();
+        for local in candidates.filter(|local| self.inner.policy.check_local(local).is_ok()) {
+            if let Some(account) = self.inner.accounts.by_name(&local.name)?
                 && account.is_admin()
                 && self.inner.policy.check(&account).is_ok()
             {

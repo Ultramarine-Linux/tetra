@@ -11,7 +11,10 @@
 //! the daemon calls periodically, so requests never wait on disk. Issuing and
 //! flushing also drop expired sessions, so abandoned tokens do not pile up.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
@@ -132,6 +135,14 @@ struct State {
     opaque: Vec<Value>,
     extra: Extra,
     dirty: bool,
+    /// Generation of the latest snapshot taken.
+    generation: u64,
+}
+
+/// The file as it was when [`SessionStore::snapshot`] took it.
+struct Snapshot {
+    generation: u64,
+    file: SessionsFile,
 }
 
 /// All live sessions.
@@ -139,6 +150,9 @@ pub struct SessionStore {
     path: PathBuf,
     policy: SessionPolicy,
     state: Mutex<State>,
+    /// Held while writing the file. Holds the generation last written, so an
+    /// older snapshot that lost the race to it is not written over it.
+    written: Mutex<u64>,
 }
 
 impl Default for SessionPolicy {
@@ -205,7 +219,9 @@ impl SessionStore {
                 opaque,
                 extra: file.extra,
                 dirty: false,
+                generation: 0,
             }),
+            written: Mutex::new(0),
         })
     }
 
@@ -258,9 +274,9 @@ impl SessionStore {
             }
         }
         state.sessions.insert(token_hash, session.clone());
-        let persisted = self.persist(&mut state);
+        let snapshot = Self::snapshot(&mut state);
         drop(state);
-        persisted?;
+        self.write(snapshot)?;
         Ok((token, session))
     }
 
@@ -342,13 +358,12 @@ impl SessionStore {
         let before = state.sessions.len();
         state.sessions.retain(|_, session| !select(session));
         let revoked = before.saturating_sub(state.sessions.len());
-        let persisted = if revoked > 0 {
-            self.persist(&mut state)
-        } else {
-            Ok(())
-        };
+        let snapshot = (revoked > 0).then(|| Self::snapshot(&mut state));
         drop(state);
-        persisted.map(|()| revoked)
+        if let Some(snapshot) = snapshot {
+            self.write(snapshot)?;
+        }
+        Ok(revoked)
     }
 
     /// Record that the session `id` created the account `name`.
@@ -369,9 +384,9 @@ impl SessionStore {
         {
             session.created_accounts.push(name.to_owned());
         }
-        let persisted = self.persist(&mut state);
+        let snapshot = Self::snapshot(&mut state);
         drop(state);
-        persisted
+        self.write(snapshot)
     }
 
     /// Live sessions matching `select`, oldest first.
@@ -396,13 +411,9 @@ impl SessionStore {
     pub fn flush(&self, now: i64) -> Result<()> {
         let mut state = self.lock();
         self.prune(&mut state, now);
-        let persisted = if state.dirty {
-            self.persist(&mut state)
-        } else {
-            Ok(())
-        };
+        let snapshot = state.dirty.then(|| Self::snapshot(&mut state));
         drop(state);
-        persisted
+        snapshot.map_or(Ok(()), |snapshot| self.write(snapshot))
     }
 
     fn prune(&self, state: &mut State, now: i64) {
@@ -417,7 +428,11 @@ impl SessionStore {
         }
     }
 
-    fn persist(&self, state: &mut State) -> Result<()> {
+    /// Take the next generation's file, to [`write`](Self::write) once the
+    /// state lock is released so requests do not wait on the fsync. Pending
+    /// changes count as written from here, `write` marks them pending again
+    /// if it fails.
+    fn snapshot(state: &mut State) -> Snapshot {
         let mut sessions: Vec<_> = state.sessions.values().cloned().collect();
         sessions.sort_by_key(|session| session.created_at);
         let sessions = sessions
@@ -425,22 +440,38 @@ impl SessionStore {
             .map(Tolerant::Known)
             .chain(state.opaque.iter().cloned().map(Tolerant::Unknown))
             .collect();
-        store::write(
-            &self.path,
-            &mut SessionsFile {
+        state.generation = state.generation.wrapping_add(1);
+        state.dirty = false;
+        Snapshot {
+            generation: state.generation,
+            file: SessionsFile {
                 header: Header::default(),
                 sessions,
                 extra: state.extra.clone(),
             },
-        )?;
-        state.dirty = false;
-        Ok(())
+        }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// Write `snapshot`, unless a newer one was written already: that one
+    /// holds every change this one does.
+    fn write(&self, mut snapshot: Snapshot) -> Result<()> {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        if *written >= snapshot.generation {
+            return Ok(());
+        }
+        let result = store::write(&self.path, &mut snapshot.file);
+        if result.is_ok() {
+            *written = snapshot.generation;
+        }
+        drop(written);
+        if result.is_err() {
+            self.lock().dirty = true;
+        }
+        result
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -725,5 +756,38 @@ mod tests {
         reloaded
             .validate(&token, ClientKind::Dashboard, 10)
             .unwrap();
+    }
+
+    #[test]
+    fn an_older_snapshot_never_replaces_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = store(dir.path());
+        let (first, _) = sessions.issue(new_user(ClientKind::Dashboard), 0).unwrap();
+        let stale = SessionStore::snapshot(&mut sessions.lock());
+        let (second, _) = sessions.issue(new_user(ClientKind::Dashboard), 1).unwrap();
+        sessions.write(stale).unwrap();
+        let reloaded = SessionStore::load(
+            dir.path().join("sessions.json"),
+            SessionPolicy::default(),
+            2,
+        )
+        .unwrap();
+        for token in [first, second] {
+            reloaded.validate(&token, ClientKind::Dashboard, 2).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_changes_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-directory");
+        let sessions = store(&blocker);
+        fs::write(&blocker, "").unwrap();
+        sessions
+            .issue(new_user(ClientKind::Dashboard), 0)
+            .unwrap_err();
+        assert!(sessions.lock().dirty);
+        sessions.flush(1).unwrap_err();
+        assert!(sessions.lock().dirty);
     }
 }

@@ -28,7 +28,7 @@ use crate::prelude::*;
 
 use super::{
     dns::{self, DnsCredentials, DnsProvider},
-    store::{self, Extra, Header, Record, Tolerant},
+    store::{self, Extra, Header, Record},
 };
 
 /// Where the dashboard container listens unless `tetra agent-serve
@@ -96,15 +96,6 @@ pub struct AccessConfig {
     extra: Extra,
 }
 
-/// Just the mode of `access.json`, to recognize a mode from a newer build
-/// before parsing the rest. Only read, never written.
-#[derive(Serialize, Deserialize)]
-struct ModeProbe {
-    #[serde(flatten)]
-    header: Header,
-    mode: Tolerant<AccessMode>,
-}
-
 /// `access.set` parameters. `Debug` leaves out the credentials' values.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,15 +133,6 @@ fn default_upstream() -> String {
 }
 
 impl Record for AccessConfig {
-    fn header(&self) -> &Header {
-        &self.header
-    }
-    fn header_mut(&mut self) -> &mut Header {
-        &mut self.header
-    }
-}
-
-impl Record for ModeProbe {
     fn header(&self) -> &Header {
         &self.header
     }
@@ -240,20 +222,21 @@ impl AccessConfig {
     /// # Errors
     /// Fails when the file exists but cannot be read.
     pub fn load(path: &Path) -> Result<Option<Self>> {
-        match store::read::<ModeProbe>(path)? {
-            None => Ok(None),
-            Some(ModeProbe {
-                mode: Tolerant::Unknown(mode),
-                ..
-            }) => {
-                eprintln!(
-                    "`{}` uses access mode {mode}, which this Tetra does not know; ignoring it",
-                    path.display()
-                );
-                Ok(None)
-            }
-            Some(_) => store::read(path),
+        let Some(value) = store::read_value(path)? else {
+            return Ok(None);
+        };
+        if let Some(mode) = value.get("mode")
+            && AccessMode::deserialize(mode).is_err()
+        {
+            eprintln!(
+                "`{}` uses access mode {mode}, which this Tetra does not know; ignoring it",
+                path.display()
+            );
+            return Ok(None);
         }
+        serde_json::from_value(value)
+            .map(Some)
+            .with_context(|| format!("failed to parse `{}`", path.display()))
     }
 
     /// # Errors

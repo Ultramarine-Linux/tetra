@@ -1340,12 +1340,13 @@ module or command-line tools are present and, when available, returns `pools`
 and `datasets` from `zpool list` and `zfs list`. Missing ZFS support returns
 `available: false` with empty arrays rather than an error.
 
-`status` also includes the same `zfs` discovery object.
+`status` includes the same `zfs` discovery object only when its payload sets
+`"zfs": true`, since discovery spawns `zpool` and `zfs`.
 
 `status` payload:
 
 ```json
-{ "path": "/srv/data" }
+{ "path": "/srv/data", "zfs": false }
 ```
 
 `mount` payload:
@@ -1393,7 +1394,7 @@ and `datasets` from `zpool list` and `zfs list`. Missing ZFS support returns
 must be one line of 2 to 6 fields and not a comment. The response has
 `fstab_path`, `configured`, `dry_run` and `selinux`.
 
-`status` runs `df -h PATH` and returns `{result, dry_run, zfs}`. `mount` runs
+`status` runs `df -h PATH` and returns `{result}`, plus `zfs` when asked. `mount` runs
 `mount [-t fstype] [-o options] source target`.
 
 ### samba

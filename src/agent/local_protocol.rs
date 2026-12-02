@@ -276,6 +276,7 @@ impl LocalServer {
 fn parse(message: &Message) -> serde_json::Result<ClientFrame> {
     match message {
         Message::Text(text) => serde_json::from_str(text),
+        Message::Binary(bytes) => serde_json::from_slice(bytes),
         message => serde_json::from_slice(&message.clone().into_data()),
     }
 }
