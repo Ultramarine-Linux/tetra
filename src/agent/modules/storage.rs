@@ -14,9 +14,8 @@ use crate::agent::modules::Mod;
 use crate::prelude::*;
 
 use crate::agent::module_support::{
-    ModuleInfo, ModuleStatus, SelinuxOptions, apply_selinux, option_arg, positional, run_for,
+    ModuleInfo, ModuleStatus, SelinuxOptions, apply_selinux, option_arg, positional, run, run_for,
 };
-use std::process::Command;
 
 /// Storage module entry point registered under feature `storage`.
 #[derive(Clone, Copy, Debug)]
@@ -61,14 +60,12 @@ actions!(Action [payload user] => {
     })),
     Status {
         path: PathBuf,
-        #[serde(default)]
-        dry_run: bool,
     } => {
         let result = run_for(
             &INFO, "status", user,
             "df", ["-h", positional("path", &payload.path.to_string_lossy())?], false,
         )?.into_json();
-        Ok(json!({ "result": result, "dry_run": payload.dry_run, "zfs": discover_zfs() }))
+        Ok(json!({ "result": result, "zfs": discover_zfs() }))
     },
     Zfs => Ok(discover_zfs()),
     Mount {
@@ -176,15 +173,11 @@ fn discover_zfs() -> Value {
 }
 
 fn run_zfs_list(program: &str, args: &[&str], fields: &[&str]) -> (bool, Vec<Value>) {
-    // Under the timeout: `zfs`/`zpool` block indefinitely on a suspended pool.
-    let output = match crate::agent::module_support::output_with_timeout(
-        Command::new(program).args(args),
-        None,
-    ) {
-        Ok((output, _)) if output.status.success() => output,
-        _ => return (false, Vec::new()),
+    let Ok(output) = run(program, args) else {
+        return (false, Vec::new());
     };
-    let rows = String::from_utf8_lossy(&output.stdout)
+    let rows = output
+        .stdout
         .lines()
         .filter_map(|line| {
             let values: Vec<_> = line.split('\t').collect();

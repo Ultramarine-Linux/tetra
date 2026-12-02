@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value as JsonValue;
 
 use crate::agent::module_support::SelinuxOptions;
+use crate::catalog::verification::{RecipeSource, verify_source};
 use crate::catalog::{AppRecipe, RenderedResource};
 use crate::prelude::*;
 
@@ -142,13 +143,13 @@ impl AppRecipeSource {
     /// Verify the exact snapshot and return provenance for the manifest.
     pub fn verify(
         &self,
-        source: Option<&crate::catalog::verification::RecipeSource>,
+        source: Option<&RecipeSource>,
         allow_unpinned: bool,
-    ) -> Result<crate::catalog::verification::RecipeSource> {
+    ) -> Result<RecipeSource> {
         let Self::Inline { recipe, templates } = self else {
             bail!("recipe verification requires a snapshot");
         };
-        crate::catalog::verification::verify_source(recipe, templates, source, allow_unpinned)
+        verify_source(recipe, templates, source, allow_unpinned)
     }
 
     /// Parse the recipe of a snapshot. A `File` source is refused: reading
@@ -217,7 +218,7 @@ fn read_recipe(path: &Path) -> Result<String> {
 /// that phase itself through the `services` module.
 #[derive(Debug, Deserialize)]
 pub struct AppCreateRequest {
-    pub source: Option<crate::catalog::verification::RecipeSource>,
+    pub source: Option<RecipeSource>,
     #[serde(default)]
     pub allow_unpinned_images: bool,
     pub name: String,
@@ -273,7 +274,7 @@ impl AppCreateRequest {
 /// recipe upgrade).
 #[derive(Debug, Deserialize)]
 pub struct AppUpdateRequest {
-    pub source: Option<crate::catalog::verification::RecipeSource>,
+    pub source: Option<RecipeSource>,
     pub allow_unpinned_images: Option<bool>,
     pub name: String,
     #[serde(default)]
@@ -356,7 +357,7 @@ pub struct AppManifest {
     /// Verified catalog claim and computed recipe/template digest. Old manifests
     /// have no provenance until their next update (implicit custom policy).
     #[serde(default)]
-    pub source: Option<crate::catalog::verification::RecipeSource>,
+    pub source: Option<RecipeSource>,
     #[serde(default)]
     pub allow_unpinned_images: bool,
     /// Manifest schema version; currently 1.

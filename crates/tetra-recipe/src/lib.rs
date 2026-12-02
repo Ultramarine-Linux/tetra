@@ -149,7 +149,11 @@ pub struct Parameter {
 impl Parameter {
     pub fn json_value(&self, values: &BTreeMap<String, JsonValue>) -> Result<JsonValue> {
         let value = values.get(&self.key).or(self.default.as_ref()).cloned();
-        let value = value.or_else(|| self.generate.map(Into::into).map(JsonValue::String));
+        let value = value.or_else(|| {
+            self.generate
+                .map(Generator::generate)
+                .map(JsonValue::String)
+        });
         let value = if value.is_none() && self.required {
             bail!("missing required parameter `{}`", self.key);
         } else {
@@ -226,7 +230,7 @@ pub enum ParameterKind {
 }
 
 /// Strategy for auto-generating a parameter value when the operator supplies
-/// neither a value nor a default. See the `From<Generator> for String` impl.
+/// neither a value nor a default. See [`Generator::generate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Generator {
@@ -235,10 +239,11 @@ pub enum Generator {
     #[serde(rename = "random_32")]
     Random32,
 }
-impl From<Generator> for String {
-    fn from(value: Generator) -> Self {
-        match value {
-            Generator::Random32 => rand::rng()
+impl Generator {
+    #[must_use]
+    pub fn generate(self) -> String {
+        match self {
+            Self::Random32 => rand::rng()
                 .sample_iter(&Alphanumeric)
                 .take(32)
                 .map(char::from)
@@ -479,7 +484,22 @@ macro_rules! assert_not_empty {
     };
 }
 
+pub const BUNDLE_DIR: &str = "bundle_dir";
+
 impl AppRecipe {
+    /// The `bundle_dir` the recipe renders with (its value or default), which a
+    /// pinned kube unit's `Yaml=` must point into: there is no installed bundle
+    /// to check against when only rendering.
+    #[must_use]
+    pub fn bundle_dir(&self, values: &BTreeMap<String, JsonValue>) -> Option<PathBuf> {
+        let parameter = self.parameters.iter().find(|p| p.key == BUNDLE_DIR)?;
+        parameter
+            .json_value(values)
+            .ok()?
+            .as_str()
+            .map(PathBuf::from)
+    }
+
     /// Parse and validate a recipe from an in-memory YAML string.
     ///
     /// Used by the agent `render_inline` / `context_inline` actions, where the
@@ -581,7 +601,8 @@ impl AppRecipe {
         })
     }
 
-    /// Shared core of [`render_recipe`] and [`render_recipe_with_templates`].
+    /// Shared core of [`render`](Self::render) and
+    /// [`render_with_templates`](Self::render_with_templates).
     ///
     /// `load_template` abstracts over the two ways templates can arrive (disk
     /// vs. in-memory bundle) so the rendering logic only exists once.
@@ -653,6 +674,31 @@ impl AppRecipe {
         Ok(JsonValue::Object(object))
     }
 
+    /// Pin generated values (such as `random_32` secrets) into `values`, so
+    /// they are stored with the app and stay the same across updates instead
+    /// of being generated afresh on every render.
+    pub fn fill_generated(&self, values: &mut BTreeMap<String, JsonValue>) {
+        for parameter in &self.parameters {
+            if let Some(generator) = parameter.generate
+                && parameter.default.is_none()
+                && !values.contains_key(&parameter.key)
+            {
+                values.insert(
+                    parameter.key.clone(),
+                    JsonValue::String(generator.generate()),
+                );
+            }
+        }
+    }
+
+    /// Keys of the parameters holding secrets.
+    pub fn secret_keys(&self) -> impl Iterator<Item = &str> {
+        self.parameters
+            .iter()
+            .filter(|parameter| parameter.kind == ParameterKind::Secret)
+            .map(|parameter| parameter.key.as_str())
+    }
+
     /// Build the Tera render context for a recipe.
     ///
     /// The context always exposes `recipe_id`, `name`, `version`, and the full
@@ -671,28 +717,6 @@ impl AppRecipe {
     ///
     /// Every resolved value is type-checked by [`Parameter::validate_json`] before
     /// being inserted, so a bad `values.yaml` fails before any template runs.
-    /// Pin generated values (such as `random_32` secrets) into `values`, so
-    /// they are stored with the app and stay the same across updates instead
-    /// of being generated afresh on every render.
-    pub fn fill_generated(&self, values: &mut BTreeMap<String, JsonValue>) {
-        for parameter in &self.parameters {
-            if let Some(generator) = parameter.generate
-                && parameter.default.is_none()
-                && !values.contains_key(&parameter.key)
-            {
-                values.insert(parameter.key.clone(), JsonValue::String(generator.into()));
-            }
-        }
-    }
-
-    /// Keys of the parameters holding secrets.
-    pub fn secret_keys(&self) -> impl Iterator<Item = &str> {
-        self.parameters
-            .iter()
-            .filter(|parameter| parameter.kind == ParameterKind::Secret)
-            .map(|parameter| parameter.key.as_str())
-    }
-
     fn build_context(
         &self,
         values: &BTreeMap<String, JsonValue>,

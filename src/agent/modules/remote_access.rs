@@ -279,8 +279,8 @@ fn tailscale_up(
     // What was there before, so a failure only undoes what this call did.
     let was_running = !dry_run && (unit_enabled(TAILSCALED) || unit_active(TAILSCALED));
     let had_drop_in = paths.drop_in(TAILSCALED).exists();
-    let new_drop_in = install_drop_in(&paths.drop_in(TAILSCALED), TAILSCALED_DROP_IN, dry_run)?;
     let mut commands = Commands::new(dry_run);
+    let new_drop_in = commands.install_drop_in(&paths.drop_in(TAILSCALED), TAILSCALED_DROP_IN)?;
     let result = bring_up_tailscale(
         paths,
         &mut commands,
@@ -338,7 +338,6 @@ fn bring_up_tailscale(
 ) -> Result<()> {
     if new_drop_in {
         // A running tailscaled only picks up the new environment on restart.
-        commands.run("systemctl", &["daemon-reload"])?;
         commands.run("systemctl", &["enable", TAILSCALED])?;
         commands.run("systemctl", &["restart", TAILSCALED])?;
     } else {
@@ -424,8 +423,9 @@ fn undo_tailscale_up(
     let removed = if had_drop_in {
         Ok(())
     } else {
-        store::remove(&paths.drop_in(TAILSCALED))
-            .and_then(|()| commands.run("systemctl", &["daemon-reload"]))
+        commands
+            .remove_drop_in(&paths.drop_in(TAILSCALED))
+            .map(drop)
     };
     disabled.and(removed)
 }
@@ -434,18 +434,22 @@ fn tailscale_disable(paths: &Paths, dry_run: bool) -> Result<Value> {
     let mut commands = Commands::new(dry_run);
     // Fails when tailscaled is not running; nothing to reset then.
     commands.run_ignoring_failure("tailscale", &["serve", "reset"]);
-    // Fails when tailscaled is not installed; clean up anyway.
-    let disabled = commands.run_ignoring_failure("systemctl", &["disable", "--now", TAILSCALED]);
-    let drop_in = paths.drop_in(TAILSCALED);
-    let removed = if dry_run {
-        drop_in.exists()
-    } else {
-        store::remove_if_exists(&drop_in)?
-    };
-    if removed {
-        commands.run("systemctl", &["daemon-reload"])?;
+    disable_service(paths, commands, TAILSCALED, || Ok(()))
+}
+
+fn disable_service(
+    paths: &Paths,
+    mut commands: Commands<'_>,
+    unit: &str,
+    forget: impl FnOnce() -> Result<()>,
+) -> Result<Value> {
+    let dry_run = commands.dry_run();
+    let disabled = commands.run_ignoring_failure("systemctl", &["disable", "--now", unit]);
+    if !dry_run {
+        forget()?;
     }
-    let enabled = !disabled && unit_enabled(TAILSCALED);
+    commands.remove_drop_in(&paths.drop_in(unit))?;
+    let enabled = !disabled && unit_enabled(unit);
     Ok(json!({ "enabled": enabled, "dry_run": dry_run, "commands": commands.done }))
 }
 
@@ -502,21 +506,9 @@ fn cloudflared_set_token(
 }
 
 fn cloudflared_disable(paths: &Paths, dry_run: bool) -> Result<Value> {
-    let mut commands = Commands::new(dry_run);
-    // Fails when cloudflared is not installed; clean up anyway.
-    let disabled = commands.run_ignoring_failure("systemctl", &["disable", "--now", CLOUDFLARED]);
-    let drop_in = paths.drop_in(CLOUDFLARED);
-    let removed = if dry_run {
-        drop_in.exists()
-    } else {
-        paths.secret_store().remove(CLOUDFLARED_TOKEN)?;
-        store::remove_if_exists(&drop_in)?
-    };
-    if removed {
-        commands.run("systemctl", &["daemon-reload"])?;
-    }
-    let enabled = !disabled && unit_enabled(CLOUDFLARED);
-    Ok(json!({ "enabled": enabled, "dry_run": dry_run, "commands": commands.done }))
+    disable_service(paths, Commands::new(dry_run), CLOUDFLARED, || {
+        paths.secret_store().remove(CLOUDFLARED_TOKEN)
+    })
 }
 
 fn unit_active(unit: &str) -> bool {

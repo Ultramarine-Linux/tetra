@@ -63,21 +63,22 @@
 //! committing.
 
 use std::collections::{BTreeMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value as JsonValue;
 use serde_json::json;
 
 use crate::actions;
 use crate::agent::apps_account::{AppsAccount, HostPaths, Owner};
-use crate::agent::module_support::{Commands, ModuleInfo, ModuleStatus, apply_selinux, safe_join};
+use crate::agent::module_support::{
+    Commands, ModuleInfo, ModuleStatus, REDACTED, apply_selinux, safe_join, unix_now,
+};
 use crate::agent::modules::Mod;
 use crate::agent::modules::quadlets::{
     list_companion_files, owner_name, quadlet_base_dir, quadlet_files_base_dir, scope_owner,
     scope_tree, validate_quadlet,
 };
 use crate::agent::tree::{Kind, Tree};
-use crate::catalog::{RenderedResource, ResourceKind, load_values};
+use crate::catalog::{BUNDLE_DIR, RenderedResource, ResourceKind, load_values};
 use crate::prelude::*;
 use crate::types::{
     AppCreateRequest, AppGetRequest, AppListRequest, AppManifest, AppRequest, AppScope,
@@ -210,7 +211,7 @@ actions!(Action [payload user] => {
         check_published_ports(&resources, payload.scope)?;
 
         let outcome = bundle.install(&resources, None, payload.dry_run)?;
-        let now = epoch_secs();
+        let now = unix_now();
         let secret_keys = recipe.secret_keys().map(str::to_owned).collect();
         let manifest = AppManifest {
             source: Some(provenance),
@@ -300,7 +301,7 @@ actions!(Action [payload user] => {
         let outcome = bundle.install(&resources, Some(&manifest), payload.dry_run)?;
         manifest.units.clone_from(&outcome.units);
         manifest.files.clone_from(&outcome.files);
-        manifest.updated_at = epoch_secs();
+        manifest.updated_at = unix_now();
         let manifest_path = bundle.write_manifest(&manifest, payload.dry_run)?;
         let selinux = apply_selinux(payload.selinux.as_ref(), Some(&bundle.dir), payload.dry_run)?;
         let services = manifest.services();
@@ -543,7 +544,7 @@ impl AppBundle {
     /// injecting unconditionally is safe for recipes without the parameter.
     fn inject_dir(&self, values: &mut BTreeMap<String, JsonValue>) {
         values
-            .entry("bundle_dir".to_owned())
+            .entry(BUNDLE_DIR.to_owned())
             .or_insert_with(|| JsonValue::String(self.dir.display().to_string()));
     }
 
@@ -829,9 +830,6 @@ fn published_host_port(value: &str) -> Option<u16> {
 /// Mode of `app.json`, which holds the app's values (secrets included).
 const PRIVATE_MODE: u32 = 0o600;
 
-/// What `get` shows in place of a secret.
-const REDACTED: &str = "********";
-
 /// Add the apps in `dirs` (of `scope`) to `apps`, and the names of bundles
 /// that cannot be read to `invalid`.
 fn list_scope(
@@ -870,14 +868,24 @@ fn list_scope(
 /// release, whose `secret_keys` may well be empty) counts as secret, since
 /// reading the recipe is what `update`'s snapshot is for.
 fn secrets(manifest: &AppManifest) -> impl Fn(&str) -> bool + use<> {
-    let current: Option<std::collections::BTreeSet<String>> = match &manifest.recipe {
+    secrets_of(manifest, inline_recipe(manifest).as_ref())
+}
+
+fn inline_recipe(manifest: &AppManifest) -> Option<crate::catalog::AppRecipe> {
+    match &manifest.recipe {
         crate::types::AppRecipeSource::Inline { recipe, .. } => {
-            crate::catalog::AppRecipe::load_str(recipe)
-                .ok()
-                .map(|recipe| recipe.secret_keys().map(str::to_owned).collect())
+            crate::catalog::AppRecipe::load_str(recipe).ok()
         }
         crate::types::AppRecipeSource::File { .. } => None,
-    };
+    }
+}
+
+fn secrets_of(
+    manifest: &AppManifest,
+    inline: Option<&crate::catalog::AppRecipe>,
+) -> impl Fn(&str) -> bool + use<> {
+    let current: Option<std::collections::BTreeSet<String>> =
+        inline.map(|recipe| recipe.secret_keys().map(str::to_owned).collect());
     let stored = manifest.secret_keys.clone();
     move |key| stored.contains(key) || current.as_ref().is_none_or(|current| current.contains(key))
 }
@@ -885,7 +893,8 @@ fn secrets(manifest: &AppManifest) -> impl Fn(&str) -> bool + use<> {
 /// Hide secrets in a manifest shown to the Apps page: the values of secret
 /// parameters, and an inline recipe that spells out a secret's default.
 fn redact_secrets(manifest: &mut AppManifest) {
-    let is_secret = secrets(manifest);
+    let inline = inline_recipe(manifest);
+    let is_secret = secrets_of(manifest, inline.as_ref());
     for (key, value) in &mut manifest.values {
         if is_secret(key) {
             *value = JsonValue::String(REDACTED.to_owned());
@@ -899,7 +908,7 @@ fn redact_secrets(manifest: &mut AppManifest) {
         for body in templates.values_mut() {
             REDACTED.clone_into(body);
         }
-        let secret_default = crate::catalog::AppRecipe::load_str(recipe).map_or(true, |parsed| {
+        let secret_default = inline.as_ref().is_none_or(|parsed| {
             parsed
                 .parameters
                 .iter()
@@ -982,14 +991,6 @@ impl<'a> Systemd<'a> {
             })
             .collect()
     }
-}
-
-/// Seconds since the Unix epoch for manifest timestamps. Falls back to 0 if
-/// the system clock is before the epoch rather than failing the action.
-fn epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
 }
 
 #[cfg(test)]

@@ -73,8 +73,6 @@ actions!(Action [payload user] => {
             "domains": domains,
         }))
     },
-    // `list --all` includes powered-off domains, not just running ones.
-    // `list` is a read and therefore never dry-run.
     Status: NamedPayload => {
         let result = run_for(
             &INFO, "status", user,
@@ -106,22 +104,13 @@ actions!(Action [payload user] => {
             false,
         )?.into_json())
     },
-    Start: NamedPayload => Ok(run_for(
-        &INFO, "start", user,
-        "virsh", ["start", positional("name", &payload.name)?], payload.dry_run,
-    )?.into_json()),
+    Start: NamedPayload => domain_verb("start", user, "start", &payload),
 
     // `stop` uses `shutdown` for a graceful guest-initiated shutdown
     // rather than `destroy` (hard power-off).
-    Stop: NamedPayload => Ok(run_for(
-        &INFO, "stop", user,
-        "virsh", ["shutdown", positional("name", &payload.name)?], payload.dry_run,
-    )?.into_json()),
+    Stop: NamedPayload => domain_verb("stop", user, "shutdown", &payload),
     // `restart` uses `reboot`, the guest-graceful equivalent.
-    Restart: NamedPayload => Ok(run_for(
-        &INFO, "restart", user,
-        "virsh", ["reboot", positional("name", &payload.name)?], payload.dry_run,
-    )?.into_json()),
+    Restart: NamedPayload => domain_verb("restart", user, "reboot", &payload),
     // `create` maps to `define`: register a persistent domain from the
     // given XML file. See the module docs for why we avoid `virsh create`.
     Create: VirtualMachineCreateRequest  => Ok(run_for(
@@ -130,11 +119,25 @@ actions!(Action [payload user] => {
     )?.into_json()),
     // `delete` maps to `undefine`: remove the domain registration. It
     // does not delete disk images by default.
-    Delete: NamedPayload => Ok(run_for(
-        &INFO, "delete", user,
-        "virsh", ["undefine", positional("name", &payload.name)?], payload.dry_run,
-    )?.into_json()),
+    Delete: NamedPayload => domain_verb("delete", user, "undefine", &payload),
 });
+
+fn domain_verb(
+    action: &str,
+    user: Option<&str>,
+    verb: &str,
+    payload: &NamedPayload,
+) -> Result<Value> {
+    Ok(run_for(
+        &INFO,
+        action,
+        user,
+        "virsh",
+        [verb, positional("name", &payload.name)?],
+        payload.dry_run,
+    )?
+    .into_json())
+}
 
 /// Parses `virsh list --all` output into domain objects.
 ///

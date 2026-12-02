@@ -172,8 +172,6 @@ actions!(Action [payload user] => {
         filename: String,
         #[serde(default)]
         companion: bool,
-        #[serde(default)]
-        dry_run: bool,
     } => {
         let (base_dir, path) = target(
             payload.base_dir,
@@ -183,7 +181,7 @@ actions!(Action [payload user] => {
             payload.companion,
         )?;
         let contents = scope_tree(&base_dir, payload.scope, None).read_to_string(&path)?;
-        Ok(json!({ "base_dir": base_dir, "filename": payload.filename, "contents": contents, "dry_run": payload.dry_run }))
+        Ok(json!({ "base_dir": base_dir, "filename": payload.filename, "contents": contents }))
     },
     Write {
         base_dir: Option<PathBuf>,
@@ -832,7 +830,6 @@ mod tests {
             scope: AppScope::Apps,
             filename: "site/index.html".into(),
             companion: true,
-            dry_run: false,
         }
         .handle(None)
         .unwrap();

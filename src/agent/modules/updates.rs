@@ -21,16 +21,13 @@
 //! here. Full update management (status, history, manual runs) is a later
 //! module.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde_json::json;
 
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
 use crate::agent::module_support::{
-    Commands, ModuleInfo, ModuleStatus, NoPayload, drop_in, install_drop_in, parse_action,
-    unit_enabled,
+    Commands, ModuleInfo, ModuleStatus, NoPayload, drop_in, parse_action, unit_enabled, unix_now,
 };
 use crate::auth::service::{AuthConfig, DEFAULT_STATE_DIR};
 use crate::auth::store::{self, Extra, Header, Record};
@@ -262,38 +259,28 @@ fn set_policy(
     // refused, and one it can read keeps the fields it does not know.
     let stored = store::read::<PolicyFile>(&paths.policy)?;
     let timer = variant.timer();
-    let mut run = |args: &[&str]| commands.run("systemctl", args);
     let drop_in = paths.dnf_drop_in();
     match policy {
         Policy::Automatic => {
-            if variant == Variant::Mutable && install_drop_in(&drop_in, DNF_DROP_IN, dry_run)? {
-                run(&["daemon-reload"])?;
+            if variant == Variant::Mutable {
+                commands.install_drop_in(&drop_in, DNF_DROP_IN)?;
             }
-            run(&["enable", "--now", timer])?;
+            commands.run("systemctl", &["enable", "--now", timer])?;
         }
         Policy::Notify => {
             // Fails when the timer is not installed (no
             // dnf5-plugin-automatic), and then nothing installs updates
             // either; what matters is that the timer is not enabled.
-            if let Err(error) = run(&["disable", "--now", timer])
+            if let Err(error) = commands.run("systemctl", &["disable", "--now", timer])
                 && timer_enabled()
             {
                 return Err(error);
             }
-            if drop_in.exists() {
-                if !dry_run {
-                    store::remove(&drop_in)?;
-                }
-                run(&["daemon-reload"])?;
-            }
+            commands.remove_drop_in(&drop_in)?;
         }
     }
     if !dry_run {
-        let updated_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
-            });
+        let updated_at = i64::try_from(unix_now()).unwrap_or(i64::MAX);
         let mut file = stored.map_or_else(
             || PolicyFile {
                 header: Header::default(),
@@ -324,6 +311,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::agent::module_support::install_drop_in;
 
     #[test]
     fn the_variant_decides_the_timer() {

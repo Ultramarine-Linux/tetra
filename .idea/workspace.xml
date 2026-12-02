@@ -15,20 +15,20 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="cd2b1615-6588-4609-b7c6-36b375e3cc26" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/Cargo.toml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/crates/tetra-recipe/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/crates/tetra-recipe/Cargo.toml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/crates/tetra-recipe/src/lib.rs" beforeDir="false" afterPath="$PROJECT_DIR$/crates/tetra-recipe/src/lib.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/module_support.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/module_support.rs" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/src/agent/modules/apps.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/apps.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/agent/modules/network.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network.rs" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/src/agent/modules/network/apply.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/apply.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/certs.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/certs.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/checkpoint.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/checkpoint.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/agent/shell.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/shell.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/auth/access.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/access.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/auth/accounts.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/accounts.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/auth/launcher.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/launcher.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/auth/service/account.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/service/account.rs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/packaging_content.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/packaging_content.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/podman.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/podman.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/power.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/power.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/quadlets.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/quadlets.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/recipes.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/recipes.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/remote_access.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/remote_access.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/samba.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/samba.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/storage.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/storage.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/updates.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/updates.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/virtual_machines.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/virtual_machines.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/apps.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/apps.rs" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -43,61 +43,61 @@
   </component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="2.1881465268445233" />
-      <entry key="MS500" value="5.072926971753805" />
-      <entry key="S2" value="7.0443135640867665" />
-      <entry key="S5" value="7.5947640266215375" />
-      <entry key="S10" value="7.793409302789664" />
-      <entry key="S30" value="8.034307112752915" />
-      <entry key="S60" value="9.03311832851939" />
-      <entry key="M2" value="12.814191874259206" />
-      <entry key="M5" value="34.7475986584616" />
-      <entry key="M10" value="76.25618669231227" />
-      <entry key="M15" value="105.25799153016183" />
-      <entry key="M30" value="149.0972119077013" />
-      <entry key="H1" value="178.99155098904774" />
-      <entry key="H2" value="196.5043350636754" />
-      <entry key="H4" value="205.99020781698934" />
-      <entry key="D1" value="214.29405369338113" />
-      <entry key="W1" value="215.75535443968172" />
+      <entry key="MS100" value="2.527123005213199" />
+      <entry key="MS500" value="6.773555949522195" />
+      <entry key="S2" value="22.146621411040588" />
+      <entry key="S5" value="42.78011275369545" />
+      <entry key="S10" value="59.27900571741298" />
+      <entry key="S30" value="80.27020390553568" />
+      <entry key="S60" value="89.75910659076717" />
+      <entry key="M2" value="98.3441100270398" />
+      <entry key="M5" value="121.72772097941585" />
+      <entry key="M10" value="163.2294833836365" />
+      <entry key="M15" value="193.00247132855424" />
+      <entry key="M30" value="239.01204996372" />
+      <entry key="H1" value="270.94724502654867" />
+      <entry key="H2" value="289.83447062607945" />
+      <entry key="H4" value="300.1151667364077" />
+      <entry key="D1" value="309.14235219796944" />
+      <entry key="W1" value="310.73353531788143" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
       <entry key="MS500" value="0.0" />
-      <entry key="S2" value="3.7594332776615522E-118" />
-      <entry key="S5" value="1.0716452472729857E-47" />
-      <entry key="S10" value="3.2854481752248456E-24" />
-      <entry key="S30" value="1.9546791606854564E-8" />
-      <entry key="S60" value="2.436707059043812E-4" />
-      <entry key="M2" value="0.03246260907312996" />
-      <entry key="M5" value="0.6992734866296176" />
-      <entry key="M10" value="2.0227344357183203" />
-      <entry key="M15" value="2.8977521780904514" />
-      <entry key="M30" value="4.163416237448823" />
-      <entry key="H1" value="4.996129803372389" />
-      <entry key="H2" value="5.474575539551124" />
-      <entry key="H4" value="5.731130599932258" />
-      <entry key="D1" value="5.954307941642265" />
-      <entry key="W1" value="5.993450661667347" />
+      <entry key="S2" value="7.344073158058709E-131" />
+      <entry key="S5" value="8.838465833744104E-53" />
+      <entry key="S10" value="9.4353397641901E-27" />
+      <entry key="S30" value="2.7784107911331685E-9" />
+      <entry key="S60" value="9.18679041346028E-5" />
+      <entry key="M2" value="0.01993258686524488" />
+      <entry key="M5" value="0.5753328336092783" />
+      <entry key="M10" value="1.834741637042099" />
+      <entry key="M15" value="2.7153049213120757" />
+      <entry key="M30" value="4.030217778985874" />
+      <entry key="H1" value="4.915560600823272" />
+      <entry key="H2" value="5.430253739884405" />
+      <entry key="H4" value="5.707884027447587" />
+      <entry key="D1" value="5.950275817829331" />
+      <entry key="W1" value="5.992870688985825" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="2.1433488499768556" />
-      <entry key="MS500" value="5.049737479231335" />
-      <entry key="S2" value="7.036124740151085" />
-      <entry key="S5" value="7.591219558815944" />
-      <entry key="S10" value="7.7915787601111575" />
-      <entry key="S30" value="8.027720569627828" />
-      <entry key="S60" value="9.003666928555768" />
-      <entry key="M2" value="12.79140491449124" />
-      <entry key="M5" value="35.374315604523" />
-      <entry key="M10" value="78.20916675281171" />
-      <entry key="M15" value="108.09536154178667" />
-      <entry key="M30" value="153.22056269167362" />
-      <entry key="H1" value="183.9644209855522" />
-      <entry key="H2" value="201.96635518185718" />
-      <entry key="H4" value="211.71481267980104" />
-      <entry key="D1" value="220.2472380585246" />
-      <entry key="W1" value="221.74864368963614" />
+      <entry key="MS100" value="2.483538411730199" />
+      <entry key="MS500" value="6.750856104855645" />
+      <entry key="S2" value="22.12765794821292" />
+      <entry key="S5" value="42.76492250112614" />
+      <entry key="S10" value="59.26808581562378" />
+      <entry key="S30" value="80.26414817828726" />
+      <entry key="S60" value="89.74515624682981" />
+      <entry key="M2" value="98.32861150580936" />
+      <entry key="M5" value="122.24273271422285" />
+      <entry key="M10" value="165.000637496252" />
+      <entry key="M15" value="195.6609842427459" />
+      <entry key="M30" value="243.00337785416016" />
+      <entry key="H1" value="275.8398676907983" />
+      <entry key="H2" value="295.2522439528046" />
+      <entry key="H4" value="305.81653816974796" />
+      <entry key="D1" value="315.09150297810754" />
+      <entry key="W1" value="316.7262442933144" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{

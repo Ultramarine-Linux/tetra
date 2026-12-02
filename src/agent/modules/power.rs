@@ -10,6 +10,7 @@ use crate::actions;
 use crate::agent::module_support::{ModuleInfo, ModuleStatus, run_dry};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
+use crate::types::DryRunRequest;
 
 /// Marker type for the power module.
 #[derive(Clone, Copy, Debug)]
@@ -38,14 +39,8 @@ impl Mod for PowerModule {
 }
 
 actions!(Action [payload user] => {
-    Reboot {
-        #[serde(default)]
-        dry_run: bool,
-    } => schedule("reboot", payload.dry_run),
-    Poweroff {
-        #[serde(default)]
-        dry_run: bool,
-    } => schedule("poweroff", payload.dry_run),
+    Reboot: DryRunRequest => schedule("reboot", payload.dry_run),
+    Poweroff: DryRunRequest => schedule("poweroff", payload.dry_run),
 });
 
 /// Run `systemctl <verb>` after [`DELAY_SECONDS`]. A second request while

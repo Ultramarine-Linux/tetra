@@ -590,6 +590,15 @@ pub fn restorecon(path: &Path, flags: &[&str], dry_run: bool) -> Result<Vec<Valu
     Ok(vec![run_dry("restorecon", &args, dry_run)?.into_json()])
 }
 
+pub const REDACTED: &str = "********";
+
+#[must_use]
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 /// Whether `systemctl is-enabled` reports `unit` as `enabled`.
 #[must_use]
 pub fn unit_enabled(unit: &str) -> bool {
@@ -765,6 +774,30 @@ impl<'a> Commands<'a> {
     /// state that may not exist). Returns whether it succeeded.
     pub fn run_ignoring_failure(&mut self, program: &str, args: &[&str]) -> bool {
         self.run(program, args).is_ok()
+    }
+
+    /// # Errors
+    /// Fails when the drop-in cannot be written or the reload fails.
+    pub fn install_drop_in(&mut self, path: &Path, contents: &str) -> Result<bool> {
+        let changed = install_drop_in(path, contents, self.dry_run)?;
+        if changed {
+            self.run("systemctl", &["daemon-reload"])?;
+        }
+        Ok(changed)
+    }
+
+    /// # Errors
+    /// Fails when the drop-in cannot be removed or the reload fails.
+    pub fn remove_drop_in(&mut self, path: &Path) -> Result<bool> {
+        let removed = if self.dry_run {
+            path.exists()
+        } else {
+            crate::auth::store::remove_if_exists(path)?
+        };
+        if removed {
+            self.run("systemctl", &["daemon-reload"])?;
+        }
+        Ok(removed)
     }
 }
 

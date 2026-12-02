@@ -35,7 +35,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use base64::{
@@ -51,6 +51,7 @@ use super::{
 };
 use serde_json::json;
 
+use crate::agent::module_support::unix_now;
 use crate::auth::store::{self, Extra, Header, Record};
 use crate::prelude::*;
 
@@ -879,12 +880,6 @@ fn after(duration: Duration) -> Instant {
     Instant::now()
         .checked_add(duration)
         .unwrap_or_else(Instant::now)
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// A NetworkManager stand-in for tests, shared with the parent module's.

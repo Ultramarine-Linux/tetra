@@ -17,7 +17,9 @@
 
 use crate::actions;
 use crate::agent::dispatcher::RunAs;
-use crate::agent::module_support::{ModuleInfo, ModuleStatus, positional, run_for};
+use crate::agent::module_support::{
+    ModuleInfo, ModuleStatus, NamedPayload, REDACTED, positional, run_for,
+};
 use crate::agent::modules::Mod;
 use crate::prelude::*;
 
@@ -120,54 +122,32 @@ actions!(Action [payload user] => {
             false,
         )?.into_json())
     },
-    Start {
-        name: String,
-        #[serde(default)]
-        dry_run: bool,
-    } => {
-        Ok(run_for(
-            &INFO, "start", user,
-            "podman", ["start", positional("name", &payload.name)?], payload.dry_run,
-        )?.into_json())
-    },
-    Stop {
-        name: String,
-        #[serde(default)]
-        dry_run: bool,
-    } => {
-        Ok(run_for(
-            &INFO, "stop", user,
-            "podman", ["stop", positional("name", &payload.name)?], payload.dry_run,
-        )?.into_json())
-    },
-    Restart {
-        name: String,
-        #[serde(default)]
-        dry_run: bool,
-    } => {
-        Ok(run_for(
-            &INFO, "restart", user,
-            "podman", ["restart", positional("name", &payload.name)?], payload.dry_run,
-        )?.into_json())
-    },
-    Remove {
-        name: String,
-        #[serde(default)]
-        dry_run: bool,
-    } => {
-        Ok(run_for(
-            &INFO, "remove", user,
-            "podman", ["rm", positional("name", &payload.name)?], payload.dry_run,
-        )?.into_json())
-    }
+    Start: NamedPayload => container_verb("start", user, "start", &payload),
+    Stop: NamedPayload => container_verb("stop", user, "stop", &payload),
+    Restart: NamedPayload => container_verb("restart", user, "restart", &payload),
+    Remove: NamedPayload => container_verb("remove", user, "rm", &payload),
 });
+
+fn container_verb(
+    action: &str,
+    user: Option<&str>,
+    verb: &str,
+    payload: &NamedPayload,
+) -> Result<Value> {
+    Ok(run_for(
+        &INFO,
+        action,
+        user,
+        "podman",
+        [verb, positional("name", &payload.name)?],
+        payload.dry_run,
+    )?
+    .into_json())
+}
 
 const fn default_log_lines() -> u16 {
     100
 }
-
-/// What `inspect` shows in place of an environment value.
-const REDACTED: &str = "********";
 
 /// Hide environment values in an `inspect` result (its parsed `data` and the
 /// raw `stdout`): apps keep secrets there (`Environment=DB_PASSWORD=...`),
@@ -226,10 +206,10 @@ mod tests {
 
     #[test]
     fn dry_run_remove_does_not_call_podman() {
-        let response = Remove {
+        let response = Remove(NamedPayload {
             name: "app".into(),
             dry_run: true,
-        }
+        })
         .handle(None)
         .unwrap();
 

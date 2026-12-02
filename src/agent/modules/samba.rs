@@ -82,19 +82,15 @@ actions!(Action [payload user] => {
             "selinux": selinux,
         }))
     },
-    Reload: DryRunRequest => Ok(run_for(
-        &INFO, "reload", user,
-        "systemctl", ["reload-or-restart", "smb.service"], payload.dry_run,
-    )?.into_json()),
-    Enable: DryRunRequest => Ok(run_for(
-        &INFO, "enable", user,
-        "systemctl", ["enable", "--now", "smb.service"], payload.dry_run,
-    )?.into_json()),
-    Disable: DryRunRequest => Ok(run_for(
-        &INFO, "disable", user,
-        "systemctl", ["disable", "--now", "smb.service"], payload.dry_run,
-    )?.into_json()),
+    Reload: DryRunRequest => smb_unit("reload", user, &["reload-or-restart"], payload.dry_run),
+    Enable: DryRunRequest => smb_unit("enable", user, &["enable", "--now"], payload.dry_run),
+    Disable: DryRunRequest => smb_unit("disable", user, &["disable", "--now"], payload.dry_run),
 });
+
+fn smb_unit(action: &str, user: Option<&str>, verb: &[&str], dry_run: bool) -> Result<Value> {
+    let args: Vec<&str> = verb.iter().copied().chain(["smb.service"]).collect();
+    Ok(run_for(&INFO, action, user, "systemctl", &args, dry_run)?.into_json())
+}
 
 /// Extracts share section names from smb.conf contents.
 ///
