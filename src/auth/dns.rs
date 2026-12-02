@@ -200,7 +200,7 @@ pub fn validate(provider: DnsProvider, credentials: &DnsCredentials) -> Result<(
 
 /// The environment variable that carries `key`.
 #[must_use]
-pub fn env_var(key: &str) -> String {
+fn env_var(key: &str) -> String {
     format!("TETRA_DNS_{}", key.to_ascii_uppercase())
 }
 

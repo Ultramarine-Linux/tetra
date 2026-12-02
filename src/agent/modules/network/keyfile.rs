@@ -154,13 +154,13 @@ impl Method for Ipv6Method {
 
 /// The connection profile name for a request: `name`, or the interface.
 #[must_use]
-pub fn connection_name(request: &NetworkConfigureRequest) -> &str {
+pub(super) fn connection_name(request: &NetworkConfigureRequest) -> &str {
     request.name.as_deref().unwrap_or(&request.interface)
 }
 
 /// Where a profile's 802.1X certificate and key paths may point.
 #[derive(Clone, Copy, Debug)]
-pub struct CertRoots<'a> {
+pub(super) struct CertRoots<'a> {
     /// The host's certificate store ([`PKI_DIR`]).
     pub pki: &'a Path,
     /// Where Tetra stores PEM contents, one directory per profile
@@ -192,7 +192,10 @@ impl CertRoots<'_> {
 ///
 /// # Errors
 /// Errs with a message naming the offending field.
-pub fn validate(request: &mut NetworkConfigureRequest, cert_roots: &CertRoots<'_>) -> Result<()> {
+pub(super) fn validate(
+    request: &mut NetworkConfigureRequest,
+    cert_roots: &CertRoots<'_>,
+) -> Result<()> {
     validate_interface(&request.interface)?;
     if let Some(name) = &request.name {
         validate_name(name)?;
@@ -491,13 +494,13 @@ fn ensure_unique<A: Family>(
 
 /// Render a validated request into keyfile contents.
 #[must_use]
-pub fn render(request: &NetworkConfigureRequest, uuid: &str) -> String {
+pub(super) fn render(request: &NetworkConfigureRequest, uuid: &str) -> String {
     render_keyfile(request, uuid, false)
 }
 
 /// [`render`] with 802.1X passwords replaced, for responses.
 #[must_use]
-pub fn render_redacted(request: &NetworkConfigureRequest, uuid: &str) -> String {
+pub(super) fn render_redacted(request: &NetworkConfigureRequest, uuid: &str) -> String {
     render_keyfile(request, uuid, true)
 }
 
@@ -676,7 +679,7 @@ fn render_family<M: Method, A: Family>(
 /// The `uuid` of an existing keyfile's `[connection]` section, so rewriting
 /// a profile keeps its identity.
 #[must_use]
-pub fn existing_uuid(contents: &[u8]) -> Option<String> {
+pub(super) fn existing_uuid(contents: &[u8]) -> Option<String> {
     let contents = std::str::from_utf8(contents).ok()?;
     let mut in_connection = false;
     for line in contents.lines().map(str::trim) {
@@ -703,7 +706,7 @@ fn is_uuid(value: &str) -> bool {
 
 /// A random (version 4) UUID for a new profile.
 #[must_use]
-pub fn new_uuid() -> String {
+pub(super) fn new_uuid() -> String {
     let mut bytes = [0_u8; 16];
     rand::rng().fill(&mut bytes[..]);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

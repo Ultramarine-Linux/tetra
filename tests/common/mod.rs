@@ -9,9 +9,9 @@ use tetra::auth::{
     testing::TestHost,
 };
 
-pub use tetra::auth::sessions::ClientKind::{Dashboard, Oobe};
+pub(crate) use tetra::auth::sessions::ClientKind::{Dashboard, Oobe};
 
-pub async fn call(
+pub(crate) async fn call(
     service: &AuthService,
     client: ClientKind,
     token: Option<&str>,
@@ -32,7 +32,7 @@ pub async fn call(
 }
 
 /// Call and expect success, returning the result.
-pub async fn ok(
+pub(crate) async fn ok(
     service: &AuthService,
     client: ClientKind,
     token: Option<&str>,
@@ -45,7 +45,7 @@ pub async fn ok(
 }
 
 /// Call and expect failure with `code`.
-pub async fn fails(
+pub(crate) async fn fails(
     service: &AuthService,
     client: ClientKind,
     token: Option<&str>,
@@ -64,7 +64,7 @@ pub async fn fails(
 
 /// A host with `alice` (regular user) and `root-admin` (`admin`, in wheel),
 /// both with password `hunter2`.
-pub fn host(dir: &std::path::Path) -> TestHost {
+pub(crate) fn host(dir: &std::path::Path) -> TestHost {
     let host = TestHost::new(dir).unwrap();
     host.accounts.add("alice", 1000, &[]);
     host.accounts.add("admin", 1001, &["wheel"]);
@@ -74,7 +74,7 @@ pub fn host(dir: &std::path::Path) -> TestHost {
 }
 
 /// Log in with a password (no second factor) and return the token.
-pub async fn login(service: &AuthService, username: &str) -> String {
+pub(crate) async fn login(service: &AuthService, username: &str) -> String {
     let result = ok(
         service,
         Dashboard,
@@ -88,13 +88,13 @@ pub async fn login(service: &AuthService, username: &str) -> String {
 }
 
 /// A fresh host with no accounts and no administrator yet.
-pub fn fresh(dir: &std::path::Path) -> TestHost {
+pub(crate) fn fresh(dir: &std::path::Path) -> TestHost {
     TestHost::new(dir).unwrap()
 }
 
 /// Redeem the setup code from `192.0.2.50`, returning a setup session's
 /// token and public ID.
-pub async fn setup_session(host: &TestHost) -> (String, String) {
+pub(crate) async fn setup_session(host: &TestHost) -> (String, String) {
     let code = host.service.publish_setup_code().unwrap().unwrap();
     let session = ok(
         &host.service,
@@ -111,11 +111,11 @@ pub async fn setup_session(host: &TestHost) -> (String, String) {
 }
 
 /// A setup session's token.
-pub async fn setup_token(host: &TestHost) -> String {
+pub(crate) async fn setup_token(host: &TestHost) -> String {
     setup_session(host).await.0
 }
 
 /// `access.set` from the OOBE with `token`.
-pub async fn access_set(host: &TestHost, token: &str, params: Value) -> Response {
+pub(crate) async fn access_set(host: &TestHost, token: &str, params: Value) -> Response {
     call(&host.service, Oobe, Some(token), "access.set", params).await
 }

@@ -22,7 +22,7 @@ use crate::auth::store::Cached;
 use crate::prelude::*;
 
 /// Groups whose members are administrators.
-pub const ADMIN_GROUPS: &[&str] = &["ultramarine-admin", "wheel"];
+const ADMIN_GROUPS: &[&str] = &["ultramarine-admin", "wheel"];
 /// Accounts that never log in to the dashboard, whatever their shell.
 pub const DEFAULT_EXCLUDED: &[&str] = &["ultramarine-apps"];
 const DEFAULT_UID_MIN: u32 = 1000;

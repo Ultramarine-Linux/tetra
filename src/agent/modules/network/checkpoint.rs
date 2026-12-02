@@ -55,7 +55,7 @@ fn device(interface: &str) -> Result<String> {
 
 /// Snapshot `interface`'s device, rolled back after `timeout_secs` unless
 /// destroyed. Returns the checkpoint's object path.
-pub fn create(interface: &str, timeout_secs: u32) -> Result<String> {
+pub(super) fn create(interface: &str, timeout_secs: u32) -> Result<String> {
     let device = device(interface)?;
     let result = call(
         "CheckpointCreate",
@@ -74,14 +74,14 @@ pub fn create(interface: &str, timeout_secs: u32) -> Result<String> {
 }
 
 /// Keep the current configuration and drop `checkpoint`.
-pub fn destroy(checkpoint: &str) -> Result<()> {
+pub(super) fn destroy(checkpoint: &str) -> Result<()> {
     validate(checkpoint)?;
     call("CheckpointDestroy", "o", &[checkpoint]).map(drop)
 }
 
 /// Roll back to `checkpoint` now (which also destroys it). Errs when it
 /// does not exist or a device failed to roll back.
-pub fn rollback(checkpoint: &str) -> Result<()> {
+pub(super) fn rollback(checkpoint: &str) -> Result<()> {
     validate(checkpoint)?;
     let result = call("CheckpointRollback", "o", &[checkpoint])?;
     let failed = rollback_failures(&result.stdout)?;
@@ -94,7 +94,7 @@ pub fn rollback(checkpoint: &str) -> Result<()> {
 }
 
 /// Restart `checkpoint`'s timeout: it now rolls back `timeout_secs` from now.
-pub fn adjust_timeout(checkpoint: &str, timeout_secs: u32) -> Result<()> {
+pub(super) fn adjust_timeout(checkpoint: &str, timeout_secs: u32) -> Result<()> {
     validate(checkpoint)?;
     call(
         "CheckpointAdjustRollbackTimeout",
@@ -105,7 +105,7 @@ pub fn adjust_timeout(checkpoint: &str, timeout_secs: u32) -> Result<()> {
 }
 
 /// Every checkpoint NetworkManager holds.
-pub fn list() -> Result<Vec<String>> {
+pub(super) fn list() -> Result<Vec<String>> {
     let result = busctl(&["get-property", SERVICE, OBJECT, INTERFACE, "Checkpoints"])?;
     let value: Value =
         serde_json::from_str(&result.stdout).context("failed to parse `busctl` output")?;
@@ -123,7 +123,7 @@ pub fn list() -> Result<Vec<String>> {
 
 /// Refuse anything but a checkpoint object path, such as one read back
 /// from Tetra's state file.
-pub fn validate(checkpoint: &str) -> Result<()> {
+pub(super) fn validate(checkpoint: &str) -> Result<()> {
     ensure!(
         checkpoint
             .strip_prefix(CHECKPOINT_PREFIX)

@@ -10,7 +10,7 @@ use subtle::ConstantTimeEq;
 use super::{sessions::hex, store::Extra, users::RecoveryCode};
 
 /// Codes issued per enrollment.
-pub const COUNT: usize = 10;
+const COUNT: usize = 10;
 const CODE_CHARS: usize = 10;
 const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 

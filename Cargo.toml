@@ -136,12 +136,16 @@ webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }
 [lints]
 workspace = true
 
+[workspace.lints.rust]
+unreachable_pub = "warn"
+
 [workspace.lints.clippy]
 complexity = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 suspicious = { level = "warn", priority = -1 }
 
+redundant_pub_crate = "allow"
 disallowed_macros = "deny"
 excessive_nesting = "warn"
 

@@ -21,11 +21,11 @@ use crate::prelude::*;
 use super::store::{self, Extra, Header, Record, Tolerant};
 
 /// Prefix that makes tokens easy to recognize in logs and secret scanners.
-pub const TOKEN_PREFIX: &str = "tts_";
+const TOKEN_PREFIX: &str = "tts_";
 const TOKEN_BYTES: usize = 32;
 const PUBLIC_ID_CHARS: usize = 16;
 /// Live sessions per account; a new one ends the least recently used.
-pub const MAX_SESSIONS_PER_USER: usize = 32;
+const MAX_SESSIONS_PER_USER: usize = 32;
 
 /// Which local client a connection (and so a token) belongs to, from the
 /// peer's credentials.
@@ -162,7 +162,7 @@ pub struct SessionStore {
 
 /// Hash a token for lookup and storage.
 #[must_use]
-pub fn hash_token(token: &str) -> String {
+fn hash_token(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
 }
 

@@ -46,7 +46,7 @@ const ICON_TYPES: &[&str] = &["png", "jpeg", "gif", "webp", "svg+xml"];
 /// root can read, so Caddy can serve it.
 pub const DEFAULT_PUBLIC_DIR: &str = "/var/lib/tetra-public";
 /// File name of the public page inside the public directory.
-pub const PUBLIC_PAGE: &str = "index.html";
+const PUBLIC_PAGE: &str = "index.html";
 const PUBLIC_DIR_MODE: u32 = 0o755;
 const PUBLIC_FILE_MODE: u32 = 0o644;
 
@@ -186,7 +186,7 @@ pub struct Viewer {
 impl Entry {
     /// The one visibility rule behind `list`, `get` and `can_access`.
     #[must_use]
-    pub fn visible_to(&self, viewer: &Viewer) -> bool {
+    fn visible_to(&self, viewer: &Viewer) -> bool {
         if viewer.admin {
             return true;
         }
@@ -208,7 +208,7 @@ impl Entry {
     /// The URL to open: built from the route for catalog entries (when there
     /// is an access configuration), as stored otherwise.
     #[must_use]
-    pub fn resolved_url(&self, access: Option<&AccessConfig>) -> String {
+    fn resolved_url(&self, access: Option<&AccessConfig>) -> String {
         if self.source.known() == Some(&Source::Catalog)
             && let (Some(route), Some(access)) = (&self.route, access)
         {
@@ -626,7 +626,7 @@ p{color:#5f6368}\
 /// The page loads nothing from anywhere (its CSP allows only inline styles
 /// and `data:` images).
 #[must_use]
-pub fn public_html(entries: &[Entry], access: Option<&AccessConfig>) -> String {
+fn public_html(entries: &[Entry], access: Option<&AccessConfig>) -> String {
     let items = entries
         .iter()
         .filter(|entry| entry.public)

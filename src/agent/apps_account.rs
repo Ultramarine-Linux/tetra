@@ -549,7 +549,7 @@ pub(crate) mod tests {
 
     /// An owner whose chown records the paths it was asked to give away,
     /// relative to `home`.
-    pub fn recording_owner(home: &Path) -> (Owner, Arc<std::sync::Mutex<Vec<String>>>) {
+    pub(crate) fn recording_owner(home: &Path) -> (Owner, Arc<std::sync::Mutex<Vec<String>>>) {
         let chowned = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = Arc::clone(&chowned);
         let base = home.to_path_buf();

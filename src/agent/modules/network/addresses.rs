@@ -12,7 +12,7 @@ use crate::prelude::*;
 /// Where an address is reachable from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum AddressScope {
+pub(super) enum AddressScope {
     /// Publicly routable unicast.
     Global,
     /// IPv4 private-use (RFC 1918) or shared (RFC 6598, CGNAT) space.
@@ -29,7 +29,7 @@ pub enum AddressScope {
 impl AddressScope {
     /// Classify `address` by prefix.
     #[must_use]
-    pub fn of(address: IpAddr) -> Self {
+    pub(super) fn of(address: IpAddr) -> Self {
         match address {
             IpAddr::V4(address) => Self::of_v4(address),
             IpAddr::V6(address) => address
@@ -75,14 +75,14 @@ impl AddressScope {
     /// link. Private IPv4 and ULA count: a remote administrator may well be
     /// reaching the host over a LAN or VPN.
     #[must_use]
-    pub const fn is_routable(self) -> bool {
+    pub(super) const fn is_routable(self) -> bool {
         matches!(self, Self::Global | Self::Private | Self::Ula)
     }
 }
 
 /// One address assigned to an interface, as reported by `ip -json addr show`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct InterfaceAddress {
+pub(super) struct InterfaceAddress {
     pub interface: String,
     pub family: &'static str,
     pub address: IpAddr,
@@ -93,7 +93,7 @@ pub struct InterfaceAddress {
 /// Flatten `ip -json addr show` output into classified addresses. Entries
 /// that do not parse are skipped rather than failing the whole listing.
 #[must_use]
-pub fn parse_ip_addr_json(data: &Value) -> Vec<InterfaceAddress> {
+pub(super) fn parse_ip_addr_json(data: &Value) -> Vec<InterfaceAddress> {
     let Some(links) = data.as_array() else {
         return Vec::new();
     };

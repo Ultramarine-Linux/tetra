@@ -48,7 +48,7 @@ use super::{
     store::{self, Extra, Header, Record, StoreLock},
 };
 
-pub const MARKER_FILE: &str = "setup-complete";
+const MARKER_FILE: &str = "setup-complete";
 const CODE_FILE: &str = "setup-code.json";
 const RUN_CODE_FILE: &str = "setup-code";
 const ISSUE_FILE: &str = "50-tetra-setup.issue";
@@ -56,18 +56,18 @@ const CODE_PURPOSE: &str = "setup-code";
 const CODE_CHARS: usize = 8;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Wrong codes allowed before backoff starts.
-pub const FREE_ATTEMPTS: u32 = 3;
+const FREE_ATTEMPTS: u32 = 3;
 /// Wrong codes after which the code is replaced.
-pub const ROTATE_AFTER: u32 = 20;
+const ROTATE_AFTER: u32 = 20;
 /// Longest wait between attempts, in seconds.
-pub const MAX_BACKOFF: i64 = 300;
+const MAX_BACKOFF: i64 = 300;
 
 /// Wrong codes allowed per address before its own backoff starts.
-pub const ADDRESS_FREE_ATTEMPTS: u32 = 3;
+const ADDRESS_FREE_ATTEMPTS: u32 = 3;
 /// First per-address wait, in seconds; it doubles with every further failure.
-pub const ADDRESS_BASE_BACKOFF: i64 = 30;
+const ADDRESS_BASE_BACKOFF: i64 = 30;
 /// Longest per-address wait, in seconds.
-pub const ADDRESS_MAX_BACKOFF: i64 = 3600;
+const ADDRESS_MAX_BACKOFF: i64 = 3600;
 /// Addresses remembered at most; the least recently seen are forgotten first.
 const ADDRESS_MAX_TRACKED: usize = 4096;
 

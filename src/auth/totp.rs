@@ -9,7 +9,7 @@ use totp_rs::{Builder, Secret, Totp};
 use crate::prelude::*;
 
 /// Shown by authenticator apps next to the account name.
-pub const ISSUER: &str = "Ultramarine Server";
+const ISSUER: &str = "Ultramarine Server";
 const SECRET_BYTES: usize = 20;
 
 /// A fresh random shared secret.

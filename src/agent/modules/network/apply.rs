@@ -57,11 +57,11 @@ use crate::prelude::*;
 
 /// How long a change that dropped every routable address waits for
 /// `network.confirm` before it is rolled back.
-pub const ROLLBACK_AFTER: Duration = Duration::from_secs(60);
+pub(super) const ROLLBACK_AFTER: Duration = Duration::from_secs(60);
 
 /// Where the change awaiting confirmation is recorded, so it survives a
 /// Tetra restart.
-pub const PENDING_STATE: &str = "/var/lib/tetra/network/pending.json";
+pub(super) const PENDING_STATE: &str = "/var/lib/tetra/network/pending.json";
 
 /// How long after NetworkManager's rollback Tetra finishes it, so the two
 /// do not race.
@@ -74,7 +74,7 @@ const SETTLE_POLL: Duration = Duration::from_millis(500);
 
 /// The host operations safe apply needs, so the logic can be tested
 /// without NetworkManager.
-pub trait NetworkHost: Send + Sync {
+pub(super) trait NetworkHost: Send + Sync {
     /// Routable addresses currently assigned to `interface`.
     fn routable_addresses(&self, interface: &str) -> Result<Vec<IpAddr>>;
     /// Gateways of `interface`'s default routes, IPv4 and IPv6.
@@ -260,7 +260,7 @@ impl TryFrom<Saved> for Pending {
 
 /// One change to apply.
 #[derive(Debug, Clone)]
-pub struct Change<'a> {
+pub(super) struct Change<'a> {
     pub interface: &'a str,
     pub path: &'a Path,
     pub uuid: &'a str,
@@ -329,7 +329,7 @@ impl Shared {
 }
 
 /// Applies changes and owns the (at most one) pending rollback.
-pub struct SafeApply {
+pub(super) struct SafeApply {
     shared: Arc<Shared>,
     /// Whether the state file was read: on first use rather than on
     /// construction, which must not touch the host.
@@ -343,13 +343,13 @@ impl SafeApply {
     /// Safe apply on `host`, recording pending changes in
     /// [`PENDING_STATE`].
     #[must_use]
-    pub fn new(host: Arc<dyn NetworkHost>) -> Self {
+    pub(super) fn new(host: Arc<dyn NetworkHost>) -> Self {
         Self::with_state(host, PathBuf::from(PENDING_STATE))
     }
 
     /// Safe apply on `host`, recording pending changes in `state`.
     #[must_use]
-    pub fn with_state(host: Arc<dyn NetworkHost>, state: PathBuf) -> Self {
+    pub(super) fn with_state(host: Arc<dyn NetworkHost>, state: PathBuf) -> Self {
         Self::with_timing(host, state, ROLLBACK_AFTER, SETTLE_TIMEOUT, ROLLBACK_GRACE)
     }
 
@@ -399,7 +399,7 @@ impl SafeApply {
     /// Recover a change a previous Tetra left awaiting confirmation (see
     /// [`lock_pending`](Self::lock_pending)). Meant for startup; every other
     /// method does this too.
-    pub fn recover(&self) {
+    pub(super) fn recover(&self) {
         drop(self.lock_pending());
     }
 
@@ -410,7 +410,7 @@ impl SafeApply {
     /// Errs when another change is awaiting confirmation or the keyfile
     /// cannot be written. Activation failures do not error: they are
     /// reported in the response and covered by the rollback.
-    pub fn apply(&self, change: &Change<'_>) -> Result<Value> {
+    pub(super) fn apply(&self, change: &Change<'_>) -> Result<Value> {
         self.apply_with(change, false)
     }
 
@@ -420,7 +420,7 @@ impl SafeApply {
     ///
     /// # Errors
     /// As [`apply`](Self::apply), and when activation fails.
-    pub fn apply_or_revert(&self, change: &Change<'_>) -> Result<Value> {
+    pub(super) fn apply_or_revert(&self, change: &Change<'_>) -> Result<Value> {
         self.apply_with(change, true)
     }
 
@@ -631,7 +631,7 @@ impl SafeApply {
     /// response that carried the token is often lost, since the change cut
     /// the connection it was sent on.
     #[must_use]
-    pub fn pending(&self) -> Value {
+    pub(super) fn pending(&self) -> Value {
         json!({ "pending": self.lock_pending().as_ref().map(Pending::shown) })
     }
 
@@ -650,7 +650,7 @@ impl SafeApply {
     ///
     /// # Errors
     /// Errs when a change to `path` awaits confirmation.
-    pub fn ensure_settled(&self, path: &Path) -> Result<()> {
+    pub(super) fn ensure_settled(&self, path: &Path) -> Result<()> {
         ensure!(
             self.lock_pending()
                 .as_ref()
@@ -668,7 +668,7 @@ impl SafeApply {
     /// confirmed or rolled back), when NetworkManager rolled it back just
     /// now, or when its checkpoint cannot be destroyed (the change then
     /// stays pending).
-    pub fn confirm(&self, token: &str) -> Result<Value> {
+    pub(super) fn confirm(&self, token: &str) -> Result<Value> {
         let mut pending = self.lock_pending();
         let change = pending
             .take_if(|change| change.token == token)
@@ -904,7 +904,7 @@ pub(super) mod fake {
     /// whatever keyfile writes a test scripts with
     /// [`FakeHost::rollback_writes`].
     #[derive(Default)]
-    pub struct FakeHost {
+    pub(crate) struct FakeHost {
         addresses: Mutex<Vec<IpAddr>>,
         after_activate: Mutex<Option<Vec<IpAddr>>>,
         gateways: Mutex<Vec<IpAddr>>,
@@ -922,53 +922,53 @@ pub(super) mod fake {
     }
 
     impl FakeHost {
-        pub fn with(addresses: &[&str], active: Option<&str>) -> Arc<Self> {
+        pub(crate) fn with(addresses: &[&str], active: Option<&str>) -> Arc<Self> {
             let host = Self::default();
             *lock(&host.addresses) = addresses.iter().map(|a| a.parse().unwrap()).collect();
             *lock(&host.active) = active.map(str::to_owned);
             Arc::new(host)
         }
 
-        pub fn after_activate(&self, addresses: &[&str]) {
+        pub(crate) fn after_activate(&self, addresses: &[&str]) {
             *lock(&self.after_activate) =
                 Some(addresses.iter().map(|a| a.parse().unwrap()).collect());
         }
 
         /// Default route gateways now, and after the next activation.
-        pub fn gateways(&self, now: &[&str], after_activate: &[&str]) {
+        pub(crate) fn gateways(&self, now: &[&str], after_activate: &[&str]) {
             *lock(&self.gateways) = now.iter().map(|a| a.parse().unwrap()).collect();
             *lock(&self.gateways_after_activate) =
                 Some(after_activate.iter().map(|a| a.parse().unwrap()).collect());
         }
 
         /// Activating `uuid` fails from now on.
-        pub fn fail_activation_of(&self, uuid: &str) {
+        pub(crate) fn fail_activation_of(&self, uuid: &str) {
             *lock(&self.fail_uuid) = Some(uuid.to_owned());
         }
 
         /// Relabelling `path` fails from now on.
-        pub fn fail_relabel_of(&self, path: &Path) {
+        pub(crate) fn fail_relabel_of(&self, path: &Path) {
             *lock(&self.fail_relabel) = Some(path.to_path_buf());
         }
 
-        pub fn fail_every_activation(&self) {
+        pub(crate) fn fail_every_activation(&self) {
             self.fail_every_activation.store(true, Ordering::Relaxed);
         }
 
         /// Creating checkpoints fails from now on, as on a host without
         /// NetworkManager's D-Bus API.
-        pub fn without_checkpoints(&self) {
+        pub(crate) fn without_checkpoints(&self) {
             self.no_checkpoints.store(true, Ordering::Relaxed);
         }
 
         /// A rollback writes `contents` to `path`, or removes it: how
         /// NetworkManager restores a profile, or deletes a new one.
-        pub fn rollback_writes(&self, path: &Path, contents: Option<&[u8]>) {
+        pub(crate) fn rollback_writes(&self, path: &Path, contents: Option<&[u8]>) {
             lock(&self.rollback_writes).push((path.to_path_buf(), contents.map(<[u8]>::to_vec)));
         }
 
         /// NetworkManager's timeouts fire: every checkpoint rolls back.
-        pub fn expire_checkpoints(&self) {
+        pub(crate) fn expire_checkpoints(&self) {
             let paths: Vec<_> = lock(&self.checkpoints)
                 .iter()
                 .map(|cp| cp.path.clone())
@@ -980,21 +980,21 @@ pub(super) mod fake {
         }
 
         /// NetworkManager restarts, dropping every checkpoint.
-        pub fn restart(&self) {
+        pub(crate) fn restart(&self) {
             lock(&self.checkpoints).clear();
         }
 
-        pub fn calls(&self) -> Vec<String> {
+        pub(crate) fn calls(&self) -> Vec<String> {
             lock(&self.calls).clone()
         }
 
         /// Checkpoint operations, as `create`, `adjust`, `destroy` and
         /// `rollback`.
-        pub fn checkpoint_calls(&self) -> Vec<String> {
+        pub(crate) fn checkpoint_calls(&self) -> Vec<String> {
             lock(&self.checkpoint_calls).clone()
         }
 
-        pub fn held_checkpoints(&self) -> usize {
+        pub(crate) fn held_checkpoints(&self) -> usize {
             lock(&self.checkpoints).len()
         }
 

@@ -36,7 +36,7 @@ use super::{
 /// against the dashboard Quadlet's published port.
 pub const DEFAULT_DASHBOARD_UPSTREAM: &str = "127.0.0.1:3972";
 /// Relying party name shown by browsers and authenticators.
-pub const RP_NAME: &str = "Ultramarine Server";
+const RP_NAME: &str = "Ultramarine Server";
 /// The default HTTPS port, which origins leave out.
 pub const HTTPS_PORT: u16 = 443;
 /// Port browsers use for the OOBE's Caddy site.

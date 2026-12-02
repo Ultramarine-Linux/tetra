@@ -80,7 +80,7 @@ impl Page {
         }
     }
 
-    pub const ALL: [Self; 11] = [
+    const ALL: [Self; 11] = [
         Launcher,
         SystemServices,
         Apps,
@@ -439,7 +439,7 @@ pub type Permissions = BTreeMap<Page, Level>;
 
 /// Permissions every non-admin has.
 #[must_use]
-pub fn default_permissions() -> Permissions {
+fn default_permissions() -> Permissions {
     BTreeMap::from([(Launcher, View)])
 }
 
@@ -469,7 +469,7 @@ impl Principal {
     /// Whether this principal meets `requirement`. The setup session meets
     /// only [`Authenticated`]; its actions come from [`SETUP_ALLOWED`].
     #[must_use]
-    pub fn meets(&self, requirement: Requirement) -> bool {
+    fn meets(&self, requirement: Requirement) -> bool {
         match self {
             Self::RemoteController => true,
             Self::Setup => requirement == Authenticated,
@@ -492,7 +492,7 @@ impl Principal {
 /// One user's grants as stored: page names as written, so pages and levels
 /// from a newer build survive a rewrite. Only the entries this build
 /// understands grant anything ([`known_permissions`]).
-pub type StoredGrants = BTreeMap<String, Tolerant<Level>>;
+type StoredGrants = BTreeMap<String, Tolerant<Level>>;
 
 /// The page a stored key names, if this build knows it (earlier names
 /// included).
@@ -503,7 +503,7 @@ fn parse_page(key: &str) -> Option<Page> {
 /// The pages and levels of `stored` that this build knows. Unknown entries
 /// grant nothing.
 #[must_use]
-pub fn known_permissions(stored: &StoredGrants) -> Permissions {
+fn known_permissions(stored: &StoredGrants) -> Permissions {
     let mut permissions = Permissions::new();
     for (key, level) in stored {
         if let (Some(page), Some(level)) = (parse_page(key), level.known()) {
@@ -516,7 +516,7 @@ pub fn known_permissions(stored: &StoredGrants) -> Permissions {
 
 /// Stored grants, keyed by UID.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct GrantsFile {
+struct GrantsFile {
     #[serde(flatten)]
     header: Header,
     #[serde(default)]

@@ -691,12 +691,12 @@ pub(super) mod fake_systemctl {
     use std::{path::PathBuf, time::Duration};
 
     /// A `systemctl` that logs its arguments and lists `listing`.
-    pub struct FakeSystemctl {
+    pub(crate) struct FakeSystemctl {
         dir: tempfile::TempDir,
     }
 
     impl FakeSystemctl {
-        pub fn new(listing: &str) -> Self {
+        pub(crate) fn new(listing: &str) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let dir = tempfile::tempdir().unwrap();
             let log = dir.path().join("log");
@@ -729,11 +729,11 @@ pub(super) mod fake_systemctl {
             panic!("the fake systemctl stayed busy");
         }
 
-        pub fn path(&self) -> PathBuf {
+        pub(crate) fn path(&self) -> PathBuf {
             self.dir.path().join("systemctl")
         }
 
-        pub fn calls(&self) -> Vec<String> {
+        pub(crate) fn calls(&self) -> Vec<String> {
             std::fs::read_to_string(self.dir.path().join("log"))
                 .unwrap_or_default()
                 .lines()

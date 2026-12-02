@@ -22,10 +22,10 @@ use crate::prelude::*;
 use crate::types::{Wired8021x, is_pem};
 
 /// Where PEM contents are stored, one directory per connection profile.
-pub const CERTS_DIR: &str = "/etc/pki/tetra/802-1x";
+pub(super) const CERTS_DIR: &str = "/etc/pki/tetra/802-1x";
 
 /// PEM contents to store at `path`. `Debug` leaves the contents out.
-pub struct PemFile {
+pub(super) struct PemFile {
     pub path: PathBuf,
     contents: Vec<u8>,
 }
@@ -41,7 +41,7 @@ impl std::fmt::Debug for PemFile {
 /// Replace each PEM value in `settings` with the path it is stored at in
 /// `dir` (the profile's directory), returning the files to write.
 #[must_use]
-pub fn externalize(settings: &mut Wired8021x, dir: &Path) -> Vec<PemFile> {
+pub(super) fn externalize(settings: &mut Wired8021x, dir: &Path) -> Vec<PemFile> {
     let mut files = Vec::new();
     for (stem, value) in [
         ("ca-cert", &mut settings.ca_cert),
@@ -68,7 +68,7 @@ pub fn externalize(settings: &mut Wired8021x, dir: &Path) -> Vec<PemFile> {
 ///
 /// # Errors
 /// Errs when a directory is a symlink or any filesystem step fails.
-pub fn write(files: &[PemFile]) -> Result<Vec<PathBuf>> {
+pub(super) fn write(files: &[PemFile]) -> Result<Vec<PathBuf>> {
     let mut written = Vec::new();
     let mut prepared = Vec::new();
     for file in files {
@@ -97,7 +97,7 @@ pub fn write(files: &[PemFile]) -> Result<Vec<PathBuf>> {
 /// validation renders a path the request gave), and `dir` itself once it is
 /// empty. Failures are
 /// logged, not returned: the profile change itself has already happened.
-pub fn prune(dir: &Path, keyfile: Option<&[u8]>) {
+pub(super) fn prune(dir: &Path, keyfile: Option<&[u8]>) {
     let keyfile = keyfile.map_or_default(String::from_utf8_lossy);
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,

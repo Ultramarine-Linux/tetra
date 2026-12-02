@@ -23,7 +23,7 @@ pub const DEFAULT_DIR: &str = "/var/lib/tetra/audit";
 const FILE: &str = "actions.jsonl";
 const ROTATED: &str = "actions.jsonl.1";
 /// Size at which the log rotates.
-pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

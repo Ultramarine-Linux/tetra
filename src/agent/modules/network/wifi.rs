@@ -25,13 +25,13 @@ const MAX_SSID_BYTES: usize = 32;
 const MAX_SAE_PASSWORD_LEN: usize = 128;
 
 /// The fields `nmcli device wifi list` prints for [`parse_scan`].
-pub const SCAN_FIELDS: &str = "IN-USE,SSID-HEX,SIGNAL,FREQ,SECURITY,WPA-FLAGS,RSN-FLAGS";
+pub(super) const SCAN_FIELDS: &str = "IN-USE,SSID-HEX,SIGNAL,FREQ,SECURITY,WPA-FLAGS,RSN-FLAGS";
 
 /// The security of a scanned network, as the OOBE names it, from least to
 /// most demanding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Security {
+pub(super) enum Security {
     Open,
     WpaPersonal,
     WpaEnterprise,
@@ -42,7 +42,7 @@ pub enum Security {
 
 /// How a `wpa-personal` network authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyManagement {
+pub(super) enum KeyManagement {
     /// WPA2 (or WPA2/WPA3 transition) with a pre-shared key.
     WpaPsk,
     /// WPA3-only networks.
@@ -51,7 +51,7 @@ pub enum KeyManagement {
 
 /// One network from a scan, strongest access point first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Network {
+pub(super) struct Network {
     pub ssid: String,
     pub security: Security,
     /// 0-100.
@@ -70,7 +70,7 @@ pub struct Network {
 /// left out; each SSID appears once, with its strongest access point's
 /// signal, sorted by signal.
 #[must_use]
-pub fn parse_scan(output: &str) -> Vec<Network> {
+pub(super) fn parse_scan(output: &str) -> Vec<Network> {
     let mut networks: BTreeMap<String, Network> = BTreeMap::new();
     for line in output.lines() {
         let fields = split_terse(line);
@@ -187,7 +187,7 @@ fn decode_ssid(hex: &str) -> Option<String> {
 /// The profile name and keyfile stem for an interface's Wi-Fi profile. Each
 /// interface has one, so connecting to another network replaces it.
 #[must_use]
-pub fn connection_name(interface: &str) -> String {
+pub(super) fn connection_name(interface: &str) -> String {
     format!("wifi-{interface}")
 }
 
@@ -200,7 +200,7 @@ pub fn connection_name(interface: &str) -> String {
 ///
 /// # Errors
 /// Errs with a message naming the offending field.
-pub fn validate(
+pub(super) fn validate(
     request: &mut NetworkConnectWifiRequest,
     key_management: KeyManagement,
     cert_roots: &CertRoots<'_>,
@@ -246,7 +246,7 @@ fn validate_password(password: &str, key_management: KeyManagement) -> Result<()
 
 /// Render a validated request into keyfile contents.
 #[must_use]
-pub fn render(
+pub(super) fn render(
     request: &NetworkConnectWifiRequest,
     key_management: KeyManagement,
     hidden: bool,
@@ -257,7 +257,7 @@ pub fn render(
 
 /// [`render`] with every password replaced, for responses.
 #[must_use]
-pub fn render_redacted(
+pub(super) fn render_redacted(
     request: &NetworkConnectWifiRequest,
     key_management: KeyManagement,
     hidden: bool,

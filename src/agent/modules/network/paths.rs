@@ -19,10 +19,10 @@ use std::{
 use crate::prelude::*;
 
 /// Where NetworkManager reads system-wide keyfile profiles from.
-pub const SYSTEM_CONNECTIONS_DIR: &str = "/etc/NetworkManager/system-connections";
+pub(super) const SYSTEM_CONNECTIONS_DIR: &str = "/etc/NetworkManager/system-connections";
 
 /// Keyfile extension NetworkManager loads from [`SYSTEM_CONNECTIONS_DIR`].
-pub const KEYFILE_EXTENSION: &str = ".nmconnection";
+pub(super) const KEYFILE_EXTENSION: &str = ".nmconnection";
 
 /// Largest keyfile Tetra will read or write.
 const MAX_KEYFILE_BYTES: u64 = 1024 * 1024;
@@ -33,7 +33,7 @@ const MAX_KEYFILE_BYTES: u64 = 1024 * 1024;
 /// Errs when the path is relative, contains `..`, lives outside `dir`, does
 /// not end in `.nmconnection`, or exists as anything other than a regular
 /// file (a symlink, directory, FIFO, ...).
-pub fn validate_keyfile_path(dir: &Path, path: &Path) -> Result<PathBuf> {
+pub(super) fn validate_keyfile_path(dir: &Path, path: &Path) -> Result<PathBuf> {
     let display = path.display();
     ensure!(
         path.is_absolute(),
@@ -73,7 +73,7 @@ pub fn validate_keyfile_path(dir: &Path, path: &Path) -> Result<PathBuf> {
 ///
 /// # Errors
 /// Errs when `name` would not produce a valid keyfile name.
-pub fn keyfile_path_for(dir: &Path, name: &str) -> Result<PathBuf> {
+pub(super) fn keyfile_path_for(dir: &Path, name: &str) -> Result<PathBuf> {
     validate_keyfile_path(dir, &dir.join(format!("{name}{KEYFILE_EXTENSION}")))
 }
 
@@ -118,7 +118,7 @@ fn ensure_regular_or_missing(path: &Path) -> Result<()> {
 /// # Errors
 /// Errs when the file is a symlink, not a regular file, hard-linked
 /// elsewhere, too large, or unreadable.
-pub fn read_keyfile(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(super) fn read_keyfile(path: &Path) -> Result<Option<Vec<u8>>> {
     let display = path.display();
     let file = match OpenOptions::new()
         .read(true)
@@ -150,7 +150,7 @@ pub fn read_keyfile(path: &Path) -> Result<Option<Vec<u8>>> {
 ///
 /// # Errors
 /// Errs when the contents are too large or any filesystem step fails.
-pub fn write_keyfile(path: &Path, contents: &[u8]) -> Result<()> {
+pub(super) fn write_keyfile(path: &Path, contents: &[u8]) -> Result<()> {
     ensure!(
         u64::try_from(contents.len()).is_ok_and(|len| len <= MAX_KEYFILE_BYTES),
         "keyfile contents are too large"
@@ -162,7 +162,7 @@ pub fn write_keyfile(path: &Path, contents: &[u8]) -> Result<()> {
 ///
 /// # Errors
 /// Errs when the path exists but cannot be removed.
-pub fn remove_keyfile(path: &Path) -> Result<()> {
+pub(super) fn remove_keyfile(path: &Path) -> Result<()> {
     crate::auth::store::remove(path)
 }
 
