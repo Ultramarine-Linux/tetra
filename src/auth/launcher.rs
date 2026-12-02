@@ -108,10 +108,7 @@ impl CatalogRoute {
     pub fn url(&self, access: &AccessConfig) -> Result<String> {
         let url = match access.mode {
             AccessMode::Domain => {
-                let port = access
-                    .port
-                    .map(|port| format!(":{port}"))
-                    .unwrap_or_default();
+                let port = access.port.map_or_default(|port| format!(":{port}"));
                 let domain = self
                     .domain
                     .known()

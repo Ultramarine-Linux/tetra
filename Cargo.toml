@@ -8,7 +8,6 @@ default-members = [".", "crates/tetra-recipe"]
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/Ultramarine-Linux/tetra"
-homepage = "https://github.com/Ultramarine-Linux/tetra"
 
 # Versions shared by `tetra` and `tetra-recipe`, kept in one place.
 [workspace.dependencies]
@@ -29,7 +28,6 @@ edition.workspace = true
 license.workspace = true
 description = "A modular host agent for Ultramarine Server and cloud hosts"
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://developer.fyralabs.com/tetra"
 
 [features]
@@ -178,3 +176,4 @@ unneeded_field_pattern = "warn"
 unwrap_in_result = "warn"
 missing_errors_doc = "allow"
 needless_for_each = "allow"
+empty_enums = "allow"

@@ -643,9 +643,8 @@ impl AppBundle {
             );
         }
 
-        let previous_units: HashSet<&str> = previous
-            .map(|manifest| manifest.units.iter().map(String::as_str).collect())
-            .unwrap_or_default();
+        let previous_units: HashSet<&str> =
+            previous.map_or_default(|manifest| manifest.units.iter().map(String::as_str).collect());
         for unit in &units {
             let path = safe_join(&self.base_dir, &unit.filename)?;
             if self.units.exists(&path)? && !previous_units.contains(unit.filename.as_str()) {
@@ -2062,7 +2061,7 @@ resources:
         assert_eq!(default["files_base_dir"], json!(files.path()));
         // The demo app is apps scope; with shared overrides, system scope
         // sees its manifest and refuses it as another scope's.
-        assert!(names(&list(Some("system"))).is_empty());
+        assert_eq!(names(&list(Some("system"))), [] as [std::string::String; 0]);
         let all = list(Some("all"));
         assert_eq!(names(&all), ["demo"]);
         assert_eq!(all["roots"].as_array().unwrap().len(), 2);

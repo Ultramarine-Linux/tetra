@@ -354,8 +354,7 @@ impl AuthService {
         let (uid, username) = caller.user()?;
         let passkeys: Vec<Value> = self
             .record(uid, username)?
-            .map(|record| record.passkeys)
-            .unwrap_or_default()
+            .map_or_default(|record| record.passkeys)
             .iter()
             .map(|stored| json!({ "id": stored.id, "name": stored.name, "created_at": stored.created_at, "last_used_at": stored.last_used_at }))
             .collect();

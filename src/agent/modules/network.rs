@@ -127,8 +127,7 @@ actions!(Action [payload user] => {
         let addresses = run_for(&INFO, "interfaces", user, "ip", ["-json", "addr", "show"], false)
             .ok()
             .and_then(|result: CommandResult| serde_json::from_str(&result.stdout).ok())
-            .map(|data: Value| parse_ip_addr_json(&data))
-            .unwrap_or_default();
+            .map_or_default(|data: Value| parse_ip_addr_json(&data));
         Ok(json!({ "interfaces": read_interfaces(Path::new(SYSFS_NET), &addresses).unwrap_or_default() }))
     },
     Status: NetworkInterfaceRequest => {
@@ -351,9 +350,7 @@ impl Profile {
     /// Point `settings`' PEM contents at the files they are stored as,
     /// returning those files for [`SafeApply`] to write.
     fn externalize(&self, settings: Option<&mut Wired8021x>) -> Vec<certs::PemFile> {
-        settings
-            .map(|settings| certs::externalize(settings, &self.certs))
-            .unwrap_or_default()
+        settings.map_or_default(|settings| certs::externalize(settings, &self.certs))
     }
 
     /// The change writing `contents` (and `pem_files`) as this profile.
@@ -745,7 +742,7 @@ mod tests {
             get_config(&NetworkConfigRequest { path: path.clone() }, dir.path()).unwrap_err();
             set_config(
                 &NetworkWriteConfigRequest {
-                    path: path.clone(),
+                    path,
                     contents: "x".into(),
                     dry_run: false,
                     selinux: None,
@@ -908,7 +905,7 @@ mod tests {
 
         assert!(format!("{error:#}").contains("radio is off"), "{error:#}");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-        assert!(host.calls().is_empty());
+        assert_eq!(host.calls(), [] as [std::string::String; 0]);
     }
 
     #[test]

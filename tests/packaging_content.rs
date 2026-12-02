@@ -24,5 +24,5 @@ fn shell_default_pam_service_matches_the_packaged_file() {
         pam_file.file_name().unwrap().to_str().unwrap(),
         tetra::agent::shell::pty::DEFAULT_PAM_SERVICE,
     );
-    assert!(!include_str!("../pam/tetra-shell").trim().is_empty());
+    assert_ne!(include_str!("../pam/tetra-shell").trim(), "");
 }

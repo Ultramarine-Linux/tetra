@@ -1516,7 +1516,7 @@ mod tests {
         assert!(format!("{error:#}").contains("restorecon"), "{error:#}");
         assert_eq!(fs::read_to_string(&path).unwrap(), old);
         assert!(old_certs.iter().all(|cert| cert.exists()));
-        assert!(host.calls().is_empty());
+        assert_eq!(host.calls(), [] as [std::string::String; 0]);
         assert_eq!(host.checkpoint_calls(), ["create", "destroy"]);
         assert!(!state(dir.path()).exists());
     }

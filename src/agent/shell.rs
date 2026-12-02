@@ -332,8 +332,7 @@ impl ShellServer {
         };
         let status = end
             .status
-            .map(|status| format!("; status {status}"))
-            .unwrap_or_default();
+            .map_or_default(|status| format!("; status {status}"));
         let detail = format!("unit {unit}.service; {:?}{status}", end.reason);
         let auth = auth.clone();
         tokio::task::spawn_blocking(move || {

@@ -98,7 +98,7 @@ pub fn write(files: &[PemFile]) -> Result<Vec<PathBuf>> {
 /// empty. Failures are
 /// logged, not returned: the profile change itself has already happened.
 pub fn prune(dir: &Path, keyfile: Option<&[u8]>) {
-    let keyfile = keyfile.map(String::from_utf8_lossy).unwrap_or_default();
+    let keyfile = keyfile.map_or_default(String::from_utf8_lossy);
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,

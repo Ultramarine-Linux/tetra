@@ -13,7 +13,11 @@
 //! `ultramarine-admin` or `wheel`, resolved fresh for every privileged action.
 
 use nix::unistd::{Gid, Group, User, getgrouplist};
+use std::collections::HashMap;
 use std::ffi::CString;
+use std::sync::Arc;
+
+use crate::auth::store::Cached;
 
 use crate::prelude::*;
 
@@ -35,6 +39,26 @@ pub enum ShadowState {
     /// PAM's account stack still applies.
     Missing,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShadowEntry {
+    locked: bool,
+    expires: Option<i64>,
+}
+
+impl ShadowEntry {
+    fn state(&self, today: i64) -> ShadowState {
+        if self.locked {
+            ShadowState::Locked
+        } else if self.expires.is_some_and(|days| today >= days) {
+            ShadowState::Expired
+        } else {
+            ShadowState::Active
+        }
+    }
+}
+
+type ShadowTable = HashMap<String, ShadowEntry>;
 
 /// A host account as seen by Tetra.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +102,7 @@ pub trait AccountSource: Send + Sync {
 pub struct SystemAccounts {
     pub passwd: PathBuf,
     pub shadow: PathBuf,
+    shadow_cache: Cached<ShadowTable>,
 }
 
 impl Default for SystemAccounts {
@@ -85,11 +110,22 @@ impl Default for SystemAccounts {
         Self {
             passwd: "/etc/passwd".into(),
             shadow: "/etc/shadow".into(),
+            shadow_cache: Cached::new(),
         }
     }
 }
 
 impl SystemAccounts {
+    fn shadow_table(&self) -> Result<Arc<ShadowTable>> {
+        self.shadow_cache.get((), &self.shadow, || {
+            match fs::read_to_string(&self.shadow) {
+                Ok(text) => Ok(parse_shadow(&text)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ShadowTable::new()),
+                Err(error) => Err(error)
+                    .with_context(|| format!("failed to read `{}`", self.shadow.display())),
+            }
+        })
+    }
     fn account(&self, user: User) -> Result<Account> {
         let name = CString::new(user.name.as_str())?;
         let groups = getgrouplist(&name, user.gid)
@@ -97,14 +133,10 @@ impl SystemAccounts {
             .into_iter()
             .filter_map(|gid: Gid| Group::from_gid(gid).ok().flatten().map(|group| group.name))
             .collect();
-        let shadow = match fs::read_to_string(&self.shadow) {
-            Ok(text) => shadow_state(&text, &user.name, today()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => ShadowState::Missing,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("failed to read `{}`", self.shadow.display()));
-            }
-        };
+        let shadow = self
+            .shadow_table()?
+            .get(&user.name)
+            .map_or(ShadowState::Missing, |entry| entry.state(today()));
         Ok(Account {
             uid: user.uid.as_raw(),
             gid: user.gid.as_raw(),
@@ -114,6 +146,21 @@ impl SystemAccounts {
             shadow,
         })
     }
+}
+
+fn parse_shadow(text: &str) -> ShadowTable {
+    let mut table = ShadowTable::new();
+    for line in text.lines() {
+        let mut fields = line.split(':');
+        let Some(name) = fields.next() else { continue };
+        let password = fields.next().unwrap_or_default();
+        let expires = fields.nth(5).and_then(|days| days.parse().ok());
+        table.entry(name.to_owned()).or_insert_with(|| ShadowEntry {
+            locked: password.starts_with(['!', '*']),
+            expires,
+        });
+    }
+    table
 }
 
 impl AccountSource for SystemAccounts {
@@ -241,29 +288,15 @@ fn today() -> i64 {
     crate::auth::clock::unix_timestamp() / SECONDS_PER_DAY
 }
 
-/// Interpret `name`'s line in shadow(5) text.
-fn shadow_state(shadow: &str, name: &str, today: i64) -> ShadowState {
-    let Some(fields) = shadow
-        .lines()
-        .map(|line| line.split(':').collect::<Vec<_>>())
-        .find(|fields| fields.first() == Some(&name))
-    else {
-        return ShadowState::Missing;
-    };
-    let password = fields.get(1).copied().unwrap_or_default();
-    if password.starts_with('!') || password.starts_with('*') {
-        return ShadowState::Locked;
-    }
-    let expire = fields.get(7).and_then(|days| days.parse::<i64>().ok());
-    if expire.is_some_and(|days| today >= days) {
-        return ShadowState::Expired;
-    }
-    ShadowState::Active
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shadow_state(shadow: &str, name: &str, today: i64) -> ShadowState {
+        parse_shadow(shadow)
+            .get(name)
+            .map_or(ShadowState::Missing, |entry| entry.state(today))
+    }
 
     fn policy() -> LoginPolicy {
         LoginPolicy {

@@ -276,7 +276,7 @@ impl AccessConfig {
     /// # Errors
     /// Fails only for a hostname that is not a valid URL host.
     pub fn origin(&self) -> Result<Url> {
-        let port = self.port.map(|port| format!(":{port}")).unwrap_or_default();
+        let port = self.port.map_or_default(|port| format!(":{port}"));
         Url::parse(&format!("https://{}{port}", self.url_host()))
             .context("invalid dashboard origin")
     }
@@ -328,7 +328,7 @@ impl AccessConfig {
         dns: Option<&DnsCredentials>,
     ) -> Result<crate::agent::modules::reverse_proxy::DashboardSite> {
         use crate::agent::modules::reverse_proxy::{DashboardSite, DashboardTls};
-        let port = self.port.map(|port| format!(":{port}")).unwrap_or_default();
+        let port = self.port.map_or_default(|port| format!(":{port}"));
         Ok(match self.mode {
             AccessMode::Domain => DashboardSite {
                 address: format!("{}{port}", self.hostname),

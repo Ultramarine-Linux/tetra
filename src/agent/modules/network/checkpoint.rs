@@ -182,10 +182,9 @@ mod tests {
 
     #[test]
     fn reports_devices_that_did_not_roll_back() {
-        assert!(
-            rollback_failures(r#"{"type":"a{su}","data":[{"/d/2":0}]}"#)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            rollback_failures(r#"{"type":"a{su}","data":[{"/d/2":0}]}"#).unwrap(),
+            [] as [std::string::String; 0]
         );
         let failed =
             rollback_failures(r#"{"type":"a{su}","data":[{"/d/2":0,"/d/3":1,"/d/4":3}]}"#).unwrap();

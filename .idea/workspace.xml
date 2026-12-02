@@ -8,10 +8,28 @@
       <package file="$PROJECT_DIR$">
         <feature name="default" enabled="true" />
       </package>
+      <package file="$PROJECT_DIR$/crates/tetra-recipe">
+        <feature name="default" enabled="true" />
+      </package>
     </cargoProject>
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="cd2b1615-6588-4609-b7c6-36b375e3cc26" name="Changes" comment="" />
+    <list default="true" id="cd2b1615-6588-4609-b7c6-36b375e3cc26" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/Cargo.toml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/crates/tetra-recipe/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/crates/tetra-recipe/Cargo.toml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/apps.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/apps.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/apply.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/apply.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/certs.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/certs.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/modules/network/checkpoint.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/modules/network/checkpoint.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/agent/shell.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/agent/shell.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/access.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/access.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/accounts.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/accounts.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/launcher.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/launcher.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/auth/service/account.rs" beforeDir="false" afterPath="$PROJECT_DIR$/src/auth/service/account.rs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/packaging_content.rs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/packaging_content.rs" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -23,10 +41,69 @@
   <component name="MacroExpansionManager">
     <option name="directoryName" value="a3BCOtmG" />
   </component>
-  <component name="ProjectColorInfo"><![CDATA[{
-  "associatedIndex": 0,
-  "fromUser": false
-}]]></component>
+  <component name="NextEditCompletionFeaturesState">
+    <decayedCancelled>
+      <entry key="MS100" value="2.1881465268445233" />
+      <entry key="MS500" value="5.072926971753805" />
+      <entry key="S2" value="7.0443135640867665" />
+      <entry key="S5" value="7.5947640266215375" />
+      <entry key="S10" value="7.793409302789664" />
+      <entry key="S30" value="8.034307112752915" />
+      <entry key="S60" value="9.03311832851939" />
+      <entry key="M2" value="12.814191874259206" />
+      <entry key="M5" value="34.7475986584616" />
+      <entry key="M10" value="76.25618669231227" />
+      <entry key="M15" value="105.25799153016183" />
+      <entry key="M30" value="149.0972119077013" />
+      <entry key="H1" value="178.99155098904774" />
+      <entry key="H2" value="196.5043350636754" />
+      <entry key="H4" value="205.99020781698934" />
+      <entry key="D1" value="214.29405369338113" />
+      <entry key="W1" value="215.75535443968172" />
+    </decayedCancelled>
+    <decayedSelected>
+      <entry key="MS100" value="0.0" />
+      <entry key="MS500" value="0.0" />
+      <entry key="S2" value="3.7594332776615522E-118" />
+      <entry key="S5" value="1.0716452472729857E-47" />
+      <entry key="S10" value="3.2854481752248456E-24" />
+      <entry key="S30" value="1.9546791606854564E-8" />
+      <entry key="S60" value="2.436707059043812E-4" />
+      <entry key="M2" value="0.03246260907312996" />
+      <entry key="M5" value="0.6992734866296176" />
+      <entry key="M10" value="2.0227344357183203" />
+      <entry key="M15" value="2.8977521780904514" />
+      <entry key="M30" value="4.163416237448823" />
+      <entry key="H1" value="4.996129803372389" />
+      <entry key="H2" value="5.474575539551124" />
+      <entry key="H4" value="5.731130599932258" />
+      <entry key="D1" value="5.954307941642265" />
+      <entry key="W1" value="5.993450661667347" />
+    </decayedSelected>
+    <decayedShown>
+      <entry key="MS100" value="2.1433488499768556" />
+      <entry key="MS500" value="5.049737479231335" />
+      <entry key="S2" value="7.036124740151085" />
+      <entry key="S5" value="7.591219558815944" />
+      <entry key="S10" value="7.7915787601111575" />
+      <entry key="S30" value="8.027720569627828" />
+      <entry key="S60" value="9.003666928555768" />
+      <entry key="M2" value="12.79140491449124" />
+      <entry key="M5" value="35.374315604523" />
+      <entry key="M10" value="78.20916675281171" />
+      <entry key="M15" value="108.09536154178667" />
+      <entry key="M30" value="153.22056269167362" />
+      <entry key="H1" value="183.9644209855522" />
+      <entry key="H2" value="201.96635518185718" />
+      <entry key="H4" value="211.71481267980104" />
+      <entry key="D1" value="220.2472380585246" />
+      <entry key="W1" value="221.74864368963614" />
+    </decayedShown>
+  </component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 0,
+  &quot;fromUser&quot;: false
+}</component>
   <component name="ProjectId" id="3FhN5ACfSZHLl1uGAiaOplf5RpL" />
   <component name="ProjectViewState">
     <option name="hideEmptyMiddlePackages" value="true" />
@@ -34,6 +111,8 @@
   </component>
   <component name="PropertiesComponent"><![CDATA[{
   "keyToString": {
+    "CidrDebugProfileConversion": "true",
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
     "RunOnceActivity.ShowReadmeOnStart": "true",
     "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
     "RunOnceActivity.git.unshallow": "true",
@@ -41,16 +120,23 @@
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "codeWithMe.voiceChat.enabledByDefault": "false",
     "git-widget-placeholder": "main",
-    "last_opened_file_path": "/Users/willow/tetra",
+    "last_opened_file_path": "/home/cypress/.cargo/bin",
+    "node.js.detected.package.eslint": "true",
+    "node.js.detected.package.tslint": "true",
+    "node.js.selected.package.eslint": "(autodetect)",
+    "node.js.selected.package.tslint": "(autodetect)",
     "nodejs_package_manager_path": "npm",
     "org.rust.cargo.project.model.PROJECT_DISCOVERY": "true",
     "org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon": "",
-    "settings.editor.selected.configurable": "language.rust.cargo.check",
+    "settings.editor.selected.configurable": "language.rust",
     "vue.rearranger.settings.migration": "true"
   }
 }]]></component>
+  <component name="RsExternalLinterProjectSettings">
+    <option name="tool" value="Clippy" />
+  </component>
   <component name="RustProjectSettings">
-    <option name="toolchainHomeDirectory" value="$PROJECT_DIR$/../.cargo/bin" />
+    <option name="toolchainHomeDirectory" value="$USER_HOME$/.cargo/bin" />
   </component>
   <component name="TaskManager">
     <task active="true" id="Default" summary="Default task">
