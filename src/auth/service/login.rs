@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use webauthn_rs::prelude::{AuthenticationResult, DiscoverableKey, Passkey, PublicKeyCredential};
+use webauthn_rs::prelude::{AuthenticationResult, Passkey, PublicKeyCredential};
 
 use crate::{
     auth::{
@@ -402,7 +402,7 @@ impl AuthService {
                 (uid, username, result)
             }
             AuthenticationState::Discoverable(state) => {
-                let (handle, _) = webauthn
+                let (handle, cred_id) = webauthn
                     .identify_discoverable_authentication(&p.credential)
                     .map_err(failed)?;
                 let Some(record) = self
@@ -414,13 +414,15 @@ impl AuthService {
                 else {
                     return Err(ApiError::invalid_credentials());
                 };
-                let keys: Vec<DiscoverableKey> = record
+                let Some(stored) = record
                     .passkeys
                     .iter()
-                    .map(|p| (&p.passkey).into())
-                    .collect();
+                    .find(|stored| passkey::credential_id_matches(&stored.passkey, cred_id))
+                else {
+                    return Err(ApiError::invalid_credentials());
+                };
                 let result = webauthn
-                    .finish_discoverable_authentication(&p.credential, state, &keys)
+                    .finish_discoverable_authentication_v2(&p.credential, state, &stored.passkey)
                     .map_err(failed)?;
                 (record.uid, record.username, result)
             }

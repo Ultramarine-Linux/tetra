@@ -75,22 +75,21 @@ dev-listener = []
 [dependencies]
 tetra-recipe = { path = "crates/tetra-recipe" }
 anyhow.workspace = true
-base64 = "0.23"
-clap = { version = "4.5", features = ["derive", "env"] }
-ed25519-dalek = "3.0"
-futures-util = { version = "0.3", default-features = false, features = [
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+ed25519-dalek = "3.0.0"
+futures-util = { version = "0.3.34", default-features = false, features = [
     "sink",
     "std",
 ] }
 rand.workspace = true
-reqwest = { version = "0.12", default-features = false, features = [
+reqwest = { version = "0.13.5", default-features = false, features = [
     "json",
-    "rustls-tls-native-roots-no-provider",
+    "rustls-no-provider",
 ] }
 serde.workspace = true
 serde_json.workspace = true
 socket2 = { version = "0.6", features = ["all"] }
-tera.workspace = true
 tokio = { version = "1", features = [
     "io-util",
     "macros",
@@ -107,27 +106,27 @@ itertools = "0.15.0"
 libc = "0.2"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 # `openat2` with `RESOLVE_BENEATH` in dirs the apps account owns (`agent::tree`)
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 x509-parser = "0.18.1"
 # `pam-client` links the system libpam with bindgen (needs pam-devel and
 # clang-devel to build) and `webauthn-rs` links system OpenSSL (openssl-devel)
-chacha20poly1305 = "0.10"
-nix = { version = "0.31", features = ["fs", "signal", "user"] }
+chacha20poly1305 = "0.11.0"
+nix = { version = "0.32.0", features = ["fs", "signal", "user"] }
 pam-client = { version = "0.5", default-features = false }
 sha2.workspace = true
 subtle = "2.6"
 totp-rs = { version = "6", features = ["gen_secret", "otpauth"] }
-webauthn-rs = { version = "0.5", features = ["conditional-ui"] }
+webauthn-rs = { version = "0.6.2", features = ["conditional-ui"] }
 
 [dev-dependencies]
-nix = { version = "0.31", features = ["term"] }
+nix = { version = "0.32.0", features = ["term"] }
 tetra = { path = ".", default-features = false, features = ["testing"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 tempfile.workspace = true
 time = "0.3"
 # for the in-process mTLS controller in `tests/remote_enrollment.rs`
 tokio-rustls = "0.26"
-webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }
+webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
 
 [lints]
 workspace = true

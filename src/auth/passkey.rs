@@ -26,7 +26,12 @@ pub fn decoy_credential(seed: &[u8]) -> serde_json::Value {
 
 #[must_use]
 pub fn credential_id(passkey: &Passkey) -> String {
-    URL_SAFE_NO_PAD.encode(passkey.cred_id().as_ref())
+    URL_SAFE_NO_PAD.encode::<&[u8]>(passkey.cred_id().as_ref())
+}
+
+#[must_use]
+pub fn credential_id_matches(passkey: &Passkey, cred_id: &[u8]) -> bool {
+    AsRef::<[u8]>::as_ref(passkey.cred_id()) == cred_id
 }
 
 pub struct Registration {

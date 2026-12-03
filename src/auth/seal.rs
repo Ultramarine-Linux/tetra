@@ -117,7 +117,7 @@ impl StoreKey {
             .finalize()
             .into();
         Ok(Self {
-            cipher: XChaCha20Poly1305::new(Key::from_slice(&key)),
+            cipher: XChaCha20Poly1305::new(&Key::try_from(key.as_slice())?),
             hash_key,
         })
     }
@@ -141,7 +141,7 @@ impl StoreKey {
         let ciphertext = self
             .cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad: purpose.as_bytes(),
@@ -157,13 +157,13 @@ impl StoreKey {
 
     pub fn decrypt(&self, purpose: &str, sealed: &Sealed) -> Result<Vec<u8>> {
         let nonce = STANDARD.decode(&sealed.nonce).context("invalid nonce")?;
-        ensure!(nonce.len() == NONCE_BYTES, "invalid nonce length");
+        let nonce = XNonce::try_from(nonce.as_slice()).context("invalid nonce length")?;
         let ciphertext = STANDARD
             .decode(&sealed.ciphertext)
             .context("invalid ciphertext")?;
         self.cipher
             .decrypt(
-                XNonce::from_slice(&nonce),
+                &nonce,
                 Payload {
                     msg: &ciphertext,
                     aad: purpose.as_bytes(),

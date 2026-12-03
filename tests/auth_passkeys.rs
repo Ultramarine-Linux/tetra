@@ -1,16 +1,17 @@
 mod common;
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use common::{Dashboard, fails, host, login, ok};
 use serde_json::{Value, json};
 use tetra::auth::{AuthService, accounts::ShadowState, api::ErrorCode};
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
-use webauthn_rs::prelude::{Base64UrlSafeData, Url, Uuid};
+use webauthn_rs::prelude::{Url, Uuid};
 
 const ORIGIN: &str = "https://server.example.com";
 
-fn authenticator() -> WebauthnAuthenticator<SoftPasskey> {
+fn authenticator() -> SoftPasskey {
     // `true`: report user verification, which Tetra requires
-    WebauthnAuthenticator::new(SoftPasskey::new(true))
+    SoftPasskey::new(true)
 }
 
 async fn set_domain(service: &AuthService, admin: &str) -> Value {
@@ -27,7 +28,7 @@ async fn set_domain(service: &AuthService, admin: &str) -> Value {
 async fn register(
     service: &AuthService,
     token: &str,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
+    authenticator: &mut SoftPasskey,
     origin: &str,
 ) -> Result<Value, ErrorCode> {
     let begin = ok(
@@ -59,7 +60,7 @@ async fn register(
 async fn passkey_login(
     service: &AuthService,
     username: Option<&str>,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
+    authenticator: &mut SoftPasskey,
 ) -> Result<Value, ErrorCode> {
     let begin = ok(
         service,
@@ -96,7 +97,7 @@ async fn discoverable_login(
     host: &tetra::auth::testing::TestHost,
     token: &str,
     uid: u32,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
+    authenticator: &mut SoftPasskey,
 ) -> Result<Value, ErrorCode> {
     let list = ok(
         &host.service,
@@ -135,8 +136,7 @@ async fn discoverable_login(
         return Err(ErrorCode::InvalidCredentials);
     };
     let mut credential = serde_json::to_value(credential).unwrap();
-    credential["response"]["userHandle"] =
-        serde_json::to_value(Base64UrlSafeData::from(handle.as_bytes().to_vec())).unwrap();
+    credential["response"]["userHandle"] = json!(URL_SAFE_NO_PAD.encode(handle.as_bytes()));
     let response = common::call(
         &host.service,
         Dashboard,
