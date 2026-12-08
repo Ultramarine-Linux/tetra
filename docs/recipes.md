@@ -14,7 +14,7 @@ a recipe has these top-level sections:
 | Section | Purpose |
 |---------|---------|
 | `recipe_id`, `name`, `description`, `category`, `icon`, `homepage`, `documentation`, `version` | metadata the dashboard/catalog shows. `homepage` (the project's site) and `documentation` (its docs) are optional and have to be `https://` URLs, Tetra rejects anything else |
-| `requires` | host capabilities the recipe expects (like `podman`, `quadlets`). declarative only, NOT enforced at render time |
+| `requires` | host capabilities the recipe expects (like `podman`, `quadlets`). metadata for the dashboard/catalog, the renderer doesn't check that they're installed |
 | `parameters` | user-facing inputs that become template variables |
 | `resources` | files to render (Quadlet units and companion files) |
 
@@ -161,24 +161,6 @@ resources:
 - `template`: path relative to `templates_dir` (disk) or a key in the inline bundle
 - `condition`: optional predicate string. supported operators are `==`, `!=`, `<`, `>`, `<=`, `>=`. the right-hand side is parsed as a string, boolean, integer, or null literal. resources whose condition doesn't hold get skipped
 - `depends_on`: metadata for dashboards, the renderer doesn't enforce it
-
-### conditional resources
-
-use `condition` to make a resource optional based on a parameter value:
-
-```yaml
-parameters:
-  - key: enable_redis
-    label: Enable Redis caching
-    type: boolean
-    default: true
-
-resources:
-  - type: container
-    filename: "{{ app_id }}-redis.container"
-    template: containers/redis.container.tera
-    condition: "enable_redis == true"
-```
 
 ## templates
 
@@ -391,5 +373,3 @@ newly rendered images.
   whose host port is below the host's `net.ipv4.ip_unprivileged_port_start`
   (1024 by default), whatever the parameter's `min` says. system scope binds
   any port. keep `min: 1` for recipes meant for both scopes
-- `requires` is metadata for the dashboard/catalog. the renderer itself
-  doesn't check that Podman or Quadlets are installed

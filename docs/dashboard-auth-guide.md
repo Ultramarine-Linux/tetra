@@ -251,27 +251,29 @@ who sends one gets `forbidden`, so leave them out of forms for everyone else.
 `apps.get` shows secret parameter values as `"********"`, and sending that
 value back in `apps.update` keeps the stored secret.
 
-the Unix socket and the loopback-only dev TCP listener use the same
-Tetra-issued session tokens and per-request authorization. privileged actions
-are authorized from the user's admin status and grants. `sudo` in the web
-shell (section 10) still asks for the system password separately.
-
-## 10. web shell
+## 10. Web shell
 
 the terminal page gives a signed-in user a shell on the host, as themselves.
 the dashboard doesn't start it and must not try to, since it runs in a
 container with no access to host processes. Tetra opens the PTY and runs the
 user's login shell, and the dashboard just pipes bytes between the browser's
-WebSocket and a second connection to Tetra's socket. nothing else listens.
+WebSocket and a second connection to Tetra's socket. nothing else listens
+([protocol details](auth-protocol.md#web-shell)).
 
 ```text
 browser (xterm.js) ⇄ dashboard WebSocket ⇄ dashboard server ⇄ /run/tetra/tetra.sock ⇄ Tetra ⇄ PTY ⇄ shell
 ```
 
 1. when the user opens the terminal page, call `shell.ticket` with their token
-   on your normal connection → `{ticket, expires_at}`. the ticket is for that
-   user only, works once, and expires after 30 seconds, so ask for it right
-   before step 2 and never send it to the browser
+   on your normal connection. the ticket is for that user only, works once, and
+   expires after 30 seconds, so ask for it right before step 2 and never send
+   it to the browser
+
+   ```json
+   { "type": "request", "id": "t1", "token": "tts_…", "op": "shell.ticket" }
+   { "type": "response", "id": "t1", "ok": true,
+     "result": { "ticket": "…", "expires_at": 1750000030 } }
+   ```
 2. open a **new** WebSocket to the same socket
    (`ws+unix:///run/tetra/tetra.sock`), one per terminal, wait for `hello`,
    and send `shell.open` as its first request:
@@ -288,22 +290,33 @@ browser (xterm.js) ⇄ dashboard WebSocket ⇄ dashboard server ⇄ /run/tetra/t
    ```
 
 3. the next message is the `response`. if `ok` is `false`, Tetra closes the
-   connection: on `invalid_credentials` (ticket expired or already used) get a
-   new ticket and try once more, on `unauthenticated` send the user to the
-   login page, on `limit_reached` say they have too many terminals open (4 per
-   user, 16 on the server), otherwise show the message. if `ok` is `true`, the
-   connection is now the terminal:
+   connection:
+
+   | error code | what to do |
+   | --- | --- |
+   | `invalid_credentials` | ticket expired or already used, get a new one and try once more |
+   | `unauthenticated` | the session ended, send the user to the login page |
+   | `limit_reached` | say they have too many terminals open (4 per user, 16 on the server) |
+   | `bad_request`, `forbidden`, `wrong_client`, `internal` | show the message |
+
+   if `ok` is `true`, the connection is now the terminal:
    - browser → dashboard → Tetra: send what xterm.js gives you (`onData`,
      encoded as UTF-8, `onBinary` as is) as **binary** messages, max 1 MiB
-     each (split bigger pastes). send
-     `{"type": "resize", "cols": …, "rows": …}` as a **text** message when the
-     terminal size changes (xterm.js `onResize`)
+     each (split bigger pastes, since a bigger message ends the shell with
+     `protocol_error`). send `{"type": "resize", "cols": …, "rows": …}` as a
+     **text** message when the terminal size changes (xterm.js `onResize`)
    - Tetra → dashboard → browser: write **binary** messages to the terminal
-     unchanged. a **text** message is `{"type": "exit", "status", "reason"}`.
-     show "session ended" (`exited`, with `status`), "you were logged out"
-     (`session_ended`), "closed after 30 minutes without input"
-     (`idle_timeout`, any input counts, output doesn't) or "closed after
-     4 hours" (`max_lifetime`). Tetra closes the connection right after
+     unchanged. a **text** message is `{"type": "exit", "status", "reason"}`,
+     sent once, right before Tetra closes the connection. `status` is `null`
+     unless the shell exited by itself with a status. show:
+
+     | `reason` | message |
+     | --- | --- |
+     | `exited` | "session ended" (with `status`) |
+     | `session_ended` | "you were logged out" (logout, revocation, expiry, locked account) |
+     | `idle_timeout` | "closed after 30 minutes without input" (any input counts, output doesn't) |
+     | `max_lifetime` | "closed after 4 hours" |
+     | `protocol_error` | "the terminal sent too much at once" |
 4. pipe both ways without buffering more than a few messages. when the
    browser is slow, stop reading from Tetra (back-pressure keeps the shell
    waiting instead of filling memory). when the browser's WebSocket closes,
@@ -385,7 +398,8 @@ session.
    be 0, 80, 2019, 6623, 6624 or the dashboard's own port, 3972 by default).
    in domain mode add `challenge: "http-01"`, or `challenge: "dns-01"` with
    `dns_provider` and `dns_credentials` (keys as in the caddy-dns module's
-   config, listed in [auth-protocol.md](auth-protocol.md#access-and-setup-completion)).
+   config). Refused ports and the credential keys per provider are listed in
+   [auth-protocol.md](auth-protocol.md#access-and-setup-completion).
    Tetra writes the dashboard's Caddy site, hands DNS credentials to Caddy
    without writing them into any Caddyfile, writes the dashboard's `ORIGIN`
    and returns `dashboard_url`. a `bad_request` (e.g. credentials that don't

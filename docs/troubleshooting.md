@@ -33,8 +33,8 @@ cargo build --no-default-features --features recipes,quadlets
 
 ### `agent-connect` fails with TLS certificate verification errors
 
-check that the transport config points at valid PEM files and that the server
-CA is trusted:
+check that the transport config (`examples/transport.json`) points at valid PEM
+files and that the server CA is trusted:
 
 ```json
 {
@@ -340,9 +340,3 @@ or put the command in a file:
 ```sh
 cargo run -- agent-dispatch examples/settings.command.json
 ```
-
-## getting more help
-
-- the [agent protocol reference](agent-protocol.md) has frame shapes and action contracts
-- the [architecture overview](architecture.md) covers how the pieces fit together
-- `examples/` has sample command envelopes and transport configs

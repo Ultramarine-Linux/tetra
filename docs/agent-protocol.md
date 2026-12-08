@@ -577,8 +577,9 @@ recipe and template bytes using the
 custom with pinning enforced. only custom can explicitly opt out. an
 official/community opt-out or any digest mismatch is an error before anything
 gets written, dry runs included. responses include verified `source` metadata
-and the computed digest. context actions are unchanged. nothing fetches
-catalogs. see [image policy and limitations](recipes.md#rendered-image-policy).
+and the computed digest. `context` and `context_inline` take no `source` and
+don't do digest or image checks. Tetra never fetches catalogs itself. see
+[image policy and limitations](recipes.md#rendered-image-policy).
 
 `render` payload (`templates_dir` is a directory holding the templates the
 recipe names. Tetra doesn't ship templates, and the catalog's recipes in
@@ -882,18 +883,19 @@ every action takes `scope`, an `AppScope`:
 the manifest records the scope, and `get`, `update` and `remove` refuse an app
 whose manifest names another scope, so an app stays where it was installed.
 apps that older releases installed in system scope keep working with
-`"scope": "system"` (they just don't show up in apps scope).
+`"scope": "system"` (they just don't show up in apps scope). Tetra doesn't
+migrate them. reinstalling one in apps scope (and moving its data) is on the
+admin.
 
 `list` takes `scope`: `"apps"` (the default), `"system"` or `"all"`, and
 returns `{apps: [...], invalid: [...], roots: [{scope, files_base_dir}]}`,
 plus `files_base_dir` when only one scope is listed. each app carries its
 `scope`. any `scope` other than `"apps"`, on any `apps` or `quadlets` action,
 needs the `system_services` grant, since system scope belongs to the system
-services page. Tetra doesn't migrate those apps. reinstalling one in apps scope
-(and moving its data) is on the admin. a `"user"` scope (the per-user home from
-older releases) is refused, and a manifest that says `user` gets listed as
-`invalid`. the manifest records the recipe source, parameter values, installed
-unit filenames, and companion files so `update` can re-render and `remove` can
+services page. a `"user"` scope (the per-user home from older releases) is
+refused, and a manifest that says `user` gets listed as `invalid`. the
+manifest records the recipe source, parameter values, installed unit
+filenames, and companion files so `update` can re-render and `remove` can
 clean up without the caller resending the recipe.
 
 request payloads deserialize into the `App*` types in `src/types/apps.rs`
@@ -1961,8 +1963,6 @@ actions:
 - `set_password` (privileged)
 - `set_authorized_keys` (privileged)
 - `add_admin` (privileged)
-
-every action except `list`, `groups` and `status` is privileged.
 
 account names (`name`) and the `groups` of `update` have to be 1-32
 characters from `A-Z a-z 0-9 _ . -`, can't start with `-` or `.`, can't be all

@@ -264,9 +264,9 @@ with `retry_after`, `setup_complete`. two limits apply:
   checked one after another, so they can't all slip past the check. it doesn't
   stop a client that changes its address, and it trusts whatever `remote_addr`
   the OOBE passes on. kept in memory
-- **global** (unchanged): 3 free wrong codes, then a doubling wait capped at 5
-  minutes. the code gets replaced after 20 wrong attempts. stored, so it
-  survives restarts. this is what stops guessing from many addresses
+- **global**: 3 free wrong codes, then a doubling wait capped at 5 minutes.
+  the code gets replaced after 20 wrong attempts. stored, so it survives
+  restarts. this is what stops guessing from many addresses
 
 ### app access check (no token)
 
@@ -718,7 +718,7 @@ path), settings or storage (mounting is root-equivalent), and anything that
 manages rootful systemd units, containers or VMs, is never grantable. app
 management (`apps.create/update/remove`, `quadlets.write/delete/install`)
 stays admin-only even though apps run rootless under `ultramarine-apps` by
-default now: its payloads can read recipes from host paths and relabel paths
+default: its payloads can read recipes from host paths and relabel paths
 as root (`selinux`), system scope is still rootful, and every app shares the
 one account, so one app's units could read another's secrets.
 
@@ -743,17 +743,16 @@ gets recorded with `origin: "remote"`.
   never shown over SSH
 - the code stays the same across reboots until setup completes or the
   wrong-code limit replaces it. Tetra republishes a replaced code itself
-- `sudo tetra setup code` prints the current code (and, like `--publish`,
-  writes it to the console, so the printed code is always the one shown).
-  publishing only creates the files. `/run/tetra` keeps the socket unit's
+- `sudo tetra setup code` prints the current code and, like `--publish`,
+  writes it to the console, so the printed code is always the one shown. once
+  Caddy has created its internal CA, it also prints a second line
+  `CA SHA-256 AA:BB:…` with the fingerprint of the CA's root cert, which the
+  console screen shows so people can check the cert warning the OOBE gets.
+  `--json` prints `{"code": ..., "ca_fingerprint": ... | null}` instead. Caddy
+  creates the CA the first time it serves the OOBE's site, so right after
+  first boot the fingerprint might still be `null`
+- publishing only creates the files. `/run/tetra` keeps the socket unit's
   `0755` mode so the OOBE can reach the socket
-- `sudo tetra setup code` prints the code and, once Caddy has created its
-  internal CA, a second line `CA SHA-256 AA:BB:…` with the fingerprint of the
-  CA's root cert, which the console screen shows so people can check the cert
-  warning the OOBE gets. `--json` prints
-  `{"code": ..., "ca_fingerprint": ... | null}` instead. Caddy creates the CA
-  the first time it serves the OOBE's site, so right after first boot the
-  fingerprint might still be `null`
 - publishing also writes the OOBE's Caddy site (see [Caddy](#caddy)), which is
   why `tetra-setup-code.service` runs before `caddy.service`. once setup has
   completed it leaves the site alone, only the handoff removes it
