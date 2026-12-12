@@ -1,11 +1,11 @@
 mod common;
 
 use common::{Dashboard, StubUsers, call, dispatch, fails, host, host_with_dispatcher, login, ok};
-use serde_json::json;
 use kermo::auth::{
     api::ErrorCode,
     audit::{AuditLog, Origin},
 };
+use serde_json::json;
 
 async fn allowed(
     service: &kermo::auth::AuthService,
@@ -335,11 +335,11 @@ async fn files_cannot_be_granted_and_config_dir_is_admin_only() {
 
 #[tokio::test]
 async fn dispatch_outside_auth_invalidates_live_and_persisted_sessions() {
-    use std::sync::Arc;
     use kermo::{
         agent::{AgentCommand, queue::DispatchQueue},
         auth::users::UserStore,
     };
+    use std::sync::Arc;
     for (action, queued) in [
         ("set_password", false),
         ("delete", false),

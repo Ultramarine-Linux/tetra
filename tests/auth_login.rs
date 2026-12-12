@@ -3,8 +3,8 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 
 use common::{Dashboard, Oobe, call, fails, host, login, ok};
-use serde_json::{Value, json};
 use kermo::auth::{accounts::ShadowState, api::ErrorCode, service::reset_second_factor, totp};
+use serde_json::{Value, json};
 use totp_rs::Secret;
 
 async fn enroll_totp(

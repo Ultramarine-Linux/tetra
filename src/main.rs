@@ -261,9 +261,9 @@ async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
 // DEFAULT_CONFIG_DIR (not `--caddy-sites-dir`, that only holds Kermo's own sites).
 #[cfg(feature = "reverse-proxy")]
 fn migrate_legacy_proxy_sites() {
-    use std::path::Path;
     use kermo::agent::{host_command::HostCommand, modules::reverse_proxy};
     use kermo::auth::service::CADDY_UNIT;
+    use std::path::Path;
 
     let legacy = Path::new(reverse_proxy::LEGACY_CONFIG_DIR);
     let sites_dir = Path::new(reverse_proxy::DEFAULT_CONFIG_DIR);

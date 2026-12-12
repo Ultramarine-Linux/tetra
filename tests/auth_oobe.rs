@@ -15,7 +15,6 @@ use common::{
     Oobe, StubUsers, access_set, call, fails, fresh, fresh_with_dispatcher, ok, setup_session,
     setup_token,
 };
-use serde_json::{Value, json};
 use kermo::{
     agent::Dispatcher,
     auth::{
@@ -25,6 +24,7 @@ use kermo::{
         testing::TestHost,
     },
 };
+use serde_json::{Value, json};
 
 const DNS_TOKEN: &str = "cf-api-token-S3CRET-value";
 const CADDY_DROP_IN: &str = "caddy.service.d/50-kermo.conf";

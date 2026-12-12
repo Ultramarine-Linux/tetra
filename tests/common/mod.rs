@@ -5,8 +5,6 @@ use std::{
     path::Path,
 };
 
-use serde_json::{Value, json};
-use tempfile::TempDir;
 use kermo::{
     agent::{
         Dispatcher,
@@ -20,6 +18,8 @@ use kermo::{
         testing::TestHost,
     },
 };
+use serde_json::{Value, json};
+use tempfile::TempDir;
 
 pub(crate) use kermo::auth::sessions::ClientKind::{Dashboard, Oobe};
 

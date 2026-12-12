@@ -1,7 +1,6 @@
 mod common;
 
 use common::{Dashboard, Oobe, call, fails, host, login, ok, setup_token};
-use serde_json::{Value, json};
 use kermo::auth::{
     AuthService,
     api::ErrorCode,
@@ -9,6 +8,7 @@ use kermo::auth::{
     shell::{ShellGrant, TICKET_TTL},
     testing::TEST_EPOCH,
 };
+use serde_json::{Value, json};
 
 async fn ticket(service: &AuthService, token: &str) -> Value {
     ok(service, Dashboard, Some(token), "shell.ticket", json!({})).await
