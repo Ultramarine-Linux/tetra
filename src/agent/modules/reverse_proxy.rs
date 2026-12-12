@@ -63,7 +63,8 @@ struct SiteRequest {
     reload: bool,
 }
 
-pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/kermo-sites";
+// still "tetra" on purpose, it's where old tetra releases wrote sites
+pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/tetra-sites";
 
 pub const DASHBOARD_SITE_FILE: &str = "00-ultramarine-dashboard.caddyfile";
 const DASHBOARD_HEADER: &str = "# Managed by Kermo access.set: Ultramarine Server dashboard";
@@ -693,7 +694,7 @@ mod tests {
     #[test]
     fn sites_of_released_versions_are_moved_to_the_drop_in_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("kermo-sites");
+        let legacy = dir.path().join("tetra-sites");
         let sites = dir.path().join("Caddyfile.d");
         let site = |domain: &str| {
             SiteMetadata::new(domain, "127.0.0.1:8080", true)

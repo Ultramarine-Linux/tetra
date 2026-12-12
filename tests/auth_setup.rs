@@ -1,8 +1,8 @@
 mod common;
 
 use common::{Dashboard, Oobe, access_set, call, fails, fresh, login, ok};
-use serde_json::json;
 use kermo::auth::{api::ErrorCode, testing::TestHost};
+use serde_json::json;
 
 fn published_code(host: &TestHost) -> String {
     std::fs::read_to_string(host.config.run_dir.join("setup-code"))

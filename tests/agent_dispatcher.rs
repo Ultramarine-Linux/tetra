@@ -1,5 +1,5 @@
-use serde_json::{Value, json};
 use kermo::agent::{AgentCommand, Dispatcher, queue::DispatchQueue};
+use serde_json::{Value, json};
 
 fn dispatch(module: &str, action: &str, payload: Value) -> kermo::agent::AgentResponse {
     Dispatcher::full().dispatch(AgentCommand {

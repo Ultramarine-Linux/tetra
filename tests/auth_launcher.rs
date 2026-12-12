@@ -1,8 +1,8 @@
 mod common;
 
 use common::{Dashboard, Host, Oobe, call, fails, host, login, ok};
-use serde_json::{Value, json};
 use kermo::auth::{AuthService, accounts::ShadowState, api::ErrorCode, testing::TestHost};
+use serde_json::{Value, json};
 
 fn launcher_host() -> Host {
     let host = host();

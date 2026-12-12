@@ -1892,7 +1892,7 @@ caddy.service`.
 `network: manage`.
 
 sites that released versions up to 0.2.3 wrote to
-`/etc/caddy/kermo-sites/<domain>.caddy` get moved here when `kermo
+`/etc/caddy/tetra-sites/<domain>.caddy` get moved here when `kermo
 agent-serve` starts (see "Caddy" in [auth-protocol.md](auth-protocol.md#caddy)).
 
 ### podman

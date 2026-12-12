@@ -13,6 +13,10 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
+use kermo::{
+    agent::{config::RuntimeConfig, remote},
+    enrollment::{self, store::Enrollment},
+};
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
     ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData,
@@ -25,10 +29,6 @@ use rustls::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use kermo::{
-    agent::{config::RuntimeConfig, remote},
-    enrollment::{self, store::Enrollment},
-};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UnixStream},
