@@ -20,8 +20,8 @@ const MAX_ICON_NAME: usize = 64;
 const MAX_ICON_DATA: usize = 64 * 1024;
 const MAX_MEMBER_NAME: usize = 64;
 const ICON_TYPES: &[&str] = &["png", "jpeg", "gif", "webp", "svg+xml"];
-// outside /var/lib/tetra (root only) so Caddy can serve it
-pub const DEFAULT_PUBLIC_DIR: &str = "/var/lib/tetra-public";
+// outside /var/lib/kermo (root only) so Caddy can serve it
+pub const DEFAULT_PUBLIC_DIR: &str = "/var/lib/kermo-public";
 const PUBLIC_PAGE: &str = "index.html";
 const PUBLIC_DIR_MODE: u32 = 0o755;
 const PUBLIC_FILE_MODE: u32 = 0o644;
@@ -193,7 +193,7 @@ impl CatalogRoute {
                 let domain = self
                     .domain
                     .known()
-                    .context("this Tetra does not know the app's route kind")?;
+                    .context("this Kermo does not know the app's route kind")?;
                 match domain {
                     DomainRoute::Subdomain { name } => {
                         let label = name.trim().to_ascii_lowercase();

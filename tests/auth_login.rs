@@ -4,11 +4,11 @@ use std::os::unix::fs::PermissionsExt;
 
 use common::{Dashboard, Oobe, call, fails, host, login, ok};
 use serde_json::{Value, json};
-use tetra::auth::{accounts::ShadowState, api::ErrorCode, service::reset_second_factor, totp};
+use kermo::auth::{accounts::ShadowState, api::ErrorCode, service::reset_second_factor, totp};
 use totp_rs::Secret;
 
 async fn enroll_totp(
-    service: &tetra::auth::AuthService,
+    service: &kermo::auth::AuthService,
     token: &str,
     now: i64,
 ) -> (Vec<u8>, Vec<String>) {
@@ -47,7 +47,7 @@ async fn enroll_totp(
     (secret, codes)
 }
 
-async fn password_step(service: &tetra::auth::AuthService, username: &str) -> Value {
+async fn password_step(service: &kermo::auth::AuthService, username: &str) -> Value {
     ok(
         service,
         Dashboard,
@@ -83,7 +83,7 @@ async fn adding_a_second_factor_needs_a_recent_login() {
     let stale = login(&host.service, "alice").await;
     // still inside the session's idle timeout, but past the re-auth window
     host.clock
-        .advance(tetra::auth::service::REAUTH_WINDOW.saturating_add(1));
+        .advance(kermo::auth::service::REAUTH_WINDOW.saturating_add(1));
     ok(
         &host.service,
         Dashboard,
@@ -729,9 +729,9 @@ trait ClockNow {
     fn clock_now(&self) -> i64;
 }
 
-impl ClockNow for tetra::auth::testing::TestHost {
+impl ClockNow for kermo::auth::testing::TestHost {
     fn clock_now(&self) -> i64 {
-        use tetra::auth::clock::Clock;
+        use kermo::auth::clock::Clock;
         self.clock.now()
     }
 }

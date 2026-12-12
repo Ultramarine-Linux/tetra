@@ -19,7 +19,7 @@ use cli::{
 };
 #[cfg(feature = "dev-listener")]
 use cli::{AgentWsServeCli, DevClient};
-use tetra::{
+use kermo::{
     agent::{
         AgentCommand, Dispatcher, apps_account,
         config::RuntimeConfig,
@@ -39,7 +39,7 @@ use tetra::{
         audit::{self as action_log, AuditLog},
         clock::SystemClock,
         host::SystemHost,
-        pam::{self as tetra_pam, LibPam},
+        pam::{self as kermo_pam, LibPam},
         seal::SystemdCreds,
     },
     catalog::{FileRender, RenderedResource},
@@ -128,7 +128,7 @@ fn system_auth(
 }
 
 fn reset_second_factor(cli: &ResetSecondFactorCli) -> Result<()> {
-    require_root("tetra auth reset-2fa")?;
+    require_root("kermo auth reset-2fa")?;
     let result = auth::service::reset_second_factor(
         &cli.state_dir,
         &SystemAccounts::default(),
@@ -145,11 +145,11 @@ fn console_auth(paths: ConsolePaths) -> Result<AuthService> {
         ..AuthConfig::system(paths.state_dir)
     };
     let queue = DispatchQueue::spawn(config.dispatcher(), 1);
-    system_auth(config, tetra_pam::DEFAULT_SERVICE.into(), queue)
+    system_auth(config, kermo_pam::DEFAULT_SERVICE.into(), queue)
 }
 
 fn setup_complete(cli: SetupCompleteCli) -> Result<()> {
-    require_root("tetra setup complete")?;
+    require_root("kermo setup complete")?;
     let handoff = console_auth(cli.paths)?.complete_setup_from_console()?;
     println!("setup completed; the setup code is disabled");
     if let Some(error) = handoff.dashboard_error {
@@ -162,14 +162,14 @@ fn setup_complete(cli: SetupCompleteCli) -> Result<()> {
 }
 
 fn setup_finish_handoff(cli: SetupCompleteCli) -> Result<()> {
-    require_root("tetra setup finish-handoff")?;
+    require_root("kermo setup finish-handoff")?;
     console_auth(cli.paths)?.finish_handoff()?;
     eprintln!("the OOBE is stopped; the dashboard has taken over");
     Ok(())
 }
 
 fn setup_code(cli: SetupCodeCli) -> Result<()> {
-    require_root("tetra setup code")?;
+    require_root("kermo setup code")?;
     // printing must never make a code the console doesn't show, so every form
     // publishes. `--publish` (the boot unit) just skips printing.
     let auth = console_auth(cli.paths)?;
@@ -258,12 +258,12 @@ async fn agent_dispatch(cli: AgentDispatchCli) -> Result<()> {
 }
 
 // released versions kept app sites in LEGACY_CONFIG_DIR. reverse_proxy looks in
-// DEFAULT_CONFIG_DIR (not `--caddy-sites-dir`, that only holds Tetra's own sites).
+// DEFAULT_CONFIG_DIR (not `--caddy-sites-dir`, that only holds Kermo's own sites).
 #[cfg(feature = "reverse-proxy")]
 fn migrate_legacy_proxy_sites() {
     use std::path::Path;
-    use tetra::agent::{host_command::HostCommand, modules::reverse_proxy};
-    use tetra::auth::service::CADDY_UNIT;
+    use kermo::agent::{host_command::HostCommand, modules::reverse_proxy};
+    use kermo::auth::service::CADDY_UNIT;
 
     let legacy = Path::new(reverse_proxy::LEGACY_CONFIG_DIR);
     let sites_dir = Path::new(reverse_proxy::DEFAULT_CONFIG_DIR);
@@ -301,7 +301,7 @@ async fn agent_ws_serve(cli: AgentWsServeCli) -> Result<()> {
         DevClient::Dashboard => auth::sessions::ClientKind::Dashboard,
         DevClient::Oobe => auth::sessions::ClientKind::Oobe,
     };
-    let listener = tetra::agent::dev_listener::bind(cli.listen).await?;
+    let listener = kermo::agent::dev_listener::bind(cli.listen).await?;
     let listener = Listener::Tcp { listener, client };
     Box::pin(run_daemon(cli.daemon, listener, hangup)).await
 }
@@ -340,12 +340,12 @@ async fn run_daemon(
     // a network change a previous run left waiting for confirmation. re-arm its
     // rollback (or do it now if it's overdue) even if no network action comes in.
     #[cfg(feature = "network")]
-    tokio::task::spawn_blocking(tetra::agent::modules::network::recover_pending);
+    tokio::task::spawn_blocking(kermo::agent::modules::network::recover_pending);
     let audit = auth.audit();
     let shells = ShellServer::system(cli.shell_pam_service);
     // a crash or restart hangs up old shells' terminals and a shell can just ignore
     // that. only the real daemon sweeps, a dev listener on the same host would kill
-    // `tetra.service`'s live shells.
+    // `kermo.service`'s live shells.
     if matches!(listener, Listener::Socket { .. }) {
         let sweep = shells.clone();
         tokio::spawn(async move { sweep.stop_leftover_units().await });
@@ -365,7 +365,7 @@ async fn run_daemon(
         }
         #[cfg(feature = "dev-listener")]
         Listener::Tcp { listener, client } => {
-            Box::pin(tetra::agent::dev_listener::serve(listener, server, client))
+            Box::pin(kermo::agent::dev_listener::serve(listener, server, client))
         }
     };
 
@@ -403,7 +403,7 @@ async fn agent_connect(cli: AgentConnectCli) -> Result<()> {
             serde_json::from_str(&text).context("failed to parse transport config JSON")
         })
         .transpose()?;
-    // re-resolved on every reload so `tetra unenroll` drops the session
+    // re-resolved on every reload so `kermo unenroll` drops the session
     let resolve = move || -> Result<WebSocketAgentConfig> {
         let enrollment = Enrollment::load(&cli.enrollment_dir)?;
         let host_id = cli
@@ -414,11 +414,11 @@ async fn agent_connect(cli: AgentConnectCli) -> Result<()> {
                     .as_ref()
                     .map(|enrollment| enrollment.controller.host_id.clone())
             })
-            .context("this host is not enrolled; run `tetra enroll` or pass --host-id")?;
+            .context("this host is not enrolled; run `kermo enroll` or pass --host-id")?;
         let transport = transport
             .clone()
             .or_else(|| enrollment.as_ref().map(Enrollment::transport))
-            .context("this host is not enrolled; run `tetra enroll` or pass --config")?;
+            .context("this host is not enrolled; run `kermo enroll` or pass --config")?;
         Ok(WebSocketAgentConfig {
             transport,
             host_id,

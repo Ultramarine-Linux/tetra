@@ -15,7 +15,7 @@ use super::store;
 const KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 24;
 // the sealed blob only decrypts under this same name
-const CREDENTIAL_NAME: &str = "tetra-auth-store";
+const CREDENTIAL_NAME: &str = "kermo-auth-store";
 
 pub trait Sealer: Send + Sync {
     fn seal(&self, name: &str, plaintext: &[u8]) -> Result<Vec<u8>>;
@@ -96,7 +96,7 @@ impl std::fmt::Debug for StoreKey {
 
 impl StoreKey {
     // a key that fails to unseal is an error and never gets replaced
-    // automatically. `tetra auth reset-2fa` is the way out
+    // automatically. `kermo auth reset-2fa` is the way out
     pub fn load_or_create(path: &Path, sealer: &dyn Sealer) -> Result<Self> {
         let key = if let Some(blob) = store::read_optional(path)? {
             let key = sealer
@@ -112,7 +112,7 @@ impl StoreKey {
             key
         };
         let hash_key = Sha256::new()
-            .chain_update(b"tetra store key: keyed hash\0")
+            .chain_update(b"kermo store key: keyed hash\0")
             .chain_update(&key)
             .finalize()
             .into();

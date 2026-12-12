@@ -268,7 +268,7 @@ impl AuthService {
             Err(error) => second_factor_error(error),
         };
         // the same login can be retried unless its attempts are used up or
-        // Tetra itself failed
+        // Kermo itself failed
         if error.code != ErrorCode::Internal {
             self.inner.logins.retry(login, SECOND_FACTOR_ATTEMPTS, now);
         }

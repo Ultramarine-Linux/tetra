@@ -36,7 +36,7 @@ fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
     );
     ensure!(
         !Enrollment::exists(&options.enrollment_dir),
-        "this host is already enrolled (`{}`); run `tetra unenroll` first",
+        "this host is already enrolled (`{}`); run `kermo unenroll` first",
         options.enrollment_dir.display()
     );
 
@@ -61,7 +61,7 @@ fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
         .hostname
         .take()
         .or_else(crate::agent::host::hostname)
-        .unwrap_or_else(|| "tetra-host".into());
+        .unwrap_or_else(|| "kermo-host".into());
     let display_name = options
         .display_name
         .take()
@@ -95,7 +95,7 @@ async fn create_device_request(
     approval_file: Option<&Path>,
 ) -> Result<CreateResponse> {
     let response = client
-        .post(format!("{}/api/tetra/device", inputs.dashboard_url))
+        .post(format!("{}/api/kermo/device", inputs.dashboard_url))
         .json(&CreateRequest {
             enrollment_version: ENROLLMENT_VERSION,
             display_name: &inputs.display_name,
@@ -114,7 +114,7 @@ async fn create_device_request(
     if let Some(path) = approval_file {
         // atomic so whatever's watching the file never reads half of it
         let approval = serde_json::to_vec_pretty(&serde_json::json!({
-            "verification_uri": format!("{verification_url}/tetra/device"),
+            "verification_uri": format!("{verification_url}/kermo/device"),
             "user_code": device.user_code,
             "expires_in": device.expires_in
         }))?;
@@ -122,7 +122,7 @@ async fn create_device_request(
     }
 
     println!(
-        "Open {verification_url}/tetra/device?code={}",
+        "Open {verification_url}/kermo/device?code={}",
         device.user_code
     );
     println!("Enter enrollment code: {}", device.user_code);
@@ -143,7 +143,7 @@ async fn poll_until_approved(
         // a transient network error can't throw away the generated key (and with it an
         // approval the admin might be about to give)
         let response = match client
-            .put(format!("{dashboard_url}/api/tetra/device"))
+            .put(format!("{dashboard_url}/api/kermo/device"))
             .json(&serde_json::json!({ "device_code": device.device_code }))
             .send()
             .await
@@ -203,9 +203,9 @@ fn persist_and_restart(
     );
 
     if !options.skip_service {
-        systemctl(&["enable", "tetra.service"])?;
-        systemctl(&["reload-or-restart", "tetra.service"])?;
-        println!("tetra.service reloaded; it will connect out while remote.enabled is true.");
+        systemctl(&["enable", "kermo.service"])?;
+        systemctl(&["reload-or-restart", "kermo.service"])?;
+        println!("kermo.service reloaded; it will connect out while remote.enabled is true.");
     }
     Ok(())
 }
@@ -221,7 +221,7 @@ pub fn unenroll(options: &UnenrollOptions) -> Result<()> {
     );
     if !options.skip_service {
         // reloading makes a running agent drop its remote session
-        systemctl(&["try-reload-or-restart", "tetra.service"])?;
+        systemctl(&["try-reload-or-restart", "kermo.service"])?;
     }
     Ok(())
 }

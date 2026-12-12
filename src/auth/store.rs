@@ -136,7 +136,7 @@ pub fn read_value(path: &Path) -> Result<Option<Value>> {
 fn ensure_readable(path: &Path, header: Header) -> Result<()> {
     ensure!(
         header.compat <= SCHEMA,
-        "`{}` needs schema {} or newer, this Tetra reads schema {SCHEMA}",
+        "`{}` needs schema {} or newer, this Kermo reads schema {SCHEMA}",
         path.display(),
         header.compat
     );

@@ -204,20 +204,20 @@ mod tests {
     #[test]
     fn staged_files_sit_next_to_the_current_ones() {
         let endpoint = MtlsEndpoint {
-            url: "wss://control.example.test/tetra/agent".into(),
-            cert: "/var/lib/tetra/remote/client.crt".into(),
-            key: "/var/lib/tetra/remote/client.key".into(),
-            ca: "/var/lib/tetra/remote/server-ca.crt".into(),
+            url: "wss://control.example.test/kermo/agent".into(),
+            cert: "/var/lib/kermo/remote/client.crt".into(),
+            key: "/var/lib/kermo/remote/client.key".into(),
+            ca: "/var/lib/kermo/remote/server-ca.crt".into(),
         };
         let files = ClientFiles::from_endpoint(&endpoint);
         let staged = files.staged_endpoint(&endpoint);
         assert_eq!(
             staged.cert,
-            Path::new("/var/lib/tetra/remote/client.crt.next")
+            Path::new("/var/lib/kermo/remote/client.crt.next")
         );
         assert_eq!(
             staged.key,
-            Path::new("/var/lib/tetra/remote/client.key.next")
+            Path::new("/var/lib/kermo/remote/client.key.next")
         );
         assert_eq!(staged.ca, endpoint.ca);
         assert_eq!(staged.url, endpoint.url);

@@ -16,7 +16,7 @@ use common::{
     setup_token,
 };
 use serde_json::{Value, json};
-use tetra::{
+use kermo::{
     agent::Dispatcher,
     auth::{
         AuthService,
@@ -27,8 +27,8 @@ use tetra::{
 };
 
 const DNS_TOKEN: &str = "cf-api-token-S3CRET-value";
-const CADDY_DROP_IN: &str = "caddy.service.d/50-tetra.conf";
-const SEALED_DNS: &str = "tetra-dns-credentials.cred";
+const CADDY_DROP_IN: &str = "caddy.service.d/50-kermo.conf";
+const SEALED_DNS: &str = "kermo-dns-credentials.cred";
 
 async fn dispatch_on(
     service: &AuthService,
@@ -316,7 +316,7 @@ async fn the_setup_session_only_sets_up_accounts_it_created() {
         assert_eq!(response.error.unwrap().code, ErrorCode::Forbidden);
     }
 
-    // the record is kept with the session, across a Tetra restart
+    // the record is kept with the session, across a Kermo restart
     let service = host.restart().unwrap();
     let response = self::set_password(&service, &token, "alice").await;
     assert!(response.ok, "{:?}", response.error);
@@ -448,7 +448,7 @@ async fn ports_and_unparseable_addresses_do_not_dodge_the_address_throttle() {
 
 #[tokio::test]
 async fn the_oobe_is_served_through_caddy_until_setup_completes() {
-    use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
+    use kermo::agent::modules::reverse_proxy::SETUP_SITE_FILE;
     let host = fresh();
     host.service.publish_setup_code().unwrap();
     let site = std::fs::read_to_string(host.config.caddy_sites_dir.join(SETUP_SITE_FILE)).unwrap();
@@ -491,7 +491,7 @@ async fn setup_code_output_can_show_the_internal_ca_fingerprint() {
 
 #[tokio::test]
 async fn setup_complete_hands_over_to_the_dashboard() {
-    use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
+    use kermo::agent::modules::reverse_proxy::SETUP_SITE_FILE;
     let host = fresh();
     let token = setup_token(&host).await;
     let response = access_set(
@@ -525,9 +525,9 @@ async fn setup_complete_hands_over_to_the_dashboard() {
         [
             "systemctl --no-block start ultramarine-dashboard.service".to_owned(),
             format!(
-                "systemd-run --on-active=5 --unit=tetra-setup-handoff \
+                "systemd-run --on-active=5 --unit=kermo-setup-handoff \
                  --description=Hand over from the Ultramarine Server setup to the dashboard \
-                 --collect /usr/bin/tetra setup finish-handoff --state-dir {} --caddy-sites-dir {}",
+                 --collect /usr/bin/kermo setup finish-handoff --state-dir {} --caddy-sites-dir {}",
                 host.config.state_dir.display(),
                 host.config.caddy_sites_dir.display()
             ),
@@ -542,7 +542,7 @@ async fn setup_complete_hands_over_to_the_dashboard() {
         host.host.calls(),
         [
             "systemctl disable --now ultramarine-server-oobe.service",
-            "systemctl disable --now tetra-setup-code.service",
+            "systemctl disable --now kermo-setup-code.service",
             "systemctl try-reload-or-restart caddy.service",
         ]
     );
@@ -560,7 +560,7 @@ async fn setup_complete_hands_over_to_the_dashboard() {
 
 #[tokio::test]
 async fn a_restart_finishes_a_handoff_its_timer_did_not() {
-    use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
+    use kermo::agent::modules::reverse_proxy::SETUP_SITE_FILE;
     let host = fresh();
     let site = host.config.caddy_sites_dir.join(SETUP_SITE_FILE);
     let token = setup_token(&host).await;
@@ -587,7 +587,7 @@ async fn a_restart_finishes_a_handoff_its_timer_did_not() {
         host.host.calls(),
         [
             "systemctl disable --now ultramarine-server-oobe.service",
-            "systemctl disable --now tetra-setup-code.service",
+            "systemctl disable --now kermo-setup-code.service",
             "systemctl try-reload-or-restart caddy.service",
         ]
     );
@@ -674,7 +674,7 @@ async fn completing_setup_from_the_console_stops_the_oobe_right_away() {
         [
             "systemctl --no-block start ultramarine-dashboard.service",
             "systemctl disable --now ultramarine-server-oobe.service",
-            "systemctl disable --now tetra-setup-code.service",
+            "systemctl disable --now kermo-setup-code.service",
             "systemctl try-reload-or-restart caddy.service",
         ]
     );
@@ -686,7 +686,7 @@ async fn finishing_the_handoff_tolerates_a_missing_oobe_unit() {
     host.service.publish_setup_code().unwrap();
     host.accounts.add("admin", 1001, &["wheel"]);
     let oobe = "systemctl disable --now ultramarine-server-oobe.service";
-    let setup_code = "systemctl disable --now tetra-setup-code.service";
+    let setup_code = "systemctl disable --now kermo-setup-code.service";
     // as systemctl reports it on a host without the OOBE installed
     host.host.fail_with(
         oobe,
@@ -706,7 +706,7 @@ async fn finishing_the_handoff_tolerates_a_missing_oobe_unit() {
 
 #[tokio::test]
 async fn a_failed_oobe_stop_keeps_the_site_so_a_restart_retries() {
-    use tetra::agent::modules::reverse_proxy::SETUP_SITE_FILE;
+    use kermo::agent::modules::reverse_proxy::SETUP_SITE_FILE;
     let host = fresh();
     let site = host.config.caddy_sites_dir.join(SETUP_SITE_FILE);
     host.service.publish_setup_code().unwrap();
@@ -737,7 +737,7 @@ async fn a_failed_oobe_stop_keeps_the_site_so_a_restart_retries() {
         host.host.calls(),
         [
             oobe,
-            "systemctl disable --now tetra-setup-code.service",
+            "systemctl disable --now kermo-setup-code.service",
             "systemctl try-reload-or-restart caddy.service",
         ]
     );
@@ -794,12 +794,12 @@ async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
     // the site names the variable, never the token
     let sites = read_tree(&host.config.caddy_sites_dir);
     assert!(sites.contains(
-        "\ttls {\n\t\tdns cloudflare {\n\t\t\tapi_token {env.TETRA_DNS_API_TOKEN}\n\t\t}\n\t}\n"
+        "\ttls {\n\t\tdns cloudflare {\n\t\t\tapi_token {env.KERMO_DNS_API_TOKEN}\n\t\t}\n\t}\n"
     ));
     assert!(!sites.contains(DNS_TOKEN));
     // Caddy gets it from a group-readable environment file
     let env = std::fs::read_to_string(&host.config.caddy_env_file).unwrap();
-    assert!(env.contains(&format!("TETRA_DNS_API_TOKEN=\"{DNS_TOKEN}\"\n")));
+    assert!(env.contains(&format!("KERMO_DNS_API_TOKEN=\"{DNS_TOKEN}\"\n")));
     // as root (as in CI) it belongs to `root:caddy`, or is root-only when there is no
     // `caddy` group
     let metadata = std::fs::metadata(&host.config.caddy_env_file).unwrap();
@@ -821,7 +821,7 @@ async fn dns_01_credentials_reach_caddy_only_through_its_environment() {
         "EnvironmentFile=-{}\n",
         host.config.caddy_env_file.display()
     )));
-    // sealed in Tetra's store. not in access.json or the action log
+    // sealed in Kermo's store. not in access.json or the action log
     assert!(host.config.secrets_dir().join(SEALED_DNS).exists());
     assert!(
         !std::fs::read_to_string(host.config.access_path())
@@ -909,7 +909,7 @@ async fn invalid_dns_credentials_are_refused_before_anything_changes() {
         with_credentials(json!({})),
         with_credentials(json!({"api_token": "t", "zone": "example.com"})),
         with_credentials(json!({"api_token": "x".repeat(5000)})),
-        with_credentials(json!({"api_token": "a\nTETRA_DNS_X=1"})),
+        with_credentials(json!({"api_token": "a\nKERMO_DNS_X=1"})),
         json!({"mode": "domain", "hostname": "other.example.com",
                "dns_credentials": {"api_token": DNS_TOKEN}}),
         json!({"mode": "domain", "hostname": "other.example.com", "challenge": "http-01",
@@ -1056,7 +1056,7 @@ async fn the_port_tailscale_forwards_cannot_change_under_it() {
     let drop_in = host
         .config
         .systemd_dir
-        .join("tailscaled.service.d/50-tetra.conf");
+        .join("tailscaled.service.d/50-kermo.conf");
     std::fs::create_dir_all(drop_in.parent().unwrap()).unwrap();
     std::fs::write(&drop_in, "").unwrap();
     let access = std::fs::read(host.config.access_path()).unwrap();

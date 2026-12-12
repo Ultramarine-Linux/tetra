@@ -52,7 +52,7 @@ impl SystemdRun {
             "--send-sighup".into(),
             "--expand-environment=no".into(),
             format!("--unit={}", request.unit),
-            format!("--description=Tetra web shell of {}", grant.username),
+            format!("--description=Kermo web shell of {}", grant.username),
             // numeric so the account can't be swapped by name in between
             format!("--uid={}", grant.uid),
             "--property".into(),
@@ -121,7 +121,7 @@ pub(super) fn start(
     let child = command
         .spawn()
         .with_context(|| format!("failed to start `{}`", program.display()))?;
-    // drop tetra's copies of the terminal so the master sees a hangup once the
+    // drop kermo's copies of the terminal so the master sees a hangup once the
     // child and its kids are gone
     drop(command);
     let master = Arc::new(master);

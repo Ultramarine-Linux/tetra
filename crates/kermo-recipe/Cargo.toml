@@ -1,9 +1,9 @@
 [package]
-name = "tetra-recipe"
+name = "kermo-recipe"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Tetra's recipe schema, validation, rendering, bundle digest and image policy"
+description = "Kermo's recipe schema, validation, rendering, bundle digest and image policy"
 repository.workspace = true
 publish = false
 

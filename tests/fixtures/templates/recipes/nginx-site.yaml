@@ -34,7 +34,7 @@ parameters:
     label: Mutable bundle directory
     type: string
     required: true
-    default: /var/lib/tetra/quadlets/demo-web
+    default: /var/lib/kermo/quadlets/demo-web
 resources:
   - type: container
     filename: "{{ app_id }}.container"

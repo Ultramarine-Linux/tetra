@@ -14,7 +14,7 @@ use crate::prelude::*;
 use crate::types::{Wired8021x, is_pem};
 
 // `/etc/pki` keeps the `cert_t` label, which NetworkManager and wpa_supplicant can read
-pub(super) const CERTS_DIR: &str = "/etc/pki/tetra/802-1x";
+pub(super) const CERTS_DIR: &str = "/etc/pki/kermo/802-1x";
 
 pub(super) struct PemFile {
     pub path: PathBuf,
@@ -189,7 +189,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("real")).unwrap();
         std::os::unix::fs::symlink(root.path().join("real"), root.path().join("pki")).unwrap();
-        let dir = root.path().join("pki/tetra/eth0");
+        let dir = root.path().join("pki/kermo/eth0");
         let mut settings = settings();
         write(&externalize(&mut settings, &dir)).unwrap();
         let key = fs::canonicalize(settings.private_key.unwrap()).unwrap();

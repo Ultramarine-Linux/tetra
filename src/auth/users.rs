@@ -140,7 +140,7 @@ impl UserStore {
         ensure!(
             record.totp.is_none(),
             "the second factor for UID {uid} belongs to `{}`, not `{username}`; \
-             run `tetra auth reset-2fa {username}`",
+             run `kermo auth reset-2fa {username}`",
             record.username
         );
         Ok(None)

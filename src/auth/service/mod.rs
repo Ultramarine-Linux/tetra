@@ -48,7 +48,7 @@ pub use oobe::Handoff;
 
 const SECOND_FACTOR_ATTEMPTS: u32 = 5;
 const PAM_CONCURRENCY: usize = 4;
-pub const DEFAULT_STATE_DIR: &str = "/var/lib/tetra";
+pub const DEFAULT_STATE_DIR: &str = "/var/lib/kermo";
 // terra-caddy's default Caddyfile does `import Caddyfile.d/*.caddyfile`
 pub const CADDY_SITES_DIR: &str = "/etc/caddy/Caddyfile.d";
 // gives the OOBE time to show its final screen before it gets stopped
@@ -58,7 +58,7 @@ const HANDOFF_SECONDS: u32 = 5;
 pub const REAUTH_WINDOW: i64 = 600;
 const DASHBOARD_UNIT: &str = "ultramarine-dashboard.service";
 const OOBE_UNIT: &str = "ultramarine-server-oobe.service";
-const SETUP_CODE_UNIT: &str = "tetra-setup-code.service";
+const SETUP_CODE_UNIT: &str = "kermo-setup-code.service";
 #[cfg(feature = "reverse-proxy")]
 pub const CADDY_UNIT: &str = "caddy.service";
 

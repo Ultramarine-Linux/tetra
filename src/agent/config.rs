@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{transport::TransportConfig, websocket::WebSocketAgentConfig};
 use crate::enrollment::store::Enrollment;
 
-pub const DEFAULT_CONFIG_PATH: &str = "/etc/tetra/tetra.json";
+pub const DEFAULT_CONFIG_PATH: &str = "/etc/kermo/kermo.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -71,12 +71,12 @@ impl RemoteConfig {
             .host_id
             .clone()
             .or_else(|| enrollment.map(|enrollment| enrollment.controller.host_id.clone()))
-            .context("remote.enabled is true but this host is not enrolled; run `tetra enroll` or set remote.host_id")?;
+            .context("remote.enabled is true but this host is not enrolled; run `kermo enroll` or set remote.host_id")?;
         let transport = self
             .transport
             .clone()
             .or_else(|| enrollment.map(Enrollment::transport))
-            .context("remote.enabled is true but this host is not enrolled; run `tetra enroll` or set remote.transport")?;
+            .context("remote.enabled is true but this host is not enrolled; run `kermo enroll` or set remote.transport")?;
         Ok(Some(WebSocketAgentConfig {
             transport,
             host_id,
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn missing_file_disables_remote() {
         let dir = tempfile::tempdir().unwrap();
-        let config = RuntimeConfig::load(&dir.path().join("tetra.json")).unwrap();
+        let config = RuntimeConfig::load(&dir.path().join("kermo.json")).unwrap();
         assert!(!config.remote.enabled);
         assert_eq!(config.remote.connection(None).unwrap(), None);
     }
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn invalid_file_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tetra.json");
+        let path = dir.path().join("kermo.json");
         fs::write(&path, r#"{ "remote": { "enabled": true, "typo": 1 } }"#).unwrap();
         RuntimeConfig::load(&path).unwrap_err();
         assert!(!RuntimeConfig::load_or_disabled(&path).remote.enabled);
@@ -121,7 +121,7 @@ mod tests {
             r#"{ "remote": {
                 "enabled": true,
                 "host_id": "host-01",
-                "transport": { "control_plane_url": "wss://control.example.test/tetra" }
+                "transport": { "control_plane_url": "wss://control.example.test/kermo" }
             } }"#,
         )
         .unwrap();
@@ -132,10 +132,10 @@ mod tests {
 
     fn enrollment() -> Enrollment {
         Enrollment {
-            directory: "/var/lib/tetra/remote".into(),
+            directory: "/var/lib/kermo/remote".into(),
             controller: crate::enrollment::store::ControllerRecord {
                 host_id: "enrolled-host".into(),
-                control_plane_url: "wss://control.example.test/tetra/agent".into(),
+                control_plane_url: "wss://control.example.test/kermo/agent".into(),
                 dashboard_url: "https://control.example.test".into(),
             },
         }

@@ -1,14 +1,14 @@
 #%PAM-1.0
-# Ultramarine Server web shells. Tetra starts each shell as a transient
-# service (systemd-run --pty -p PAMName=tetra-shell), and systemd runs the
+# Ultramarine Server web shells. Kermo starts each shell as a transient
+# service (systemd-run --pty -p PAMName=kermo-shell), and systemd runs the
 # account and session stacks below for it. The user already logged in to the
-# dashboard through Tetra (ultramarine-dashboard), so nothing authenticates
+# dashboard through Kermo (ultramarine-dashboard), so nothing authenticates
 # here: systemd never calls the auth stack, and pam_deny keeps it that way.
 #
 # Modeled on /etc/pam.d/login: account checks (nologin, expiry), the user's
 # SELinux context, the audit loginuid, limits, and a logind session (so
 # XDG_RUNTIME_DIR, systemctl --user and rootless Podman work).
-# Shipped by the tetra package.
+# Shipped by the kermo package.
 auth       required     pam_deny.so
 account    required     pam_nologin.so
 account    include      system-auth

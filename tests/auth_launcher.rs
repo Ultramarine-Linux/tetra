@@ -2,7 +2,7 @@ mod common;
 
 use common::{Dashboard, Host, Oobe, call, fails, host, login, ok};
 use serde_json::{Value, json};
-use tetra::auth::{AuthService, accounts::ShadowState, api::ErrorCode, testing::TestHost};
+use kermo::auth::{AuthService, accounts::ShadowState, api::ErrorCode, testing::TestHost};
 
 fn launcher_host() -> Host {
     let host = host();

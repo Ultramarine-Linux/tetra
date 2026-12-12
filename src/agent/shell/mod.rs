@@ -1,6 +1,6 @@
 // the dashboard runs in a container and never starts host processes, so it
 // gets a ticket, opens a second connection and sends shell.open as its first
-// request. tetra starts the shell and that connection only carries it after
+// request. kermo starts the shell and that connection only carries it after
 
 pub mod frames;
 pub mod pty;
@@ -27,7 +27,7 @@ use crate::auth::shell::ShellGrant;
 pub const MAX_INPUT_BYTES: usize = 1 << 20;
 const OUTPUT_CHUNK: usize = 16 * 1024;
 // when the dashboard reads slower than the shell writes, the shell blocks on
-// its terminal instead of tetra buffering
+// its terminal instead of kermo buffering
 const OUTBOX: usize = 16;
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 const CLOSE_GRACE: Duration = Duration::from_secs(5);

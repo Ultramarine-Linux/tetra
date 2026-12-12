@@ -32,7 +32,7 @@ const INFO: ModuleInfo = ModuleInfo {
 
 pub const DEFAULT_CONFIG_DIR: &str = crate::auth::service::CADDY_SITES_DIR;
 const SITE_EXTENSION: &str = "caddyfile";
-const MANAGED_HEADER: &str = "# Managed by Tetra reverse_proxy";
+const MANAGED_HEADER: &str = "# Managed by Kermo reverse_proxy";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SiteMetadata {
@@ -63,10 +63,10 @@ struct SiteRequest {
     reload: bool,
 }
 
-pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/tetra-sites";
+pub const LEGACY_CONFIG_DIR: &str = "/etc/caddy/kermo-sites";
 
 pub const DASHBOARD_SITE_FILE: &str = "00-ultramarine-dashboard.caddyfile";
-const DASHBOARD_HEADER: &str = "# Managed by Tetra access.set: Ultramarine Server dashboard";
+const DASHBOARD_HEADER: &str = "# Managed by Kermo access.set: Ultramarine Server dashboard";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardTls {
@@ -89,7 +89,7 @@ pub struct DashboardSite {
 const SITE_MODE: u32 = 0o644;
 
 pub const SETUP_SITE_FILE: &str = "00-ultramarine-setup.caddyfile";
-const SETUP_HEADER: &str = "# Managed by Tetra setup: Ultramarine Server setup (OOBE)";
+const SETUP_HEADER: &str = "# Managed by Kermo setup: Ultramarine Server setup (OOBE)";
 
 actions!(Action [payload user action] => {
     List {
@@ -177,7 +177,7 @@ impl SiteMetadata {
         let metadata = serde_json::to_string(self)?;
         let scheme = if self.tls { "" } else { "http://" };
         Ok(format!(
-            "{MANAGED_HEADER}\n# tetra: {metadata}\n{scheme}{} {{\n\treverse_proxy {}\n}}\n",
+            "{MANAGED_HEADER}\n# kermo: {metadata}\n{scheme}{} {{\n\treverse_proxy {}\n}}\n",
             self.domain, self.upstream
         ))
     }
@@ -260,7 +260,7 @@ fn site_filename(domain: &str) -> Result<String> {
     );
     ensure!(
         filename != DASHBOARD_SITE_FILE && filename != SETUP_SITE_FILE,
-        "`{domain}` is reserved for Tetra's own sites"
+        "`{domain}` is reserved for Kermo's own sites"
     );
     Ok(filename)
 }
@@ -268,7 +268,7 @@ fn site_filename(domain: &str) -> Result<String> {
 fn ensure_managed(path: &Path) -> Result<()> {
     match fs::read_to_string(path) {
         Ok(contents) if !contents.starts_with(MANAGED_HEADER) => bail!(
-            "`{}` is not managed by Tetra reverse_proxy; refusing to change it",
+            "`{}` is not managed by Kermo reverse_proxy; refusing to change it",
             path.display()
         ),
         Ok(_) => Ok(()),
@@ -300,7 +300,7 @@ fn list_sites(config_dir: &Path) -> Result<Vec<ListedSite>> {
 
         let metadata = contents
             .lines()
-            .find_map(|line| line.strip_prefix("# tetra: "))
+            .find_map(|line| line.strip_prefix("# kermo: "))
             .and_then(|raw| serde_json::from_str::<SiteMetadata>(raw).ok());
         if let Some(site) = metadata {
             sites.push(ListedSite {
@@ -597,11 +597,11 @@ mod tests {
         };
         injected.render().unwrap_err();
         let public = DashboardSite {
-            public_root: Some("/var/lib/tetra-public".into()),
+            public_root: Some("/var/lib/kermo-public".into()),
             ..domain.clone()
         };
         assert!(public.render().unwrap().contains(
-            "\thandle_path /public/* {\n\t\troot * /var/lib/tetra-public\n\t\tfile_server\n\t}\n\treverse_proxy"
+            "\thandle_path /public/* {\n\t\troot * /var/lib/kermo-public\n\t\tfile_server\n\t}\n\treverse_proxy"
         ));
         let injected = DashboardSite {
             public_root: Some("/srv {\n".into()),
@@ -621,7 +621,7 @@ mod tests {
                         "server_url",
                         DnsValue::Literal("https://ns.example.com".into()),
                     ),
-                    ("api_token", DnsValue::Env("TETRA_DNS_API_TOKEN".into())),
+                    ("api_token", DnsValue::Env("KERMO_DNS_API_TOKEN".into())),
                 ],
             },
             upstream: "127.0.0.1:3972".into(),
@@ -632,7 +632,7 @@ mod tests {
             format!(
                 "{DASHBOARD_HEADER}\nserver.example.com {{\n\ttls {{\n\t\tdns powerdns {{\n\
                  \t\t\tserver_url \"https://ns.example.com\"\n\
-                 \t\t\tapi_token {{env.TETRA_DNS_API_TOKEN}}\n\
+                 \t\t\tapi_token {{env.KERMO_DNS_API_TOKEN}}\n\
                  \t\t}}\n\t}}\n\treverse_proxy 127.0.0.1:3972\n}}\n"
             )
         );
@@ -684,7 +684,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("old_example_com.caddy"),
-            format!("{MANAGED_HEADER}\n# tetra: {{\"domain\":\"old.example.com\",\"upstream\":\"127.0.0.1:1\",\"tls\":true}}\n"),
+            format!("{MANAGED_HEADER}\n# kermo: {{\"domain\":\"old.example.com\",\"upstream\":\"127.0.0.1:1\",\"tls\":true}}\n"),
         )
         .unwrap();
         assert_eq!(list_sites(dir.path()).unwrap().len(), 0);
@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn sites_of_released_versions_are_moved_to_the_drop_in_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("tetra-sites");
+        let legacy = dir.path().join("kermo-sites");
         let sites = dir.path().join("Caddyfile.d");
         let site = |domain: &str| {
             SiteMetadata::new(domain, "127.0.0.1:8080", true)

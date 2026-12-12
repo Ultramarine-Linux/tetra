@@ -1,8 +1,8 @@
-// the rollback lives in a NetworkManager checkpoint, so it still happens if Tetra dies mid-change.
-// Tetra still has to finish it though: a checkpoint doesn't cover a profile that wasn't active,
+// the rollback lives in a NetworkManager checkpoint, so it still happens if Kermo dies mid-change.
+// Kermo still has to finish it though: a checkpoint doesn't cover a profile that wasn't active,
 // and NetworkManager drops checkpoints when it restarts. so the pending change is also kept in
-// PENDING_STATE and Tetra puts the old keyfile back itself. when there's no checkpoint at all (no
-// D-Bus, or something else already holds one on the device) Tetra rolls back on its own timer
+// PENDING_STATE and Kermo puts the old keyfile back itself. when there's no checkpoint at all (no
+// D-Bus, or something else already holds one on the device) Kermo rolls back on its own timer
 
 use std::{
     net::IpAddr,
@@ -33,7 +33,7 @@ use crate::prelude::*;
 
 pub(super) const ROLLBACK_AFTER: Duration = Duration::from_secs(60);
 
-pub(super) const PENDING_STATE: &str = "/var/lib/tetra/network/pending.json";
+pub(super) const PENDING_STATE: &str = "/var/lib/kermo/network/pending.json";
 
 // gives NetworkManager's rollback a head start so the two don't race
 const ROLLBACK_GRACE: Duration = Duration::from_secs(5);
@@ -68,7 +68,7 @@ struct Reach {
 struct Pending {
     token: String,
     rollback_at: Instant,
-    // `None` when Tetra has to roll back by itself
+    // `None` when Kermo has to roll back by itself
     checkpoint: Option<String>,
     interface: String,
     path: PathBuf,
@@ -149,7 +149,7 @@ impl Pending {
         if self.checkpoint.is_some() {
             "networkmanager"
         } else {
-            "tetra"
+            "kermo"
         }
     }
 
@@ -228,7 +228,7 @@ impl Shared {
     fn save(&self, change: &Pending) {
         if let Err(error) = store::write(&self.state, &mut Saved::from(change)) {
             eprintln!(
-                "warning: failed to record the pending network change in `{}`; a Tetra restart \
+                "warning: failed to record the pending network change in `{}`; a Kermo restart \
                  will lose its token: {error:#}",
                 self.state.display()
             );
@@ -447,8 +447,8 @@ impl SafeApply {
         Ok(response)
     }
 
-    // armed before anything changes so if Tetra dies from here on NetworkManager
-    // still undoes it and the next Tetra finishes the job. applying takes way
+    // armed before anything changes so if Kermo dies from here on NetworkManager
+    // still undoes it and the next Kermo finishes the job. applying takes way
     // under `rollback_after` (activation waits 30s max, settling 10) and a
     // change that needs confirming gets the full time again afterwards
     fn arm_checkpoint(&self, change: &mut Pending) {
@@ -458,8 +458,8 @@ impl SafeApply {
         {
             Ok(checkpoint) => change.checkpoint = Some(checkpoint),
             Err(error) => eprintln!(
-                "warning: no NetworkManager checkpoint for {} ({error:#}); Tetra will roll the \
-                 change back by itself if needed, which a NetworkManager or Tetra failure can \
+                "warning: no NetworkManager checkpoint for {} ({error:#}); Kermo will roll the \
+                 change back by itself if needed, which a NetworkManager or Kermo failure can \
                  interrupt",
                 change.interface
             ),
@@ -820,7 +820,7 @@ pub(super) mod fake {
                 .map(|cp| cp.path.clone())
                 .collect();
             for path in paths {
-                // Tetra's timer may have rolled it back meanwhile
+                // Kermo's timer may have rolled it back meanwhile
                 self.restore(&path).ok();
             }
         }
@@ -1417,7 +1417,7 @@ mod tests {
     }
 
     #[test]
-    fn tetra_finishes_networkmanagers_rollback() {
+    fn kermo_finishes_networkmanagers_rollback() {
         let dir = tempfile::tempdir().unwrap();
         let (path, host) = cut_off(dir.path());
         // NetworkManager writes the restored profile in its own format
@@ -1426,13 +1426,13 @@ mod tests {
 
         let response = apply.apply(&change("eth0", &path, "same", b"new")).unwrap();
         assert_eq!(response["confirmation_required"], true);
-        // NetworkManager's timeout fires, then Tetra's
+        // NetworkManager's timeout fires, then Kermo's
         host.expire_checkpoints();
         assert_eq!(host.active_connection("eth0").as_deref(), Some("same"));
         wait_until(|| lock(&apply.shared.pending).is_none());
 
         // back byte for byte. NetworkManager already
-        // reactivated the profile so Tetra only reloads it
+        // reactivated the profile so Kermo only reloads it
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(host.calls(), ["load", "up same", "load"]);
         assert_eq!(host.checkpoint_calls(), ["create", "adjust", "rollback"]);
@@ -1464,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_tetra_recovers_the_pending_change() {
+    fn a_restarted_kermo_recovers_the_pending_change() {
         let dir = tempfile::tempdir().unwrap();
         let (path, host) = cut_off(dir.path());
         let response = safe_apply(&host, Duration::from_secs(60), dir.path())
@@ -1488,14 +1488,14 @@ mod tests {
     }
 
     #[test]
-    fn a_change_tetra_rolls_back_survives_a_restart_too() {
+    fn a_change_kermo_rolls_back_survives_a_restart_too() {
         let dir = tempfile::tempdir().unwrap();
         let (path, host) = cut_off(dir.path());
         host.without_checkpoints();
         let response = safe_apply(&host, Duration::from_secs(60), dir.path())
             .apply(&change("eth0", &path, "same", b"new"))
             .unwrap();
-        assert_eq!(response["rollback_by"], "tetra");
+        assert_eq!(response["rollback_by"], "kermo");
         assert!(response["checkpoint"].is_null());
 
         let restarted = safe_apply(&host, Duration::from_secs(60), dir.path());
@@ -1529,7 +1529,7 @@ mod tests {
 
         wait_until(|| lock(&restarted.shared.pending).is_none());
         assert_eq!(fs::read(&path).unwrap(), b"old");
-        // nothing restored the profile, so Tetra reactivates it too
+        // nothing restored the profile, so Kermo reactivates it too
         assert_eq!(host.calls(), ["load", "up same", "load", "up same"]);
         assert_eq!(host.checkpoint_calls(), ["create", "adjust", "rollback"]);
         assert!(!state(dir.path()).exists());
@@ -1561,7 +1561,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (path, host) = cut_off(dir.path());
         host.rollback_writes(&path, Some(b"old, as NetworkManager writes it"));
-        // Tetra's own timer would only fire long after NetworkManager's
+        // Kermo's own timer would only fire long after NetworkManager's
         let apply = SafeApply::with_timing(
             Arc::clone(&host) as Arc<dyn NetworkHost>,
             state(dir.path()),

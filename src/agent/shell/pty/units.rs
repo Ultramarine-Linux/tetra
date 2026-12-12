@@ -111,8 +111,8 @@ fn systemctl_command(systemctl: &Path) -> tokio::process::Command {
     command
 }
 
-// at startup these are shells of a previous tetra that crashed or restarted.
-// stopping tetra kills systemd-run, which hangs up the shells, but one that
+// at startup these are shells of a previous kermo that crashed or restarted.
+// stopping kermo kills systemd-run, which hangs up the shells, but one that
 // ignores SIGHUP keeps running in its unit
 pub async fn stop_leftover_units<F: Fn(&ShellUnit) -> bool>(systemctl: &Path, live: F) {
     let mut command = systemctl_command(systemctl);

@@ -222,10 +222,10 @@ mod tests {
     fn parses_semanage_fcontext_output() {
         let contexts = parse_semanage_fcontext(
             "SELinux fcontext                                   type               Context\n\
-             /srv/tetra(/.*)?                                  all files          system_u:object_r:container_file_t:s0\n",
+             /srv/kermo(/.*)?                                  all files          system_u:object_r:container_file_t:s0\n",
         );
         assert_eq!(contexts.len(), 1);
-        assert_eq!(contexts[0]["path_pattern"], "/srv/tetra(/.*)?");
+        assert_eq!(contexts[0]["path_pattern"], "/srv/kermo(/.*)?");
         assert_eq!(contexts[0]["file_type"], "all files");
         assert_eq!(contexts[0]["context_type"], "container_file_t");
     }
@@ -249,14 +249,14 @@ mod tests {
     #[test]
     fn dry_run_restore_context_does_not_call_restorecon() {
         let response = RestoreContext {
-            path: "/srv/tetra".into(),
+            path: "/srv/kermo".into(),
             recursive: true,
             dry_run: true,
         }
         .handle(None)
         .unwrap();
 
-        assert_eq!(response["command"], "restorecon -R -v /srv/tetra");
+        assert_eq!(response["command"], "restorecon -R -v /srv/kermo");
         assert_eq!(response["dry_run"], true);
         assert!(response["status"].is_null());
     }

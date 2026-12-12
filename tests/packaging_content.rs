@@ -1,6 +1,6 @@
 #[test]
 fn tmpfiles_provisions_the_apps_home_and_linger_marker() {
-    let lines: Vec<_> = include_str!("../systemd/tetra.tmpfiles.conf")
+    let lines: Vec<_> = include_str!("../systemd/kermo.tmpfiles.conf")
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -17,10 +17,10 @@ fn tmpfiles_provisions_the_apps_home_and_linger_marker() {
 
 #[test]
 fn shell_default_pam_service_matches_the_packaged_file() {
-    let pam_file = std::path::Path::new("pam/tetra-shell");
+    let pam_file = std::path::Path::new("pam/kermo-shell");
     assert_eq!(
         pam_file.file_name().unwrap().to_str().unwrap(),
-        tetra::agent::shell::pty::DEFAULT_PAM_SERVICE,
+        kermo::agent::shell::pty::DEFAULT_PAM_SERVICE,
     );
-    assert_ne!(include_str!("../pam/tetra-shell").trim(), "");
+    assert_ne!(include_str!("../pam/kermo-shell").trim(), "");
 }

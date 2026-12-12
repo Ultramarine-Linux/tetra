@@ -54,7 +54,7 @@ fn harness(limits: ShellLimits) -> Harness {
     let (spawner, shells) = FakeSpawner::new();
     let spawner = Arc::new(spawner);
     let server = ShellServer::new(Arc::clone(&spawner) as _, limits);
-    let path = dir.path().join("tetra.sock");
+    let path = dir.path().join("kermo.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let local = LocalServer {
         auth: host.service.clone(),
@@ -193,7 +193,7 @@ async fn a_shell_pipes_bytes_resizes_and_reports_its_exit() {
             rows: 30
         }
     );
-    assert!(shell.unit.as_str().starts_with("tetra-shell-1000-"));
+    assert!(shell.unit.as_str().starts_with("kermo-shell-1000-"));
     assert_eq!(h.server.open_shells(), 1);
 
     socket
@@ -267,7 +267,7 @@ async fn a_shell_pipes_bytes_resizes_and_reports_its_exit() {
                 .detail
                 .as_deref()
                 .unwrap()
-                .contains("tetra-shell-1000-")
+                .contains("kermo-shell-1000-")
         );
     }
 }
@@ -599,14 +599,14 @@ async fn the_startup_sweep_stops_leftover_units_but_not_open_shells() {
     assert!(open(&mut socket, &ticket).await.ok);
     let shell = h.shells.recv().await.unwrap();
     let systemctl = pty::FakeSystemctl::new(&format!(
-        "{}.service loaded active running Tetra web shell of alice\n\
-         tetra-shell-1000-0123456789ab.service loaded active running Tetra web shell of alice\n",
+        "{}.service loaded active running Kermo web shell of alice\n\
+         kermo-shell-1000-0123456789ab.service loaded active running Kermo web shell of alice\n",
         shell.unit
     ));
     h.server.stop_leftover_units_with(&systemctl.path()).await;
     assert_eq!(
         systemctl.calls()[1..],
-        ["stop --no-block --no-ask-password -- tetra-shell-1000-0123456789ab.service"]
+        ["stop --no-block --no-ask-password -- kermo-shell-1000-0123456789ab.service"]
     );
 
     shell.exit(Some(0));

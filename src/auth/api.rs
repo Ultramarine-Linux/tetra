@@ -122,7 +122,7 @@ impl ApiError {
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         eprintln!("internal error handling a request: {error:#}");
-        Self::new(ErrorCode::Internal, "internal error; see the Tetra journal")
+        Self::new(ErrorCode::Internal, "internal error; see the Kermo journal")
     }
 }
 

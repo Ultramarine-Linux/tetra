@@ -1,10 +1,10 @@
-# Tetra session protocol (local socket)
+# Kermo session protocol (local socket)
 
 the API local clients (the dashboard and the server OOBE) use on
-`/run/tetra/tetra.sock`. Tetra is the only authority for login and
+`/run/kermo/kermo.sock`. Kermo is the only authority for login and
 authorization: it verifies passwords, TOTP codes and passkeys, issues session
 tokens, and checks every request against the caller's role and grants. local
-clients only hold Tetra-issued tokens. the dev-only `agent-ws-serve` listener
+clients only hold Kermo-issued tokens. the dev-only `agent-ws-serve` listener
 serves this exact protocol on loopback TCP (it's not a second auth system).
 
 for how the dashboard should drive these operations, see
@@ -16,21 +16,21 @@ protocol version: `2026-10-session-v1`
 
 ## connection
 
-1. connect to `/run/tetra/tetra.sock` and open a WebSocket over the stream
+1. connect to `/run/kermo/kermo.sock` and open a WebSocket over the stream
    (the HTTP `Host` and path get ignored. with Node's `ws`, use
-   `ws+unix:///run/tetra/tetra.sock`)
-2. Tetra reads the peer's credentials (`SO_PEERCRED`) and identifies the
+   `ws+unix:///run/kermo/kermo.sock`)
+2. Kermo reads the peer's credentials (`SO_PEERCRED`) and identifies the
    client:
    - the UID of `ultramarine-dashboard` is the **dashboard**
    - the UID of `ultramarine-oobe` is the **OOBE**
    - anyone else, root included, gets an `error` frame (`forbidden`) and the
      connection gets closed
 
-   the account names can be changed with `tetra agent-serve
-   --dashboard-user/--oobe-user`. the socket is `root:tetra 0660`, so both
-   clients also need the `tetra` group, which has the fixed GID 241
-   (`systemd/tetra.sysusers.conf`, the dashboard Quadlet uses `GroupAdd=241`)
-3. Tetra sends `hello`:
+   the account names can be changed with `kermo agent-serve
+   --dashboard-user/--oobe-user`. the socket is `root:kermo 0660`, so both
+   clients also need the `kermo` group, which has the fixed GID 241
+   (`../systemd/kermo.sysusers.conf`, the dashboard Quadlet uses `GroupAdd=241`)
+3. Kermo sends `hello`:
 
 ```json
 {
@@ -45,13 +45,13 @@ protocol version: `2026-10-session-v1`
 
 ## development TCP listener
 
-build with `--features dev-listener`, then run `tetra agent-ws-serve` to serve
+build with `--features dev-listener`, then run `kermo agent-ws-serve` to serve
 the same session protocol over WebSocket on loopback TCP. use the same
 privileges and PAM setup as the daemon (usually root):
 
 ```sh
 cargo build --features dev-listener
-sudo target/debug/tetra agent-ws-serve \
+sudo target/debug/kermo agent-ws-serve \
   --listen 127.0.0.1:7780 --client dashboard
 ```
 
@@ -113,10 +113,10 @@ a frame that isn't valid JSON gets `{"type": "error", "error": {...}}` with no
 | `not_found` | no such session, passkey, enrollment, account or launcher entry (including entries the caller can't see) |
 | `conflict` | already enrolled or already registered |
 | `action_failed` | the module action ran and failed, `message` has its error |
-| `queue_full` | Tetra's command queue is full, retry after backoff |
+| `queue_full` | Kermo's command queue is full, retry after backoff |
 | `reauth_required` | the operation adds or removes a way to log in and the session is more than 10 minutes old. log in again and retry |
 | `limit_reached` | too many web shells open, for the user or on the host. close one first |
-| `internal` | Tetra failed, details are only in the journal |
+| `internal` | Kermo failed, details are only in the journal |
 
 ## who can log in
 
@@ -151,8 +151,8 @@ a token (`tts_` + 43 characters) only gets issued after full authentication:
 tokens are bound to the client they were issued to. user sessions last 12
 hours and expire after 1 hour without use. setup sessions last 2 hours. a user
 can have at most 32 sessions, and a new login past that ends the user's least
-recently used session. Tetra only stores token hashes, and sessions survive a
-Tetra restart.
+recently used session. Kermo only stores token hashes, and sessions survive a
+Kermo restart.
 
 ## operations
 
@@ -181,12 +181,12 @@ failures: `invalid_credentials`, `password_expired` (only for accounts that
 can log in to the dashboard, for everyone else a right but expired password is
 `invalid_credentials`). repeated wrong passwords lock password logins to the
 dashboard through `pam_faillock`. the dashboard keeps its own tally in
-`/var/lib/tetra/faillock`, so dashboard failures never lock console or SSH
+`/var/lib/kermo/faillock`, so dashboard failures never lock console or SSH
 logins and theirs never lock the dashboard. `deny=` and `unlock_time=` come
 from `/etc/security/faillock.conf`. unlock with
-`faillock --dir /var/lib/tetra/faillock --user NAME --reset`. a lockout
+`faillock --dir /var/lib/kermo/faillock --user NAME --reset`. a lockout
 doesn't block passkey logins: those only run the account stack, which has no
-`pam_faillock`, and Tetra limits passkey ceremonies per address instead.
+`pam_faillock`, and Kermo limits passkey ceremonies per address instead.
 
 **`auth.second_factor`** `{pending, code}` or `{pending, recovery_code}`
 
@@ -210,7 +210,7 @@ single use.
 `navigator.credentials.get()` (after base64url decoding the binary fields)
 
 the primary form has no `username`: a discoverable challenge with an empty
-`allowCredentials`, and Tetra identifies the user from the credential's user
+`allowCredentials`, and Kermo identifies the user from the credential's user
 handle. passkeys get registered as discoverable credentials when the
 authenticator can store one, so this works for them. `conditional: true`
 keeps `mediation: "conditional"` for autofill UI.
@@ -243,7 +243,7 @@ or admin token it also returns `admin_exists`.
 **`setup.redeem`** `{code, remote_addr?}` (OOBE only)
 
 `remote_addr` is the browser's address as Caddy reported it to the OOBE (same
-field as on `auth.password`). Tetra logs it with every attempt and uses it for
+field as on `auth.password`). Kermo logs it with every attempt and uses it for
 a per-address throttle.
 
 ```json
@@ -329,7 +329,7 @@ the action log (`admin.actions`) records every module action run through
 `action`, like `admin` and `grants_set`), and web shells opening and closing
 (module `shell`, actions `open` and `close`, see [Web shell](#web-shell)). an
 entry is `{at, origin, client?, uid?, username?, host_id?, command_id, module,
-action, ok, error?, detail?}`. `detail` is text Tetra composes itself, like a
+action, ok, error?, detail?}`. `detail` is text Kermo composes itself, like a
 shell's unit and why it ended. requests refused before anything ran
 (`forbidden`, `bad_request` for operations, or a `shell.open` whose ticket
 isn't accepted) don't get recorded.
@@ -382,12 +382,12 @@ flag, source, unit names, status or logs.
   changes. replacing an entry keeps its source
 
 **public page.** when an admin turns it on with
-`launcher.public_set {enabled: true}`, Tetra writes a static page listing the
+`launcher.public_set {enabled: true}`, Kermo writes a static page listing the
 entries marked `public` (names, icons and URLs only, whatever their
-visibility) to `/var/lib/tetra-public/index.html` (`tetra agent-serve
+visibility) to `/var/lib/kermo-public/index.html` (`kermo agent-serve
 --public-dir`). the dashboard's Caddy site serves it without a login at
 `/public/`. it's off by default, and while it's off the file doesn't exist and
-the route answers 404. Tetra regenerates the page whenever entries or the
+the route answers 404. Kermo regenerates the page whenever entries or the
 setting change, after `access.set`, and on startup. the page loads nothing
 from other origins (its CSP only allows inline styles and `data:` images).
 
@@ -396,7 +396,7 @@ from other origins (its CSP only allows inline styles and `data:` images).
 a signed-in user can open a terminal on the host, running their own login
 shell as themselves (never as root, `sudo` inside it asks for their password
 like normal). the dashboard runs in a container and never starts host
-processes: Tetra owns the PTY, and the dashboard just relays bytes between the
+processes: Kermo owns the PTY, and the dashboard just relays bytes between the
 browser and the socket. there's no other listener.
 
 | Op | Params | Result |
@@ -434,12 +434,12 @@ user, 16 on the host) or `internal` (the shell didn't start). `shell.open`
 anywhere else, like on a connection that already carried a request, is
 `bad_request` and doesn't use the ticket up.
 
-on success Tetra answers
+on success Kermo answers
 
 ```json
 { "type": "response", "id": "sh-1", "ok": true,
   "result": { "uid": 1000, "username": "alice",
-              "unit": "tetra-shell-1000-1a2b3c4d5e6f.service",
+              "unit": "kermo-shell-1000-1a2b3c4d5e6f.service",
               "cols": 120, "rows": 40, "idle_timeout": 1800,
               "max_lifetime": 14400 } }
 ```
@@ -447,12 +447,12 @@ on success Tetra answers
 and from then on the connection only carries the shell:
 
 - **binary messages** are terminal bytes, both ways: what the user types to
-  Tetra, what the shell writes to the dashboard. an input message can be at
+  Kermo, what the shell writes to the dashboard. an input message can be at
   most 1 MiB (bigger ones end the shell with `protocol_error`), so split big
   pastes
 - **text messages** are JSON control frames. from the dashboard,
   `{"type": "resize", "cols": 120, "rows": 40}`. text that isn't a known,
-  valid control frame gets ignored. from Tetra, once, right before it closes
+  valid control frame gets ignored. from Kermo, once, right before it closes
   the connection: `{"type": "exit", "status": 0, "reason": "exited"}`.
   `status` is the shell's exit status when it exited by itself with one,
   otherwise `null`. `reason` is `exited`, `session_ended` (logout, revocation
@@ -463,28 +463,28 @@ and from then on the connection only carries the shell:
   (open for 4 hours, no matter how it's used) or `protocol_error`
 
 closing the connection ends the shell. so does the end of its session, which
-Tetra checks every 5 seconds while the shell runs. input counts as using the
+Kermo checks every 5 seconds while the shell runs. input counts as using the
 session (`last_seen`), so a session doesn't expire while its shell is in use
 (the 12-hour limit still applies). input is anything the dashboard sends:
 keystrokes, but also stuff xterm.js sends by itself (mouse and focus reports,
 answers to terminal queries), so a dashboard that keeps sending keeps the
 shell and its session from going idle. `max_lifetime` still ends it.
 
-how Tetra runs it: Tetra opens a PTY pair itself and runs
+how Kermo runs it: Kermo opens a PTY pair itself and runs
 
 ```text
 systemd-run --quiet --pty --collect --service-type=exec --send-sighup
-    --expand-environment=no --unit=tetra-shell-<uid>-<random>
-    --uid=<uid> -p PAMName=tetra-shell -p WorkingDirectory=-~
+    --expand-environment=no --unit=kermo-shell-<uid>-<random>
+    --uid=<uid> -p PAMName=kermo-shell -p WorkingDirectory=-~
     -p TimeoutStopSec=10s --setenv=TERM=xterm-256color -- <login shell> -l
 ```
 
 with the PTY as its controlling terminal, in a new session, with an empty
 environment apart from `PATH`, `TERM` and `LANG`. the shell runs in its own
 transient service with systemd's clean environment (`HOME`, `USER`, `SHELL`
-and `TERM`, nothing of Tetra's like `LISTEN_FDS`), in the user's home
-directory, with the user's groups. the PAM service `tetra-shell`
-(`pam/tetra-shell`, installed as `/etc/pam.d/tetra-shell`, `agent-serve
+and `TERM`, nothing of Kermo's like `LISTEN_FDS`), in the user's home
+directory, with the user's groups. the PAM service `kermo-shell`
+(`pam/kermo-shell`, installed as `/etc/pam.d/kermo-shell`, `agent-serve
 --shell-pam-service` picks another) runs the account stack (`pam_nologin`,
 expiry) and the session stack like a console login: the user's SELinux
 context, the audit `loginuid`, limits, and a logind session with
@@ -492,7 +492,7 @@ context, the audit `loginuid`, limits, and a logind session with
 stack is `pam_deny` and systemd never runs it. resizes reach the shell through
 systemd-run (`SIGWINCH`).
 
-whenever a shell ends, for whatever reason, Tetra stops its unit (`SIGTERM`
+whenever a shell ends, for whatever reason, Kermo stops its unit (`SIGTERM`
 and `SIGHUP` to everything in it, `SIGKILL` after 10 seconds) and hangs up
 systemd-run if it's still running. that includes the shell exiting and
 systemd-run exiting by itself (detached with `^]` three times, which leaves the
@@ -500,11 +500,11 @@ unit running), and the connection then ends with `exited`. same as SSH,
 processes the user deliberately moved out of the unit (`systemd-run --user`,
 user services with `loginctl enable-linger`) don't get stopped. output waits
 when the dashboard reads slower than the shell writes, so neither side buffers
-without bound. if Tetra stops, systemd kills its systemd-run processes, which
-hangs up every shell's terminal, and `tetra.service`'s `ExecStopPost=` stops
-every `tetra-shell-*.service`, so a shell that ignores `SIGHUP` goes too. if
-Tetra crashes and gets restarted, the new run stops every
-`tetra-shell-*.service` it didn't start itself.
+without bound. if Kermo stops, systemd kills its systemd-run processes, which
+hangs up every shell's terminal, and `kermo.service`'s `ExecStopPost=` stops
+every `kermo-shell-*.service`, so a shell that ignores `SIGHUP` goes too. if
+Kermo crashes and gets restarted, the new run stops every
+`kermo-shell-*.service` it didn't start itself.
 
 ### access and setup completion
 
@@ -518,7 +518,7 @@ Tetra crashes and gets restarted, the new run stops every
 
 - `access.set` regenerates the dashboard's Caddy site
   (`/etc/caddy/Caddyfile.d/00-ultramarine-dashboard.caddyfile`), stores
-  `/var/lib/tetra/access.json` and reloads Caddy (see [Caddy](#caddy)). the
+  `/var/lib/kermo/access.json` and reloads Caddy (see [Caddy](#caddy)). the
   site also routes `/public/` to the launcher's public page
 - every parameter (including `dns_credentials`) gets checked, and the site,
   the credential files and the dashboard's environment get rendered, before
@@ -548,7 +548,7 @@ Tetra crashes and gets restarted, the new run stops every
   because Caddy listens on every address and would collide with those
   listeners. same goes for a `dashboard_upstream` on 443 when `port` is
   omitted
-- `dashboard_upstream` defaults to `127.0.0.1:3972` (`tetra agent-serve
+- `dashboard_upstream` defaults to `127.0.0.1:3972` (`kermo agent-serve
   --dashboard-upstream`). it must be `host:port` and nothing else: an IPv4
   address, a bracketed IPv6 address or a DNS name, and a decimal port, no
   scheme or path (`bad_request` otherwise). its port can't be 0, 80, 2019,
@@ -593,11 +593,11 @@ with `dns-01`, Caddy proves control of the domain through the DNS provider:
   credentials
 
 credentials never show up in `access.json`, a Caddyfile, a response or a log.
-Tetra seals them in `/var/lib/tetra/secrets/tetra-dns-credentials.cred` and
-writes the secret ones to `/etc/caddy/tetra-dns.env` (`root:caddy`, `0640`) as
-`TETRA_DNS_<KEY>`. a drop-in, `/etc/systemd/system/caddy.service.d/50-tetra.conf`,
+Kermo seals them in `/var/lib/kermo/secrets/kermo-dns-credentials.cred` and
+writes the secret ones to `/etc/caddy/kermo-dns.env` (`root:caddy`, `0640`) as
+`KERMO_DNS_<KEY>`. a drop-in, `/etc/systemd/system/caddy.service.d/50-kermo.conf`,
 loads that file with `EnvironmentFile=`, and the site refers to the values as
-`{env.TETRA_DNS_<KEY>}` runtime placeholders, so even Caddy's adapted config
+`{env.KERMO_DNS_<KEY>}` runtime placeholders, so even Caddy's adapted config
 only holds the placeholder. non-secret settings get written into the site
 literally, because not every module expands placeholders in them. when the
 environment changes, Caddy gets restarted with `--no-block` (a restart waits
@@ -605,23 +605,23 @@ for in-flight requests, and this one might be going through Caddy),
 otherwise it gets reloaded. `caddy` reports `{restarted, reloaded, error}`.
 
 **`setup.complete`** requires at least one eligible admin. it writes
-`/var/lib/tetra/setup-complete`, which disables the setup code permanently,
+`/var/lib/kermo/setup-complete`, which disables the setup code permanently,
 removes the published code, and ends every setup session. then it hands over
 to the dashboard:
 
 1. `systemctl --no-block start ultramarine-dashboard.service` (the unit
    generated from the dashboard's Quadlet). it doesn't wait for the start,
    which can take minutes when the dashboard's image gets pulled first
-2. a transient timer, `tetra-setup-handoff`, runs `tetra setup
+2. a transient timer, `kermo-setup-handoff`, runs `kermo setup
    finish-handoff` (with the daemon's `--state-dir` and `--caddy-sites-dir`)
    `handoff_in_seconds` (5) seconds later. that stops and disables
-   `ultramarine-server-oobe.service` and `tetra-setup-code.service` (one at a
+   `ultramarine-server-oobe.service` and `kermo-setup-code.service` (one at a
    time, a unit that isn't installed gets skipped), then removes the OOBE's
    Caddy site and reloads Caddy. when stopping a unit fails, the site stays,
    so the handoff gets retried
 
 the transient timer doesn't survive a reboot, and starting it can fail, so
-`tetra agent-serve` also finishes the handoff on startup on a host whose setup
+`kermo agent-serve` also finishes the handoff on startup on a host whose setup
 completed but whose OOBE site is still there. failures get logged.
 
 the response comes back before the OOBE is stopped, so it can show a final
@@ -728,13 +728,13 @@ gets recorded with `origin: "remote"`.
 
 ## first-boot setup code
 
-- until `/var/lib/tetra/setup-complete` exists, the server is in setup mode,
+- until `/var/lib/kermo/setup-complete` exists, the server is in setup mode,
   even if an admin already exists (e.g. one created by Readymade)
-- `tetra-setup-code.service` runs `tetra setup code --publish` at boot. it
+- `kermo-setup-code.service` runs `kermo setup code --publish` at boot. it
   generates the code once (`XXXX-XXXX`, sealed in
-  `/var/lib/tetra/auth/setup-code.json`) and writes it to
-  `/run/tetra/setup-code` (root-only, for the console screen) and
-  `/run/issue.d/50-tetra-setup.issue` (getty login banner, mode `0600`, read
+  `/var/lib/kermo/auth/setup-code.json`) and writes it to
+  `/run/kermo/setup-code` (root-only, for the console screen) and
+  `/run/issue.d/50-kermo-setup.issue` (getty login banner, mode `0600`, read
   by agetty as root). the banner lists `https://\4:6623` and
   `https://[\6]:6623`, using agetty's IPv4/IPv6 issue escapes, so use whichever
   address family your network has. these escapes pick a configured interface
@@ -742,8 +742,8 @@ gets recorded with `origin: "remote"`.
   ([agetty(8)](https://man7.org/linux/man-pages/man8/agetty.8.html)). it's
   never shown over SSH
 - the code stays the same across reboots until setup completes or the
-  wrong-code limit replaces it. Tetra republishes a replaced code itself
-- `sudo tetra setup code` prints the current code and, like `--publish`,
+  wrong-code limit replaces it. Kermo republishes a replaced code itself
+- `sudo kermo setup code` prints the current code and, like `--publish`,
   writes it to the console, so the printed code is always the one shown. once
   Caddy has created its internal CA, it also prints a second line
   `CA SHA-256 AA:BB:…` with the fingerprint of the CA's root cert, which the
@@ -751,37 +751,37 @@ gets recorded with `origin: "remote"`.
   `--json` prints `{"code": ..., "ca_fingerprint": ... | null}` instead. Caddy
   creates the CA the first time it serves the OOBE's site, so right after
   first boot the fingerprint might still be `null`
-- publishing only creates the files. `/run/tetra` keeps the socket unit's
+- publishing only creates the files. `/run/kermo` keeps the socket unit's
   `0755` mode so the OOBE can reach the socket
 - publishing also writes the OOBE's Caddy site (see [Caddy](#caddy)), which is
-  why `tetra-setup-code.service` runs before `caddy.service`. once setup has
+  why `kermo-setup-code.service` runs before `caddy.service`. once setup has
   completed it leaves the site alone, only the handoff removes it
-- `sudo tetra setup complete` finishes setup from the console, with the same
+- `sudo kermo setup complete` finishes setup from the console, with the same
   check as `setup.complete` (an eligible admin must exist), then starts the
   dashboard (`--no-block`) and stops the OOBE right away. use it on upgraded
   hosts and dev machines that never had an OOBE run
-- the console commands (`tetra setup code`, `complete`, `finish-handoff`) take
-  the same `--state-dir` (`TETRA_STATE_DIR`) and `--caddy-sites-dir`
-  (`TETRA_CADDY_SITES_DIR`) as `tetra agent-serve`. set them the same way when
+- the console commands (`kermo setup code`, `complete`, `finish-handoff`) take
+  the same `--state-dir` (`KERMO_STATE_DIR`) and `--caddy-sites-dir`
+  (`KERMO_CADDY_SITES_DIR`) as `kermo agent-serve`. set them the same way when
   the daemon uses other directories
 
 ## Caddy
 
-Tetra writes its sites to `/etc/caddy/Caddyfile.d/*.caddyfile`. terra-caddy's
+Kermo writes its sites to `/etc/caddy/Caddyfile.d/*.caddyfile`. terra-caddy's
 default `/etc/caddy/Caddyfile` already ends with
 `import Caddyfile.d/*.caddyfile`, so no extra import line needed. a server
 config package that ships its own Caddyfile has to keep that line. files in
-that directory that Tetra didn't write never get touched.
+that directory that Kermo didn't write never get touched.
 
 | File | Written by |
 | --- | --- |
 | `00-ultramarine-dashboard.caddyfile` | `access.set` |
-| `00-ultramarine-setup.caddyfile` | `tetra setup code` while setup is incomplete, removed by the handoff |
+| `00-ultramarine-setup.caddyfile` | `kermo setup code` while setup is incomplete, removed by the handoff |
 | `<domain>.caddyfile` | `reverse_proxy.write` |
 
 released versions up to 0.2.3 wrote `reverse_proxy` sites to
-`/etc/caddy/tetra-sites/<domain>.caddy`. when `tetra agent-serve` starts it
-moves the ones Tetra wrote (starting with `# Managed by Tetra reverse_proxy`)
+`/etc/caddy/kermo-sites/<domain>.caddy`. when `kermo agent-serve` starts it
+moves the ones Kermo wrote (starting with `# Managed by Kermo reverse_proxy`)
 to `/etc/caddy/Caddyfile.d/<domain>.caddyfile` and reloads Caddy, leaving
 other files, and any whose new name is already taken, where they are. an
 `import` of the old directory in a Caddyfile can be removed after that. they
@@ -810,7 +810,7 @@ hosts with IPv6 disabled.
 this is an accepted setup-only risk: any client that reaches port 6623 can
 make Caddy issue and store an internal cert for whatever SNI name it sends,
 without limit. an `ask` endpoint or `permission` module would need the global
-options of the main Caddyfile, which Tetra doesn't own, and the server's
+options of the main Caddyfile, which Kermo doesn't own, and the server's
 addresses aren't known when the site gets written at boot (DHCP, or Wi-Fi
 joined during setup), so they can't be listed instead. the cost is disk and
 CPU, not impersonation: the certs and keys stay inside Caddy, which only
@@ -827,14 +827,14 @@ can reach (the `admin` global option in `/etc/caddy/Caddyfile`).
 
 the Cloudflare Tunnel token and DNS-01 credentials are sealed with
 `systemd-creds` (TPM2 when available, no PCR binding) under their credential
-name in `/var/lib/tetra/secrets/<name>.cred`. each file is a normal encrypted
+name in `/var/lib/kermo/secrets/<name>.cred`. each file is a normal encrypted
 systemd credential. the Tailscale auth key isn't stored at all:
 
 - `remote_access.tailscale_up {auth_key, serve?: true, funnel?: false}` writes
-  the key to a new file of the call's own in `/run/tetra`
+  the key to a new file of the call's own in `/run/kermo`
   (`tailscale-auth-key-<pid>-<random>`, created exclusively, root-only `0600`)
   for `tailscale up --auth-key=file:<path>` and deletes it right after,
-  whether or not that worked. Tetra keeps no copy (tailscaled keeps its own
+  whether or not that worked. Kermo keeps no copy (tailscaled keeps its own
   node key). it then forwards Caddy's HTTPS port (the access port, 443 by
   default) as raw TCP: on the tailnet with `tailscale serve --bg
   --tcp=<port> tcp://127.0.0.1:<port>` (the default), or on the internet with
@@ -843,7 +843,7 @@ systemd credential. the Tailscale auth key isn't stored at all:
   the public page and forward-auth work like on the LAN once `access.set` uses
   the node's `*.ts.net` name, which the response returns as `hostname`. Caddy
   gets that name's cert from tailscaled, which
-  `/etc/systemd/system/tailscaled.service.d/50-tetra.conf`
+  `/etc/systemd/system/tailscaled.service.d/50-kermo.conf`
   (`TS_PERMIT_CERT_UID=caddy`) allows. tailscaled gets restarted once when
   that drop-in is first installed. the port is read from `access.json` when
   `tailscale_up` runs (dry runs too), and an unreadable file is an error, not
@@ -852,11 +852,11 @@ systemd credential. the Tailscale auth key isn't stored at all:
   returns the error. connections forwarded by Tailscale reach Caddy from
   `127.0.0.1`, see [Clients forwarded by Tailscale](#clients-forwarded-by-tailscale)
 - `remote_access.cloudflared_set_token {token}` installs
-  `/etc/systemd/system/cloudflared.service.d/50-tetra.conf`, which loads the
+  `/etc/systemd/system/cloudflared.service.d/50-kermo.conf`, which loads the
   sealed token with `LoadCredentialEncrypted=` and points cloudflared's
   `TUNNEL_TOKEN_FILE` at it, then enables and restarts `cloudflared.service`
 - `remote_access.tailscale_disable` resets `tailscale serve`, stops and
-  disables tailscaled, and deletes Tetra's drop-in. `cloudflared_disable`
+  disables tailscaled, and deletes Kermo's drop-in. `cloudflared_disable`
   stops and disables cloudflared and deletes its drop-in and the sealed token.
   both clean up even when `systemctl disable --now` fails (e.g. when the
   service isn't installed), and the failure gets listed in `commands`
@@ -875,7 +875,7 @@ wrapper in terra-caddy's main Caddyfile). so every tailnet and Funnel client
 reaches Caddy, and through it the dashboard, as `127.0.0.1`. this is accepted,
 and it means:
 
-- Caddy's logs and the `remote_addr` the dashboard passes to Tetra show
+- Caddy's logs and the `remote_addr` the dashboard passes to Kermo show
   `127.0.0.1`, and so do `PAM_RHOST` on `auth.password` and the action log
 - all of these clients share one per-address bucket. with Funnel that's
   everyone on the internet: together they get the 16 pending passkey
@@ -887,7 +887,7 @@ and it means:
 
 ## stored state
 
-all under `/var/lib/tetra` (`0700`, files `0600`, root only):
+all under `/var/lib/kermo` (`0700`, files `0600`, root only):
 
 | Path | Contents |
 | --- | --- |
@@ -905,10 +905,10 @@ all under `/var/lib/tetra` (`0700`, files `0600`, root only):
 | `audit/actions.jsonl` | action log (rotated at 4 MiB) |
 
 the public page is the one launcher file outside this directory:
-`/var/lib/tetra-public/index.html` (`0644`, directory `0755`), so Caddy can
+`/var/lib/kermo-public/index.html` (`0644`, directory `0755`), so Caddy can
 read it. it only holds what the page shows.
 
-every file carries `schema` and `compat` versions. a Tetra build refuses a
+every file carries `schema` and `compat` versions. a Kermo build refuses a
 file whose `compat` is newer than it understands, and keeps unknown fields
 when it rewrites a file, so rolling back one release keeps working. values a
 newer release added to a stored list (a permission page or level, a session's
@@ -923,8 +923,8 @@ left out of `admin.actions`.
 ## console recovery
 
 ```sh
-sudo tetra auth reset-2fa alice            # TOTP and recovery codes
-sudo tetra auth reset-2fa alice --passkeys # also passkeys
+sudo kermo auth reset-2fa alice            # TOTP and recovery codes
+sudo kermo auth reset-2fa alice --passkeys # also passkeys
 ```
 
 both log the user out everywhere. they don't need the store key, so they also

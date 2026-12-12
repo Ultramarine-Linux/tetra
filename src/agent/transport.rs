@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn accepts_only_complete_wss_configurations() {
-        let url = "wss://dashboard.example.com/tetra/agent";
+        let url = "wss://dashboard.example.com/kermo/agent";
         assert_eq!(
             config(url).endpoint().unwrap(),
             MtlsEndpoint {

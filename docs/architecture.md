@@ -1,6 +1,6 @@
-# Tetra architecture
+# Kermo architecture
 
-Tetra is a modular host agent and recipe renderer for the Ultramarine Server
+Kermo is a modular host agent and recipe renderer for the Ultramarine Server
 Dashboard. it's written in Rust and split into a handful of layers: the recipe
 engine, the command dispatcher, the dispatch queue, the transport layer, the
 auth service, and the feature-gated modules.
@@ -8,12 +8,12 @@ auth service, and the feature-gated modules.
 ## crate layout
 
 ```
-tetra/
+kermo/
 ├── src/
 │   ├── main.rs           # CLI entry point (subcommands, argument parsing)
 │   ├── lib.rs            # Public API: agent, auth, catalog, enrollment, types
 │   ├── prelude.rs        # The few imports nearly every file needs (anyhow, serde, Value, Path, fs, io)
-│   ├── catalog.rs        # Re-exports `tetra-recipe`; renders on-disk recipes and writes them (`FileRender`)
+│   ├── catalog.rs        # Re-exports `kermo-recipe`; renders on-disk recipes and writes them (`FileRender`)
 │   ├── types/            # Shared module payload types (serde), one file per module area
 │   ├── auth/             # Login, sessions, authorization (see auth-protocol.md)
 │   │   ├── service/      # AuthService: every local-socket operation (one file per area; shell_ops.rs: shell.ticket)
@@ -33,14 +33,14 @@ tetra/
 │   │   ├── audit.rs      # Action log
 │   │   ├── host.rs       # Host commands of the auth service (Caddy, dashboard, OOBE)
 │   │   ├── seal.rs       # systemd-creds store key
-│   │   ├── secrets.rs    # Sealed credentials for other services (/var/lib/tetra/secrets)
+│   │   ├── secrets.rs    # Sealed credentials for other services (/var/lib/kermo/secrets)
 │   │   ├── store.rs      # Versioned root-only JSON files
 │   │   ├── clock.rs      # Injectable wall clock
 │   │   └── testing.rs    # Fakes for PAM, accounts, sealing, host (`testing` feature or tests only)
 │   ├── enrollment/
-│   │   ├── mod.rs        # `tetra enroll` / `tetra unenroll` (CSR, device flow)
+│   │   ├── mod.rs        # `kermo enroll` / `kermo unenroll` (CSR, device flow)
 │   │   ├── renewal.rs    # Client certificate renewal over the mTLS session
-│   │   └── store.rs      # Root-only enrollment record under /var/lib/tetra/remote
+│   │   └── store.rs      # Root-only enrollment record under /var/lib/kermo/remote
 │   └── agent/
 │       ├── mod.rs              # Re-exports and module-level docs
 │       ├── apps_account.rs     # The ultramarine-apps account user apps run under
@@ -48,7 +48,7 @@ tetra/
 │       ├── queue.rs            # Bounded transport-to-dispatch queue
 │       ├── remote.rs           # remote.enabled gate for the outbound session
 │       ├── command.rs          # AgentCommand / AgentResponse types
-│       ├── config.rs           # Runtime config (/etc/tetra/tetra.json)
+│       ├── config.rs           # Runtime config (/etc/kermo/kermo.json)
 │       ├── identity.rs         # Host keypair generation and persistence
 │       ├── local_socket.rs     # Local Unix socket listener (production)
 │       ├── local_protocol.rs   # Session protocol frames for local clients
@@ -82,7 +82,7 @@ tetra/
 │           ├── remote_access.rs
 │           └── virtual_machines.rs
 ├── crates/
-│   └── tetra-recipe/     # Recipe engine (YAML → Tera → Quadlet units), digest, image policy
+│   └── kermo-recipe/     # Recipe engine (YAML → Tera → Quadlet units), digest, image policy
 ├── tests/                # Integration tests (see Testing)
 └── systemd/, pam/, examples/
 ```
@@ -109,8 +109,8 @@ modules/apps/
 
 ## the recipe engine (`catalog`)
 
-the recipe engine (the `tetra-recipe` workspace crate in
-`crates/tetra-recipe`, re-exported as `tetra::catalog`) turns YAML recipes
+the recipe engine (the `kermo-recipe` workspace crate in
+`../crates/kermo-recipe`, re-exported as `kermo::catalog`) turns YAML recipes
 into rendered Quadlet unit files and companion files with
 [Tera](https://keats.github.io/tera/docs/) templates. it has no host-agent
 dependencies, so the recipes repo tooling uses the exact same schema,
@@ -128,7 +128,7 @@ rendering is deterministic except for generated parameter values. the CLI
 engine. before agent render/install writes anything, `catalog::verification`
 checks the exact recipe/template snapshot against caller-supplied SHA-256
 provenance and enforces digest-pinned images (only custom recipes can
-explicitly opt out). Tetra doesn't fetch catalogs or authenticate publishers.
+explicitly opt out). Kermo doesn't fetch catalogs or authenticate publishers.
 apps persist verified inline snapshots, source metadata/digests, and image
 policy in their manifest (see
 [recipes.md](recipes.md#install-time-source-verification-and-image-pinning)).
@@ -165,7 +165,7 @@ any `Err` becomes an `AgentResponse::error` with the command's `id`.
 
 modules are stateless (`handle` takes `&self`). host state lives in systemd, the
 filesystem, etc., not in the module. the two modules that keep files under
-Tetra's state directory (`updates`, `remote_access`) only hold their paths, and
+Kermo's state directory (`updates`, `remote_access`) only hold their paths, and
 `AuthConfig::dispatcher()` registers them with the daemon's `--state-dir`.
 
 ## the dispatch queue (`agent::queue`)
@@ -345,11 +345,11 @@ the production transports all feed the same command envelope into the same
 ### local Unix socket (`agent-serve`)
 
 production transport for local clients (the dashboard container and the server
-OOBE), and the only listener `tetra.service` runs. `tetra.socket` creates the
-socket at `/run/tetra/tetra.sock` as `root:tetra 0660` and passes it in through
-systemd socket activation (outside systemd, Tetra binds it itself). each
+OOBE), and the only listener `kermo.service` runs. `kermo.socket` creates the
+socket at `/run/kermo/kermo.sock` as `root:kermo 0660` and passes it in through
+systemd socket activation (outside systemd, Kermo binds it itself). each
 connection is identified by its peer credentials (dashboard or OOBE) and speaks
-the session protocol: every request carries a Tetra-issued token, and
+the session protocol: every request carries a Kermo-issued token, and
 `auth::AuthService` authenticates and authorizes it. see
 [auth-protocol.md](auth-protocol.md).
 
@@ -357,9 +357,9 @@ the session protocol: every request carries a Tetra-issued token, and
 - `peer.rs`: maps the peer UID to the dashboard or the OOBE
 - `local_protocol.rs`: `hello`, `request` and `response` frames
 - `shell/`: web shells. a connection whose first request is
-  `shell.open` (with a ticket from `shell.ticket`) turns into a terminal. Tetra
+  `shell.open` (with a ticket from `shell.ticket`) turns into a terminal. Kermo
   opens a PTY, runs the user's login shell as that user through
-  `systemd-run --pty` (`PAMName=tetra-shell`), and pipes binary messages to
+  `systemd-run --pty` (`PAMName=kermo-shell`), and pipes binary messages to
   and from the PTY, with JSON `resize` and `exit` control frames. the
   dashboard only relays bytes and no other listener is involved. shells end
   with their session, after 30 minutes without input, or when the connection
@@ -368,17 +368,17 @@ the session protocol: every request carries a Tetra-issued token, and
 
 ### outbound WSS (remote control)
 
-Tetra dials out to a control plane over WSS with mTLS. since the connection is
+Kermo dials out to a control plane over WSS with mTLS. since the connection is
 outbound, firewall/NAT stuff isn't a problem. `control_plane_url` has to be
 `wss://`, and the client certificate, client key and server CA are all
 required (`TransportConfig::endpoint`). the session is gated by
-`remote.enabled` in `/etc/tetra/tetra.json` (default `false`). `agent-serve`
+`remote.enabled` in `/etc/kermo/kermo.json` (default `false`). `agent-serve`
 re-reads the file on `SIGHUP`, starts the session when the gate opens and drops
 it when the gate closes. `agent-connect` runs the session standalone behind the
 same gate. the client certificate, server CA, host id and URL come from the
-enrollment `tetra enroll` writes (see
+enrollment `kermo enroll` writes (see
 [remote-enrollment.md](remote-enrollment.md)) unless `remote.*` overrides them.
-turning the gate off keeps the enrollment, `tetra unenroll` removes it.
+turning the gate off keeps the enrollment, `kermo unenroll` removes it.
 
 key files:
 
@@ -419,7 +419,7 @@ debugging and integration testing.
 
 ### local clients
 
-users log in through Tetra (PAM password plus TOTP, or a passkey) and get a
+users log in through Kermo (PAM password plus TOTP, or a passkey) and get a
 session token, and the local socket identifies the client from its peer
 credentials. every module action is authorized from the user's admin status
 and grants (`auth::authz`). unprivileged actions run as the session user via
@@ -432,13 +432,13 @@ see [auth-protocol.md](auth-protocol.md).
 
 user apps are rootless Quadlets of one system account, `ultramarine-apps`
 (UID/GID 242, home `/var/lib/ultramarine-apps`, from
-`systemd/tetra.sysusers.conf` and `systemd/tetra.tmpfiles.conf`), no matter who
+`../systemd/kermo.sysusers.conf` and `../systemd/kermo.tmpfiles.conf`), no matter who
 installs them. `apps` and `quadlets` default to this `apps` scope
 (`types::AppScope`). `system` scope keeps rootful Quadlets for actual system
 services. there's no per-user scope.
 
 - files: units in `~/.config/containers/systemd`, bundles in
-  `~/.local/share/tetra/quadlets/<app>`, written by Tetra as root and owned
+  `~/.local/share/kermo/quadlets/<app>`, written by Kermo as root and owned
   by the account. see [Files in the apps home](#files-in-the-apps-home)
 - host setup (`AppsAccount::provision`, on `apps.create`/`update` with
   `converge`): subordinate UID/GID ranges (`usermod --add-subuids/
@@ -453,20 +453,20 @@ services. there's no per-user scope.
 
 the account owns its home, and the root of every rootless container is the
 account on the host, so anything in the home can get swapped for a symlink
-between a check by path and a use by path. so Tetra stays root but never uses
+between a check by path and a use by path. so Kermo stays root but never uses
 a path below the home (`agent::tree::Tree`, `rustix`). it doesn't switch its
 filesystem UID (`setfsuid`) either, since that's per thread and a trap on
 Tokio's blocking pool.
 
 - the home has to be an absolute path that isn't `/`, a system directory
   (`/usr`, `/etc`, `/var`, `/var/lib`, ...) or below one of `/usr`, `/etc`,
-  `/boot`, `/dev`, `/proc`, `/sys`, `/var/lib/tetra`
+  `/boot`, `/dev`, `/proc`, `/sys`, `/var/lib/kermo`
   (`apps_account::check_home`), in case the account database points it
   somewhere dumb. it's opened with `O_DIRECTORY | O_NOFOLLOW` from its
   parent's descriptor. before a write, the parent has to be root's and
   writable by nobody else (so the home's entry can't be swapped), and the
   home has to be a directory owned by the account (`systemd-tmpfiles`
-  creates it that way) or one Tetra made with `mkdirat` (`0700`) in that same
+  creates it that way) or one Kermo made with `mkdirat` (`0700`) in that same
   operation. any other existing directory, root's included, gets refused
   instead of given away. then the home is given to the account with `fchown`.
 - each directory below it is opened with `openat2` on its parent's
@@ -504,7 +504,7 @@ all of this is blocking I/O and runs on the blocking pool with the rest of
 the module (see [Threading](#threading-and-concurrency-model)). `openat2`
 needs Linux 5.6.
 
-ownership only changes when Tetra runs as root and the action isn't a dry run
+ownership only changes when Kermo runs as root and the action isn't a dry run
 (`Owner::for_apps`). without root, files stay the caller's. tests swap
 `fchown` for a recorder (`Owner::with_chown`) and check it was handed the
 descriptor of the file that ends up at the path.
@@ -515,7 +515,7 @@ home as root: the `selinux` options of `quadlets.write`/`install` and
 `apps.create`/`update` (an admin's request), and the one-time
 `restorecon -R` of the account's container storage in
 `AppsAccount::provision` (which first creates the storage through `Tree`,
-and records success in `/var/lib/tetra/apps-storage-labels`). `restorecon`
+and records success in `/var/lib/kermo/apps-storage-labels`). `restorecon`
 resolves the path's directories with `realpath(3)` and walks a tree with `fts`
 (`FTS_PHYSICAL | FTS_NOCHDIR`), relabeling each entry by its full path, so it
 won't follow a symlink it finds. but a directory swapped for a symlink while
@@ -544,15 +544,15 @@ default mutable paths (bootc-friendly):
 
 | Path                       | Purpose                                     |
 | -------------------------- | ------------------------------------------- |
-| `/var/lib/tetra/identity/` | host Ed25519 keypair, used for the host fingerprint in `hello` |
-| `/var/lib/tetra/auth/`     | login state: sealed store key, per-user credentials, grants, sessions, setup code (root-only) |
-| `/var/lib/tetra/access.json`, `launcher.json`, `updates.json`, `setup-complete`, `audit/` | access mode, launcher, update policy, setup marker, action log |
-| `/var/lib/tetra/secrets/`  | credentials for other services, sealed with `systemd-creds` |
-| `/var/lib/tetra/remote/`   | remote-control client key, certificate, server CA and controller record (root-only) |
-| `/var/lib/tetra/quadlets/` | companion files and `app.json` manifests of system-scope apps |
-| `/var/lib/tetra/apps-storage-labels` | records that the apps account's container storage got the labels of rootful storage |
-| `/var/lib/ultramarine-apps/` | home of the apps account: apps-scope Quadlets (`.config/containers/systemd`), bundles (`.local/share/tetra/quadlets`) and rootless Podman storage, owned by the account |
-| `/run/tetra/`              | the socket, the setup code for the console, short-lived files |
+| `/var/lib/kermo/identity/` | host Ed25519 keypair, used for the host fingerprint in `hello` |
+| `/var/lib/kermo/auth/`     | login state: sealed store key, per-user credentials, grants, sessions, setup code (root-only) |
+| `/var/lib/kermo/access.json`, `launcher.json`, `updates.json`, `setup-complete`, `audit/` | access mode, launcher, update policy, setup marker, action log |
+| `/var/lib/kermo/secrets/`  | credentials for other services, sealed with `systemd-creds` |
+| `/var/lib/kermo/remote/`   | remote-control client key, certificate, server CA and controller record (root-only) |
+| `/var/lib/kermo/quadlets/` | companion files and `app.json` manifests of system-scope apps |
+| `/var/lib/kermo/apps-storage-labels` | records that the apps account's container storage got the labels of rootful storage |
+| `/var/lib/ultramarine-apps/` | home of the apps account: apps-scope Quadlets (`.config/containers/systemd`), bundles (`.local/share/kermo/quadlets`) and rootless Podman storage, owned by the account |
+| `/run/kermo/`              | the socket, the setup code for the console, short-lived files |
 
 generated identities, enrollment state, and rotation metadata have to live in
 mutable paths. installed policy/unit files can live in immutable deployment
@@ -586,9 +586,9 @@ content.
   the web shell's stream runs over a real socket against a fake
   `PtySpawner` (`agent::shell::pty::FakeSpawner`). the real systemd shell
   test is `#[ignore]`d since it needs root:
-  `sudo TETRA_TEST_SHELL_USER=alice cargo test -- --ignored real_systemd`
+  `sudo KERMO_TEST_SHELL_USER=alice cargo test -- --ignored real_systemd`
 - integration tests live in `tests/`. the auth tests use the fakes in
-  `tetra::auth::testing` (the `testing` feature, turned on for them through
+  `kermo::auth::testing` (the `testing` feature, turned on for them through
   `dev-dependencies`) and share the helpers in `tests/common/mod.rs`, which
   only cover auth:
   - `agent_dispatcher.rs`: dispatcher and queue routing, `capabilities`/`plan`, module actions (mostly dry runs and temp directories)
@@ -599,11 +599,11 @@ content.
   - `auth_setup.rs`: the setup code, setup session and completion
   - `auth_oobe.rs`: the OOBE flow: setup allowlist, `access.set`, throttle, handoff
   - `auth_shell.rs`: web shell tickets: single use, expiry, binding to the session and account, the session checks of a running shell
-  - `remote_enrollment.rs`: `tetra enroll`/`unenroll`, the mTLS session and certificate renewal, against an in-process controller (runs the real binary)
+  - `remote_enrollment.rs`: `kermo enroll`/`unenroll`, the mTLS session and certificate renewal, against an in-process controller (runs the real binary)
   - `recipe_verification.rs`: recipe sources read from disk, verification before anything gets written, provenance in the manifest
   - `packaging_content.rs`: the packaged tmpfiles and PAM files match what the agent expects
-- `crates/tetra-recipe/tests/verification.rs` covers the recipe policy on its
-  own (`cargo test -p tetra-recipe`): source digests and image pinning, kube
+- `../crates/kermo-recipe` covers the recipe policy on its
+  own (`cargo test -p kermo-recipe`): source digests and image pinning, kube
   YAML and `Exec` checks
 - the `agent-dispatch` CLI is the easiest way to poke at a module by hand:
 

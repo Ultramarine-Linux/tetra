@@ -114,7 +114,7 @@ impl AuthService {
             Err(QueueError::Full) => {
                 return Err(ApiError::new(
                     ErrorCode::QueueFull,
-                    "Tetra command queue is full; retry after backoff",
+                    "Kermo command queue is full; retry after backoff",
                 ));
             }
             Err(QueueError::Closed) => {

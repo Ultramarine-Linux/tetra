@@ -630,7 +630,7 @@ parameters:
   - key: bundle_dir
     label: Bundle directory
     type: string
-    default: /var/lib/tetra/quadlets/demo-web
+    default: /var/lib/kermo/quadlets/demo-web
   - key: site_title
     label: Site title
     type: string
@@ -655,7 +655,7 @@ resources:
         assert!(
             rendered[0]
                 .contents
-                .contains("/var/lib/tetra/quadlets/demo-web")
+                .contains("/var/lib/kermo/quadlets/demo-web")
         );
         assert_eq!(rendered[1].kind, ResourceKind::File);
         assert_eq!(rendered[1].filename, "index.html");

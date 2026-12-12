@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use tetra_recipe::{AppRecipe, RenderedResource, ResourceKind, verification::*};
+use kermo_recipe::{AppRecipe, RenderedResource, ResourceKind, verification::*};
 
 const RECIPE: &str = "recipe_id: demo\nname: Demo\nversion: '1'\nresources:\n  - type: container\n    filename: demo.container\n    template: demo.tera\n";
 const PIN: &str = "docker.io/library/nginx:alpine@sha256:a3554c0d0b48177b1413c26e01f695334428020d9df01243fbae3e11cfd17417";
@@ -61,7 +61,7 @@ fn catalog_integrity_and_opt_out_matrix() {
 fn canonical_digest_is_unambiguous_and_stable() {
     assert_eq!(
         bundle_sha256("", &BTreeMap::new()),
-        "daa263c4011e48aef28bad521f6a2cf5120dcd148fd57de9a5ebff1af83d4e50"
+        "292c3d83d55fefcaca43a25ef6894b0cf4ede23e84f1f23aeaf1cc34a31be627"
     );
     assert_ne!(
         bundle_sha256("a", &BTreeMap::from([("bc".into(), "d".into())])),
@@ -228,7 +228,7 @@ fn kube_yaml_is_a_bundled_file_by_absolute_path() {
         "kube/pod.yaml",
         "/srv/apps/other/kube/pod.yaml",
         "/srv/apps/site/../site/kube/pod.yaml",
-        "%h/.local/share/tetra/quadlets/site/kube/pod.yaml",
+        "%h/.local/share/kermo/quadlets/site/kube/pod.yaml",
         "\"/srv/apps/site/kube/pod.yaml\"",
         "/srv/apps/site/kube/other.yaml",
         "/etc/passwd",

@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn corrupt_config_fails_closed_at_connection_selection() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tetra.json");
+        let path = dir.path().join("kermo.json");
         std::fs::write(&path, r#"{"remote":{"enabled":true,"typo":1}}"#).unwrap();
         RuntimeConfig::load(&path).unwrap_err();
         assert!(connection_from(&RuntimeConfig::load_or_disabled(&path), dir.path()).is_none());
@@ -138,10 +138,10 @@ mod tests {
     #[tokio::test]
     async fn reload_events_publish_changes_and_fail_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tetra.json");
+        let path = dir.path().join("kermo.json");
         let select = |config: &RuntimeConfig| connection_from(config, dir.path());
         let (sender, mut settings) = watch::channel(None);
-        let enabled = r#"{"remote":{"enabled":true,"host_id":"host-01","transport":{"control_plane_url":"wss://control.example.test/tetra"}}}"#;
+        let enabled = r#"{"remote":{"enabled":true,"host_id":"host-01","transport":{"control_plane_url":"wss://control.example.test/kermo"}}}"#;
         std::fs::write(&path, enabled).unwrap();
         reload_on_events(path.clone(), sender.clone(), select, stream::iter([()])).await;
         assert!(settings.has_changed().unwrap());

@@ -11,11 +11,11 @@ pub const APPS_HOME: &str = "/var/lib/ultramarine-apps";
 pub const SYSTEMCTL_MACHINE: &str = "ultramarine-apps@";
 
 const QUADLET_DIR: &str = ".config/containers/systemd";
-const DATA_DIR: &str = ".local/share/tetra/quadlets";
+const DATA_DIR: &str = ".local/share/kermo/quadlets";
 const STORAGE_DIR: &str = ".local/share/containers/storage";
 const SYSTEM_STORAGE: &str = "/var/lib/containers/storage";
 // root owns this one, unlike anything in the account's home
-const STORAGE_LABELS_STAMP: &str = "/var/lib/tetra/apps-storage-labels";
+const STORAGE_LABELS_STAMP: &str = "/var/lib/kermo/apps-storage-labels";
 
 // handing any of these to the account would give it the whole system
 const SYSTEM_DIRS: &[&str] = &[
@@ -59,7 +59,7 @@ const SYSTEM_TREES: &[&str] = &[
     "/proc",
     "/sys",
     "/usr",
-    "/var/lib/tetra",
+    "/var/lib/kermo",
 ];
 
 // these three mirror Fedora's SUB_UID_*/SUB_GID_* in /etc/login.defs
@@ -140,7 +140,7 @@ impl AppsAccount {
         Self::lookup()?.with_context(|| {
             format!(
                 "account `{APPS_USER}` does not exist; run `systemd-sysusers` \
-                 (tetra.sysusers.conf) to create it"
+                 (kermo.sysusers.conf) to create it"
             )
         })
     }
@@ -250,7 +250,7 @@ impl AppsAccount {
     }
 }
 
-// a broken account db could hand us / as the home, and tetra gives the home
+// a broken account db could hand us / as the home, and kermo gives the home
 // to the account
 pub fn check_home(home: &Path) -> Result<()> {
     let refuse = |why: &str| {
@@ -465,14 +465,14 @@ pub(crate) mod tests {
         );
         assert_eq!(
             account.data_dir(),
-            Path::new("/var/lib/ultramarine-apps/.local/share/tetra/quadlets")
+            Path::new("/var/lib/ultramarine-apps/.local/share/kermo/quadlets")
         );
         assert_eq!(account.runtime_dir(), Path::new("/run/user/242"));
     }
 
     #[test]
     fn sysusers_declares_the_fixed_apps_account() {
-        let sysusers = include_str!("../../systemd/tetra.sysusers.conf");
+        let sysusers = include_str!("../../systemd/kermo.sysusers.conf");
         let line = sysusers
             .lines()
             .find(|line| line.starts_with(&format!("u {APPS_USER} ")))
@@ -480,7 +480,7 @@ pub(crate) mod tests {
         let fields: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(fields[2], format!("{APPS_UID}:{APPS_UID}"));
         assert!(line.ends_with(APPS_HOME), "{line}");
-        let tmpfiles = include_str!("../../systemd/tetra.tmpfiles.conf");
+        let tmpfiles = include_str!("../../systemd/kermo.tmpfiles.conf");
         assert!(tmpfiles.contains(&format!("d {APPS_HOME} 0700 {APPS_USER} {APPS_USER}")));
         assert!(tmpfiles.contains(&format!("f /var/lib/systemd/linger/{APPS_USER}")));
     }
@@ -531,7 +531,7 @@ pub(crate) mod tests {
             subgid: dir.join("subgid"),
             linger_dir: dir.join("linger"),
             selinux_subs: selinux.then(|| dir.join("file_contexts.subs")),
-            storage_labels_stamp: dir.join("tetra/apps-storage-labels"),
+            storage_labels_stamp: dir.join("kermo/apps-storage-labels"),
         }
     }
 
@@ -690,8 +690,8 @@ pub(crate) mod tests {
             "/usr/local/apps",
             "/etc/apps",
             "/root",
-            "/var/lib/tetra",
-            "/var/lib/tetra/apps",
+            "/var/lib/kermo",
+            "/var/lib/kermo/apps",
             "var/lib/ultramarine-apps",
             "/var/lib/../lib",
             "/var/lib/./apps/..",
@@ -721,7 +721,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_home_tetra_just_created_may_be_its_own() {
+    fn only_a_home_kermo_just_created_may_be_its_own() {
         let account = AppsAccount {
             uid: u32::MAX - 1,
             gid: u32::MAX - 1,
@@ -733,7 +733,7 @@ pub(crate) mod tests {
         assert!(owner.may_own_home(me, true));
         assert!(
             !owner.may_own_home(me, false),
-            "an existing home of Tetra's own"
+            "an existing home of Kermo's own"
         );
         let stranger = me.wrapping_add(1);
         if stranger != u32::MAX - 1 {

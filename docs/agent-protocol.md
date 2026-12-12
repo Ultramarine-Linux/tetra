@@ -1,14 +1,14 @@
-# Tetra agent protocol
+# Kermo agent protocol
 
-this is the JSON command envelope the Tetra host agent speaks. `tetra
+this is the JSON command envelope the Kermo host agent speaks. `kermo
 agent-dispatch` takes the same envelope the module transports carry, so you can
 poke at it locally.
 
 ## Connection negotiation
 
 local clients (the dashboard container and the server OOBE) connect over the
-Unix socket `/run/tetra/tetra.sock` (`tetra agent-serve`) and speak the session
-protocol from [auth-protocol.md](auth-protocol.md): users log in through Tetra
+Unix socket `/run/kermo/kermo.sock` (`kermo agent-serve`) and speak the session
+protocol from [auth-protocol.md](auth-protocol.md): users log in through Kermo
 and every request carries a session token. module commands go through the
 `module.dispatch` operation using the envelope below. production installs don't
 listen on the network at all.
@@ -19,32 +19,32 @@ the same privileges and PAM setup as the daemon (so usually root):
 
 ```sh
 cargo build --features dev-listener
-sudo target/debug/tetra agent-ws-serve \
+sudo target/debug/kermo agent-ws-serve \
   --listen 127.0.0.1:7780 --client dashboard
 ```
 
 `--listen` refuses non-loopback addresses. TCP has no peer credentials, so
 `--client dashboard|oobe` (default `dashboard`) gets applied to every
 connection, which means any local process can claim that client. it uses the
-same Tetra-issued session tokens and `AuthService` as the Unix socket. it's
+same Kermo-issued session tokens and `AuthService` as the Unix socket. it's
 dev-only and has no TLS. see
 [auth-protocol.md](auth-protocol.md#development-tcp-listener).
 
 the outbound connection to a remote control plane is optional and ships
 disabled. it only runs while `remote.enabled` is `true` in
-`/etc/tetra/tetra.json`, and turning it off drops a live session. it's WSS with
-mTLS, run by `tetra agent-serve` when `remote.enabled` is set, or standalone
-with `tetra agent-connect`. the JSON command envelope below is the stable
+`/etc/kermo/kermo.json`, and turning it off drops a live session. it's WSS with
+mTLS, run by `kermo agent-serve` when `remote.enabled` is set, or standalone
+with `kermo agent-connect`. the JSON command envelope below is the stable
 application payload the transport carries.
 
 transport config:
 
 ```json
 {
-  "control_plane_url": "wss://dashboard.example.com/tetra/agent",
-  "client_cert_path": "/var/lib/tetra/remote/client.crt",
-  "client_key_path": "/var/lib/tetra/remote/client.key",
-  "server_ca_path": "/var/lib/tetra/remote/server-ca.crt"
+  "control_plane_url": "wss://dashboard.example.com/kermo/agent",
+  "client_cert_path": "/var/lib/kermo/remote/client.crt",
+  "client_key_path": "/var/lib/kermo/remote/client.key",
+  "server_ca_path": "/var/lib/kermo/remote/server-ca.crt"
 }
 ```
 
@@ -57,20 +57,20 @@ fields (all required):
 - `server_ca_path`: CA bundle used to verify the dashboard/control-plane server
   cert
 
-you can set the same fields as `remote.transport` in `/etc/tetra/tetra.json`.
-without them, Tetra uses the enrollment `tetra enroll` wrote.
+you can set the same fields as `remote.transport` in `/etc/kermo/kermo.json`.
+without them, Kermo uses the enrollment `kermo enroll` wrote.
 
-run the outbound agent. after `tetra enroll` you don't need any flags (`--config`
+run the outbound agent. after `kermo enroll` you don't need any flags (`--config`
 and `--host-id` override the enrollment):
 
 ```sh
-tetra agent-connect
-tetra agent-connect --config /etc/tetra/agent-transport.json --host-id host-01
+kermo agent-connect
+kermo agent-connect --config /etc/kermo/agent-transport.json --host-id host-01
 ```
 
 ### Recommended lifecycle
 
-1. `enroll`: `tetra enroll` (only while `remote.enabled` is true) sends a CSR
+1. `enroll`: `kermo enroll` (only while `remote.enabled` is true) sends a CSR
    with the `clientAuth` extended key usage. once it's approved the controller
    returns the signed client cert, its server CA, a stable host id and the
    `wss://` URL. see [remote-enrollment.md](remote-enrollment.md)
@@ -198,7 +198,7 @@ use mTLS for transport identity:
 
 on the host, an mTLS session is authorized as the remote controller, which can
 run every module action, including payload fields that are admin-only on the
-local socket. Tetra records each remote action in its action log with
+local socket. Kermo records each remote action in its action log with
 `origin: "remote"` and the host id. the `user` field of a command from the
 control plane is ignored, so remote commands run as root, except reads of a
 module whose default is the apps account (`podman`, see [run as](#run-as)),
@@ -229,8 +229,8 @@ controller guidance:
 - use `dry_run: true` to preview host command plans
 - re-fetch capabilities after every reconnect
 
-commands run one at a time on the host. when Tetra's queue is full it answers
-with an `error` frame (`Tetra command queue is full; retry after backoff`)
+commands run one at a time on the host. when Kermo's queue is full it answers
+with an `error` frame (`Kermo command queue is full; retry after backoff`)
 instead of a `response`, so retry with backoff. a host command that runs longer
 than 15 minutes gets killed and its action fails.
 
@@ -260,7 +260,7 @@ fields:
   object given to an action that takes no payload are ignored
 - `signature`: optional and ignored, except an empty string gets rejected.
   commands aren't signed or verified on the local socket or the WSS session
-- `user`: set by Tetra, not the caller. on the local socket it's the session's
+- `user`: set by Kermo, not the caller. on the local socket it's the session's
   user, so unprivileged actions run as that user. in commands from a remote
   controller it's cleared, so they run as root
 
@@ -346,7 +346,7 @@ run as root. an unprivileged action's payload can add `"run_as"`:
   `{"user": {"ok": true, "result": ...}, "root": {"ok": false, "error": "..."}}`.
   refused for privileged actions and when there's no signed-in user
 
-Tetra switches users with `runuser -u <user> --`, setting `XDG_RUNTIME_DIR`
+Kermo switches users with `runuser -u <user> --`, setting `XDG_RUNTIME_DIR`
 to `/run/user/<uid>` when that user's manager is running (so rootless Podman
 and `systemctl --user` can find it, and the apps account's lingers). the
 `run_as` a module uses when there isn't one is its `Mod::default_run_as`. the
@@ -578,11 +578,11 @@ custom with pinning enforced. only custom can explicitly opt out. an
 official/community opt-out or any digest mismatch is an error before anything
 gets written, dry runs included. responses include verified `source` metadata
 and the computed digest. `context` and `context_inline` take no `source` and
-don't do digest or image checks. Tetra never fetches catalogs itself. see
+don't do digest or image checks. Kermo never fetches catalogs itself. see
 [image policy and limitations](recipes.md#rendered-image-policy).
 
 `render` payload (`templates_dir` is a directory holding the templates the
-recipe names. Tetra doesn't ship templates, and the catalog's recipes in
+recipe names. Kermo doesn't ship templates, and the catalog's recipes in
 [Ultramarine-Linux/recipes](https://github.com/Ultramarine-Linux/recipes)
 reach hosts inline through `render_inline`):
 
@@ -638,8 +638,8 @@ the response holds the parsed `recipe`, rendered `resources`, and verified
 `source`. `render_inline` writes nothing.
 
 it's meant for recipe bundles a dashboard or control plane fetched from a
-remote catalog. Tetra doesn't need an update when new recipes get published,
-as long as the bundle uses a recipe schema the installed Tetra understands.
+remote catalog. Kermo doesn't need an update when new recipes get published,
+as long as the bundle uses a recipe schema the installed Kermo understands.
 
 recommended remote catalog shape:
 
@@ -717,15 +717,15 @@ default Quadlet unit directories:
 
 default companion file directories:
 
-- apps scope: `~ultramarine-apps/.local/share/tetra/quadlets`
-- system scope: `/var/lib/tetra/quadlets`
+- apps scope: `~ultramarine-apps/.local/share/kermo/quadlets`
+- system scope: `/var/lib/kermo/quadlets`
 
 during `install`, companion files get written under a per-Quadlet bundle
 directory derived from the first Quadlet resource name. so `app.container`
-companion files default to `~ultramarine-apps/.local/share/tetra/quadlets/app`
-in apps scope and `/var/lib/tetra/quadlets/app` in system scope.
+companion files default to `~ultramarine-apps/.local/share/kermo/quadlets/app`
+in apps scope and `/var/lib/kermo/quadlets/app` in system scope.
 
-in apps scope, every file and directory Tetra writes below the account's home
+in apps scope, every file and directory Kermo writes below the account's home
 is handed to `ultramarine-apps` (`fchown` on the open file before it gets its
 final name. modes stay `0600` for units and `0644` for companions, directories
 are `0755` and the home `0700`), and the `write` and `install` responses say so
@@ -740,7 +740,7 @@ followed through a symlink:
 - `read` refuses anything but a regular file with a single link
 - listings skip symlinks (`apps.list` reports a symlinked bundle as invalid)
 
-a write is refused if the home belongs to anyone but the account or Tetra.
+a write is refused if the home belongs to anyone but the account or Kermo.
 without root (tests, dev) files keep their owner. see
 [architecture.md](architecture.md#files-in-the-apps-home). `quadlets` only
 writes files: run `services.daemon_reload` with `"scope": "apps"` afterwards,
@@ -829,7 +829,7 @@ companion files included:
 ```json
 {
   "base_dir": "/var/lib/ultramarine-apps/.config/containers/systemd",
-  "files_base_dir": "/var/lib/ultramarine-apps/.local/share/tetra/quadlets",
+  "files_base_dir": "/var/lib/ultramarine-apps/.local/share/kermo/quadlets",
   "files": [
     {
       "filename": "app.container",
@@ -838,7 +838,7 @@ companion files included:
     },
     {
       "filename": "app/index.html",
-      "path": "/var/lib/ultramarine-apps/.local/share/tetra/quadlets/app/index.html",
+      "path": "/var/lib/ultramarine-apps/.local/share/kermo/quadlets/app/index.html",
       "quadlet": false
     }
   ]
@@ -873,17 +873,17 @@ every action takes `scope`, an `AppScope`:
 - `"apps"` (the default): a rootless app of the `ultramarine-apps` system
   account (UID/GID 242, home `/var/lib/ultramarine-apps`). units go to its
   `~/.config/containers/systemd`, the bundle to its
-  `~/.local/share/tetra/quadlets/<name>`, all owned by the account (see
+  `~/.local/share/kermo/quadlets/<name>`, all owned by the account (see
   [quadlets](#quadlets)), and the services run in its lingering user manager
   (`systemctl --user -M ultramarine-apps@`)
 - `"system"`: a rootful app, for real system services:
-  `/etc/containers/systemd`, `/var/lib/tetra/quadlets/<name>` (root's) and
+  `/etc/containers/systemd`, `/var/lib/kermo/quadlets/<name>` (root's) and
   the system manager
 
 the manifest records the scope, and `get`, `update` and `remove` refuse an app
 whose manifest names another scope, so an app stays where it was installed.
 apps that older releases installed in system scope keep working with
-`"scope": "system"` (they just don't show up in apps scope). Tetra doesn't
+`"scope": "system"` (they just don't show up in apps scope). Kermo doesn't
 migrate them. reinstalling one in apps scope (and moving its data) is on the
 admin.
 
@@ -972,7 +972,7 @@ defaults and per-instance overrides can ship in one call.
 
 if the recipe declares a `bundle_dir` parameter and the caller doesn't give it
 a value, `create` and `update` inject the app's bundle directory path (e.g.
-`/var/lib/ultramarine-apps/.local/share/tetra/quadlets/my-site`) so templates
+`/var/lib/ultramarine-apps/.local/share/kermo/quadlets/my-site`) so templates
 can bind-mount companion files with `Volume={{ bundle_dir }}/...` without the
 caller knowing the agent's layout. an explicitly supplied `bundle_dir` always
 wins, and recipes that don't declare the parameter aren't affected (undeclared
@@ -1005,9 +1005,9 @@ whatever's already there:
    `SUB_UID_MIN`/`COUNT`)
 2. lingering: `loginctl enable-linger ultramarine-apps` unless
    `/var/lib/systemd/linger/ultramarine-apps` exists (the packaged
-   `tetra.tmpfiles.conf` creates it), then `systemctl start user@242.service`,
-   so the account's manager is up before Tetra talks to it
-3. on SELinux hosts, unless `/var/lib/tetra/apps-storage-labels` records that
+   `kermo.tmpfiles.conf` creates it), then `systemctl start user@242.service`,
+   so the account's manager is up before Kermo talks to it
+3. on SELinux hosts, unless `/var/lib/kermo/apps-storage-labels` records that
    it's done: `semanage fcontext -a -e /var/lib/containers/storage
    /var/lib/ultramarine-apps/.local/share/containers/storage` (skipped when
    the policy's `file_contexts.subs` already has it), creating that directory
@@ -1051,9 +1051,9 @@ response:
     "updated_at": 1750000000
   },
   "base_dir": "/var/lib/ultramarine-apps/.config/containers/systemd",
-  "bundle_dir": "/var/lib/ultramarine-apps/.local/share/tetra/quadlets/my-site",
+  "bundle_dir": "/var/lib/ultramarine-apps/.local/share/kermo/quadlets/my-site",
   "owner": "ultramarine-apps",
-  "manifest_path": "/var/lib/ultramarine-apps/.local/share/tetra/quadlets/my-site/app.json",
+  "manifest_path": "/var/lib/ultramarine-apps/.local/share/kermo/quadlets/my-site/app.json",
   "units": ["my-site.container"],
   "files": ["index.html"],
   "services": ["my-site.service"],
@@ -1077,7 +1077,7 @@ directories):
 
 ```json
 {
-  "files_base_dir": "/var/lib/ultramarine-apps/.local/share/tetra/quadlets",
+  "files_base_dir": "/var/lib/ultramarine-apps/.local/share/kermo/quadlets",
   "apps": [
     {
       "name": "my-site",
@@ -1088,7 +1088,7 @@ directories):
       "services": ["my-site.service"],
       "created_at": 1750000000,
       "updated_at": 1750000000,
-      "bundle_dir": "/var/lib/ultramarine-apps/.local/share/tetra/quadlets/my-site"
+      "bundle_dir": "/var/lib/ultramarine-apps/.local/share/kermo/quadlets/my-site"
     }
   ],
   "invalid": []
@@ -1574,7 +1574,7 @@ the response has the raw `ip -json addr show` output parsed into `data`, and
 the same classified `addresses` list as `interfaces`.
 
 `configure` writes a NetworkManager keyfile for one Ethernet interface from
-structured settings. Tetra validates the payload, writes
+structured settings. Kermo validates the payload, writes
 `/etc/NetworkManager/system-connections/<name>.nmconnection` with mode `0600`
 and its default SELinux label, then loads and activates it.
 
@@ -1621,13 +1621,13 @@ and its default SELinux label, then loads and activates it.
   these files as root, so a path has to name a regular file under `/etc/pki/`
   once symlinks are resolved (not, say, some other service's private key
   somewhere else, or a FIFO or device). the keyfile names the resolved path,
-  so it always points at the file that got checked. Tetra stores PEM contents
-  under `/etc/pki/tetra/802-1x/<profile>/` (directories `0700`, files `0600`,
+  so it always points at the file that got checked. Kermo stores PEM contents
+  under `/etc/pki/kermo/802-1x/<profile>/` (directories `0700`, files `0600`,
   root only, default SELinux label), named by a hash of the contents, and
   writes those paths into the keyfile. once a change settles (applied,
   confirmed or rolled back), files the on-disk profile doesn't name anymore
   get deleted, and the directory with the last one (if the profile can't be
-  read, nothing gets deleted). so a path under `/etc/pki/tetra/802-1x/` is
+  read, nothing gets deleted). so a path under `/etc/pki/kermo/802-1x/` is
   only accepted inside the profile's own directory (`<name>` for `configure`,
   `wifi-<interface>` for `connect_wifi`), since another profile's files can
   get deleted when that profile changes. a change that's rolled back, and a
@@ -1657,7 +1657,7 @@ and nothing gets written. otherwise the response also reports `applied`,
 `activation_error` (or `null`), `addresses_before`, `addresses_after`,
 `gateways_before` and `gateways_after`.
 
-safe apply: before writing anything, Tetra records the interface's routable
+safe apply: before writing anything, Kermo records the interface's routable
 addresses and the gateways of its default routes, and creates a
 NetworkManager checkpoint of the interface's device (`CheckpointCreate` over
 D-Bus, with `DELETE_NEW_CONNECTIONS`). if none of those addresses comes back
@@ -1666,33 +1666,33 @@ their gateways did, the change needs confirmation. if the profile also failed
 to activate, it's undone immediately (through the checkpoint) and the action
 fails. otherwise the response has `"confirmation_required": true`, a
 `confirmation_token`, `rollback_in_seconds` (60), `rollback_by`
-(`networkmanager`, or `tetra` without a checkpoint) and `checkpoint` (its
+(`networkmanager`, or `kermo` without a checkpoint) and `checkpoint` (its
 D-Bus path, or `null`). a change that keeps the host reachable destroys its
 checkpoint right away and doesn't need confirmation.
 
 unless the caller sends `confirm` in that window, NetworkManager itself rolls
 the device back to the checkpoint: it restores the previously active profile
 (on disk too), reactivates it, and deletes any profile the change added. this
-happens inside NetworkManager, so it doesn't depend on Tetra. a Tetra crash or
+happens inside NetworkManager, so it doesn't depend on Kermo. a Kermo crash or
 restart inside the window, or in the middle of applying, still gets the old
-network back. a few seconds later Tetra finishes the rollback: it puts the
+network back. a few seconds later Kermo finishes the rollback: it puts the
 previous keyfile back byte for byte (also for a changed profile that wasn't
 the active one, which the checkpoint doesn't cover), removes a new keyfile
 NetworkManager didn't, and reactivates the previous profile if NetworkManager
 didn't.
 
 the pending change, previous keyfile included, is recorded in
-`/var/lib/tetra/network/pending.json` (directory `0700`, file `0600`, root
-only) until it settles, so `pending` and `confirm` keep working after a Tetra
-restart. Tetra picks the record up on its first network action after starting.
-if the rollback is overdue by then (Tetra was down past the deadline), or
+`/var/lib/kermo/network/pending.json` (directory `0700`, file `0600`, root
+only) until it settles, so `pending` and `confirm` keep working after a Kermo
+restart. Kermo picks the record up on its first network action after starting.
+if the rollback is overdue by then (Kermo was down past the deadline), or
 NetworkManager restarted and dropped the checkpoint without rolling back (it
-only keeps checkpoints in memory), Tetra rolls the change back itself at the
+only keeps checkpoints in memory), Kermo rolls the change back itself at the
 deadline, after a reboot too. if NetworkManager can't create a checkpoint (no
 D-Bus, NetworkManager older than 1.6, or another tool's checkpoint already
-covering the device), Tetra logs a warning and rolls back by itself from the
-same record (`rollback_by: "tetra"`). in that case a Tetra restart inside the
-window delays the rollback until Tetra is back. only one change can be
+covering the device), Kermo logs a warning and rolls back by itself from the
+same record (`rollback_by: "kermo"`). in that case a Kermo restart inside the
+window delays the rollback until Kermo is back. only one change can be
 waiting for confirmation at a time.
 
 the checkpoint only covers the configured interface's device, but
@@ -1756,7 +1756,7 @@ profile, so connecting to another network replaces it and keeps its UUID.
   `wpa-enterprise` with the same fields as `wired_8021x` above, except `eap`
   can't be `md5` (it derives no keys to encrypt Wi-Fi with)
 - key management gets decided when connecting, from the scan: for networks
-  the scan shows as WPA3-only, Tetra uses SAE (`key-mgmt=sae`), whose
+  the scan shows as WPA3-only, Kermo uses SAE (`key-mgmt=sae`), whose
   passwords are 1-128 characters. otherwise WPA-PSK (`key-mgmt=wpa-psk`),
   whose passwords are 8-63 printable ASCII characters or 64 hex digits
 - a network the last scan didn't see gets written with `hidden=true`, same as
@@ -1770,7 +1770,7 @@ the password only goes into the keyfile. it's never on a command line, and
 the `keyfile` in responses shows `<redacted>`. `connect_wifi` uses the same
 safe apply as `configure` (including `confirmation_required` when the
 interface lost every address it had). if the profile doesn't come up (e.g. a
-wrong password), Tetra restores the previous profile, or removes the new one,
+wrong password), Kermo restores the previous profile, or removes the new one,
 and returns an error. with `dry_run`, nothing is scanned or written, so the
 preview shows `key-mgmt=wpa-psk` and `hidden` only as sent, the password is
 only checked against SAE's rules, and the response's `note` says so.
@@ -1824,9 +1824,9 @@ every action except `reload` takes `config_dir` to use another directory.
 only admins and remote controllers can set it, everyone else gets the default.
 
 `list` takes `{}` and returns `{config_dir, sites}`, sorted by domain. a site is
-`{filename, path, domain, upstream, tls}`. only files Tetra wrote get listed:
-ones whose first line is `# Managed by Tetra reverse_proxy` and that have a
-readable `# tetra:` metadata line. the dashboard's and the OOBE's own sites
+`{filename, path, domain, upstream, tls}`. only files Kermo wrote get listed:
+ones whose first line is `# Managed by Kermo reverse_proxy` and that have a
+readable `# kermo:` metadata line. the dashboard's and the OOBE's own sites
 aren't listed.
 
 `render` and `write` payload:
@@ -1844,8 +1844,8 @@ aren't listed.
 `write` creates or replaces the site:
 
 ```caddyfile
-# Managed by Tetra reverse_proxy
-# tetra: {"domain":"app.example.com","upstream":"127.0.0.1:8080","tls":true}
+# Managed by Kermo reverse_proxy
+# kermo: {"domain":"app.example.com","upstream":"127.0.0.1:8080","tls":true}
 app.example.com {
 	reverse_proxy 127.0.0.1:8080
 }
@@ -1865,7 +1865,7 @@ app.example.com {
   `caddy`), creating `config_dir` if it has to
 - `write` and `delete` refuse an existing file that doesn't start with the
   managed header (an operator's own site), and domains whose filename would
-  collide with one of Tetra's own sites (`00-ultramarine-dashboard.caddyfile`,
+  collide with one of Kermo's own sites (`00-ultramarine-dashboard.caddyfile`,
   `00-ultramarine-setup.caddyfile`)
 - with `reload: true` (default `false`), Caddy gets reloaded after the change
   (`systemctl reload caddy.service`). a failed reload doesn't fail the action,
@@ -1892,7 +1892,7 @@ caddy.service`.
 `network: manage`.
 
 sites that released versions up to 0.2.3 wrote to
-`/etc/caddy/tetra-sites/<domain>.caddy` get moved here when `tetra
+`/etc/caddy/kermo-sites/<domain>.caddy` get moved here when `kermo
 agent-serve` starts (see "Caddy" in [auth-protocol.md](auth-protocol.md#caddy)).
 
 ### podman
@@ -2012,7 +2012,7 @@ so a name can never be read as an option.
 ```
 
 `password_hash` is a `crypt(3)` hash the way `/etc/shadow` stores it:
-printable ASCII without spaces or `:`. Tetra feeds `name:password_hash` to
+printable ASCII without spaces or `:`. Kermo feeds `name:password_hash` to
 `chpasswd --encrypted` on stdin, so the hash is never on a command line, and
 the response's `command` (also in errors and the action log) shows
 `chpasswd --encrypted <<< 'alice:<password hash>'` instead.
@@ -2031,7 +2031,7 @@ account:
 - up to 100 keys, each one line of at most 16 KiB with no control
   characters, with an OpenSSH key type (`ssh-…`, `ecdsa-sha2-…`, `sk-ssh-…`,
   `sk-ecdsa-sha2-…`). an empty list empties the file
-- `.ssh` is `0700` and the file `0600`, both owned by the user. Tetra writes
+- `.ssh` is `0700` and the file `0600`, both owned by the user. Kermo writes
   through directory handles without following symlinks, so a symlinked `.ssh`
   or `authorized_keys` can't redirect the write. on SELinux hosts it then runs
   `restorecon -R` on `.ssh`
@@ -2109,8 +2109,8 @@ actions:
 - `reboot` (privileged)
 - `poweroff` (privileged)
 
-both take `{ "dry_run": false }` and answer before the host goes down: Tetra
-starts a transient timer (`systemd-run --on-active=3 --unit=tetra-power-<action>
+both take `{ "dry_run": false }` and answer before the host goes down: Kermo
+starts a transient timer (`systemd-run --on-active=3 --unit=kermo-power-<action>
 systemctl <action>`) and returns `{ "action", "in_seconds": 3, "dry_run",
 "command" }`.
 
@@ -2125,13 +2125,13 @@ actions:
 
 the policy is `automatic` (a timer installs updates) or `notify` (the timer is
 off, nothing gets downloaded or installed until an admin does it, and nothing
-sends a notification either, the name is historical lol). Tetra picks the
+sends a notification either, the name is historical lol). Kermo picks the
 timer for the install variant: on bootc hosts (`/run/ostree-booted` exists)
 `bootc-fetch-apply-updates.timer`, which stages the new image and reboots into
 it, otherwise `dnf5-automatic.timer` from `dnf5-plugin-automatic`.
 `dnf5 automatic` only downloads by default (`apply_updates = no`), so on those
 hosts `automatic` also installs
-`/etc/systemd/system/dnf5-automatic.service.d/50-tetra.conf`, which runs it
+`/etc/systemd/system/dnf5-automatic.service.d/50-kermo.conf`, which runs it
 with `--installupdates` (overriding `apply_updates`, the rest of
 `/etc/dnf/automatic.conf` like `reboot` still applies), and `notify` removes
 it.
@@ -2145,8 +2145,8 @@ it.
 it runs `systemctl enable --now` (`automatic`) or `disable --now` (`notify`)
 on the timer, installs or removes the drop-in (with a `systemctl
 daemon-reload` when it changes) on package-based hosts, and only then stores
-the policy in `updates.json` in Tetra's state directory
-(`/var/lib/tetra/updates.json`, versioned like the auth files). a failing
+the policy in `updates.json` in Kermo's state directory
+(`/var/lib/kermo/updates.json`, versioned like the auth files). a failing
 `disable` (e.g. when `dnf5-plugin-automatic` isn't installed, so the timer
 doesn't exist) gets listed in `commands` with its `error` and isn't fatal as
 long as `systemctl is-enabled` doesn't report the timer `enabled` afterwards.
@@ -2172,11 +2172,11 @@ changes (dry runs included). the response has `policy`, `variant` (`bootc` or
 - `timer_enabled` is whether `systemctl is-enabled` reports the timer
   `enabled`
 - `effective` is what the host actually does: `automatic` when the timer is
-  enabled (on package-based hosts, with Tetra's drop-in), `notify` when it's
+  enabled (on package-based hosts, with Kermo's drop-in), `notify` when it's
   not, and `null` when `dnf5-automatic.timer` is enabled without the drop-in
   (then it only installs if `/etc/dnf/automatic.conf` says so)
 - `mismatch` is `true` when a stored `policy` differs from `effective`, e.g.
-  after someone changed the timer outside Tetra. running `set_policy` again
+  after someone changed the timer outside Kermo. running `set_policy` again
   brings the host back in line
 
 ### remote_access
@@ -2194,7 +2194,7 @@ actions (all privileged):
 `tailscaled.service` and `cloudflared.service` ship disabled, and these
 actions turn them on and off. credentials never show up on a command line, in
 a unit file, in a response or in the action log. the tunnel token is sealed
-with `systemd-creds` under `/var/lib/tetra/secrets/`, and the Tailscale auth
+with `systemd-creds` under `/var/lib/kermo/secrets/`, and the Tailscale auth
 key isn't kept at all. payload credentials are refused unless they're 1-4096
 printable ASCII characters without spaces. responses list the `commands` run
 (or, with `dry_run`, planned).
@@ -2205,11 +2205,11 @@ printable ASCII characters without spaces. responses list the `commands` run
 { "auth_key": "tskey-auth-...", "serve": true, "funnel": false, "dry_run": false }
 ```
 
-- the key gets written to a new file just for this call in `/run/tetra`
+- the key gets written to a new file just for this call in `/run/kermo`
   (`tailscale-auth-key-<pid>-<random>`, created exclusively, mode `0600`) for
-  `tailscale up --auth-key=file:<path>` and deleted right after. Tetra keeps
+  `tailscale up --auth-key=file:<path>` and deleted right after. Kermo keeps
   no copy, tailscaled keeps its own node key
-- Tetra installs `tailscaled.service.d/50-tetra.conf`
+- Kermo installs `tailscaled.service.d/50-kermo.conf`
   (`TS_PERMIT_CERT_UID=caddy`) so Caddy can get the node's `*.ts.net` cert,
   and restarts tailscaled the first time it does that
 - after `tailscale serve reset`, `serve` (the default) forwards Caddy's HTTPS
@@ -2228,7 +2228,7 @@ printable ASCII characters without spaces. responses list the `commands` run
   the drop-in if it installed it, and tailscaled (`systemctl disable --now`)
   unless it was enabled or running before. when only the forwarding step
   failed, the node stays logged in to the tailnet
-- the port is read from `access.json` in Tetra's state directory when
+- the port is read from `access.json` in Kermo's state directory when
   `tailscale_up` runs, dry runs included. an unreadable file is an error, not
   port 443. while the drop-in is installed, `access.set` refuses to change the
   port (`conflict`), so run `tailscale_disable`, change the port, then
@@ -2250,7 +2250,7 @@ reports whether the unit is still enabled.
 { "token": "eyJ...", "dry_run": false }
 ```
 
-it seals the token and installs `cloudflared.service.d/50-tetra.conf`, which
+it seals the token and installs `cloudflared.service.d/50-kermo.conf`, which
 loads it with `LoadCredentialEncrypted=`, points `TUNNEL_TOKEN_FILE` at it and
 runs `cloudflared --no-autoupdate tunnel run`, then reloads systemd and
 enables and restarts `cloudflared.service`. `cloudflared_disable` stops and

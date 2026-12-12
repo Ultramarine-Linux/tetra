@@ -49,7 +49,7 @@ pub const CLOUDFLARED: &str = "cloudflared.service";
 const TAILSCALE_KEY_FILE: &str = "tailscale-auth-key";
 const TAILSCALE_TIMEOUT: &str = "60s";
 const FUNNEL_PORTS: [u16; 3] = [443, 8443, 10_000];
-const TAILSCALED_DROP_IN: &str = "# Managed by Tetra (remote_access.tailscale_up).\n\
+const TAILSCALED_DROP_IN: &str = "# Managed by Kermo (remote_access.tailscale_up).\n\
      [Service]\n\
      Environment=TS_PERMIT_CERT_UID=caddy\n";
 const MAX_CREDENTIAL_LEN: usize = 4096;
@@ -387,7 +387,7 @@ fn disable_service(
 
 fn cloudflared_drop_in(credential: &Path) -> String {
     format!(
-        "# Managed by Tetra (remote_access.cloudflared_set_token).\n\
+        "# Managed by Kermo (remote_access.cloudflared_set_token).\n\
          [Service]\n\
          LoadCredentialEncrypted={CLOUDFLARED_TOKEN}:{}\n\
          Environment=TUNNEL_TOKEN_FILE=%d/{CLOUDFLARED_TOKEN}\n\
@@ -516,10 +516,10 @@ mod tests {
 
     fn paths(root: &Path) -> Paths {
         Paths {
-            secrets: root.join("var/lib/tetra/secrets"),
-            run_dir: root.join("run/tetra"),
+            secrets: root.join("var/lib/kermo/secrets"),
+            run_dir: root.join("run/kermo"),
             systemd_dir: root.join("etc/systemd/system"),
-            access: root.join("var/lib/tetra/access.json"),
+            access: root.join("var/lib/kermo/access.json"),
         }
     }
 
@@ -607,10 +607,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         assert!(install_drop_in(&paths.drop_in(TAILSCALED), TAILSCALED_DROP_IN, false).unwrap());
-        let drop_in = paths.systemd_dir.join("tailscaled.service.d/50-tetra.conf");
+        let drop_in = paths.systemd_dir.join("tailscaled.service.d/50-kermo.conf");
         assert_eq!(
             fs::read_to_string(&drop_in).unwrap(),
-            "# Managed by Tetra (remote_access.tailscale_up).\n[Service]\n\
+            "# Managed by Kermo (remote_access.tailscale_up).\n[Service]\n\
              Environment=TS_PERMIT_CERT_UID=caddy\n"
         );
         let key = Credential(KEY.into());
@@ -698,15 +698,15 @@ mod tests {
             drop_in,
             paths
                 .systemd_dir
-                .join("cloudflared.service.d/50-tetra.conf")
+                .join("cloudflared.service.d/50-kermo.conf")
         );
         let unit = fs::read_to_string(&drop_in).unwrap();
-        let credential = paths.secrets.join("tetra-cloudflared-token.cred");
+        let credential = paths.secrets.join("kermo-cloudflared-token.cred");
         assert!(unit.contains(&format!(
-            "LoadCredentialEncrypted=tetra-cloudflared-token:{}\n",
+            "LoadCredentialEncrypted=kermo-cloudflared-token:{}\n",
             credential.display()
         )));
-        assert!(unit.contains("Environment=TUNNEL_TOKEN_FILE=%d/tetra-cloudflared-token\n"));
+        assert!(unit.contains("Environment=TUNNEL_TOKEN_FILE=%d/kermo-cloudflared-token\n"));
         assert!(
             unit.contains(
                 "ExecStart=\nExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run\n"
