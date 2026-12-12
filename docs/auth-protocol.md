@@ -780,7 +780,7 @@ that directory that Kermo didn't write never get touched.
 | `<domain>.caddyfile` | `reverse_proxy.write` |
 
 released versions up to 0.2.3 wrote `reverse_proxy` sites to
-`/etc/caddy/kermo-sites/<domain>.caddy`. when `kermo agent-serve` starts it
+`/etc/caddy/tetra-sites/<domain>.caddy`. when `kermo agent-serve` starts it
 moves the ones Kermo wrote (starting with `# Managed by Kermo reverse_proxy`)
 to `/etc/caddy/Caddyfile.d/<domain>.caddyfile` and reloads Caddy, leaving
 other files, and any whose new name is already taken, where they are. an
