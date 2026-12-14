@@ -22,7 +22,7 @@ tera = "2.0"
 
 [package]
 name = "tetra"
-version = "0.2.3"
+version = "0.3.1"
 edition.workspace = true
 license.workspace = true
 description = "A modular host agent for Ultramarine Server and cloud hosts"
