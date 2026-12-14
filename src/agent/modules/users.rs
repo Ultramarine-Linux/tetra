@@ -290,7 +290,7 @@ fn write_authorized_keys(home: &Path, uid: Uid, gid: Gid, contents: &[u8]) -> Re
     fchmod(&ssh_fd, Mode::from_bits_truncate(0o700)).context("failed to chmod `.ssh`")?;
 
     let temporary = format!(
-        ".{AUTHORIZED_KEYS}.kermo-{}-{:08x}",
+        ".{AUTHORIZED_KEYS}.tetra-{}-{:08x}",
         std::process::id(),
         rand::random::<u32>()
     );
@@ -606,7 +606,7 @@ mod tests {
                 .ends_with("/.ssh/authorized_keys")
         );
         SetAuthorizedKeys {
-            name: account("no-such-user-kermo-test"),
+            name: account("no-such-user-tetra-test"),
             keys: vec![],
             dry_run: true,
         }

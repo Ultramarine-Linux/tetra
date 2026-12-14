@@ -17,7 +17,7 @@ fn approval_for(key_pair: &KeyPair, usage: ExtendedKeyUsagePurpose) -> Approval 
     let certificate = params.signed_by(key_pair, &issuer).unwrap();
     Approval {
         host_id: "host-01".into(),
-        control_plane_url: "wss://control.example.test/kermo/agent".into(),
+        control_plane_url: "wss://control.example.test/tetra/agent".into(),
         client_certificate: certificate.pem(),
         server_ca_certificate: ca.pem(),
     }
@@ -70,7 +70,7 @@ fn rejects_certificate_for_another_key() {
 fn rejects_plaintext_control_plane() {
     let key_pair = KeyPair::generate().unwrap();
     let mut approval = approval_for(&key_pair, ExtendedKeyUsagePurpose::ClientAuth);
-    approval.control_plane_url = "ws://control.example.test/kermo/agent".into();
+    approval.control_plane_url = "ws://control.example.test/tetra/agent".into();
     check_approval(&approval, &key_pair).unwrap_err();
 }
 
@@ -98,7 +98,7 @@ fn poll_statuses_parse_from_the_wire() {
         r#"{
             "status": "approved",
             "host_id": "host-01",
-            "control_plane_url": "wss://control.example.test/kermo/agent",
+            "control_plane_url": "wss://control.example.test/tetra/agent",
             "client_certificate": "cert",
             "server_ca_certificate": "ca",
             "extra": true
@@ -110,7 +110,7 @@ fn poll_statuses_parse_from_the_wire() {
     assert_eq!(approval.host_id, "host-01");
     assert_eq!(
         approval.control_plane_url,
-        "wss://control.example.test/kermo/agent"
+        "wss://control.example.test/tetra/agent"
     );
     assert_eq!(approval.client_certificate, "cert");
     assert_eq!(approval.server_ca_certificate, "ca");

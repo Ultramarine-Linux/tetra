@@ -5,7 +5,9 @@ use std::{
     path::Path,
 };
 
-use kermo::{
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tetra::{
     agent::{
         Dispatcher,
         module_support::{ModuleInfo, ModuleStatus},
@@ -18,10 +20,8 @@ use kermo::{
         testing::TestHost,
     },
 };
-use serde_json::{Value, json};
-use tempfile::TempDir;
 
-pub(crate) use kermo::auth::sessions::ClientKind::{Dashboard, Oobe};
+pub(crate) use tetra::auth::sessions::ClientKind::{Dashboard, Oobe};
 
 pub(crate) async fn call(
     service: &AuthService,

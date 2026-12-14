@@ -40,8 +40,8 @@ pub enum AcmeChallenge {
     Dns01,
 }
 
-// this lives in its own file instead of `/etc/kermo/kermo.json` bc that one is
-// parsed with `deny_unknown_fields`, and a rolled-back Kermo would refuse a
+// this lives in its own file instead of `/etc/tetra/tetra.json` bc that one is
+// parsed with `deny_unknown_fields`, and a rolled-back Tetra would refuse a
 // config with a new section in it
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessConfig {
@@ -180,7 +180,7 @@ impl AccessConfig {
             && AccessMode::deserialize(mode).is_err()
         {
             eprintln!(
-                "`{}` uses access mode {mode}, which this Kermo does not know; ignoring it",
+                "`{}` uses access mode {mode}, which this Tetra does not know; ignoring it",
                 path.display()
             );
             return Ok(None);
@@ -519,7 +519,7 @@ mod tests {
                     provider: "cloudflare",
                     fields: vec![(
                         "api_token",
-                        dns::DnsValue::Env("KERMO_DNS_API_TOKEN".into())
+                        dns::DnsValue::Env("TETRA_DNS_API_TOKEN".into())
                     )],
                 }
             );

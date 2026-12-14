@@ -262,17 +262,17 @@ impl TestHost {
     {
         use std::sync::Arc;
         let config = super::AuthConfig {
-            state_dir: root.join("var/lib/kermo"),
-            run_dir: root.join("run/kermo"),
+            state_dir: root.join("var/lib/tetra"),
+            run_dir: root.join("run/tetra"),
             issue_dir: root.join("run/issue.d"),
             caddy_sites_dir: root.join("etc/caddy/Caddyfile.d"),
-            caddy_env_file: root.join("etc/caddy/kermo-dns.env"),
+            caddy_env_file: root.join("etc/caddy/tetra-dns.env"),
             caddy_root_ca: root.join("var/lib/caddy/pki/authorities/local/root.crt"),
             systemd_dir: root.join("etc/systemd/system"),
             dashboard_env_file: root.join("etc/ultramarine-dashboard/env"),
-            kermo_binary: "/usr/bin/kermo".into(),
+            tetra_binary: "/usr/bin/tetra".into(),
             dashboard_upstream: super::access::DEFAULT_DASHBOARD_UPSTREAM.to_owned(),
-            public_dir: root.join("var/lib/kermo-public"),
+            public_dir: root.join("var/lib/tetra-public"),
             session_policy: super::sessions::SessionPolicy::default(),
         };
         let accounts = Arc::new(StaticAccounts::default());

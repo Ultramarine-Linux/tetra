@@ -1,5 +1,5 @@
 /* shells go through systemd-run --pty so they get their own unit, a clean
- * env, run as the user (never root), and go through the kermo-shell PAM
+ * env, run as the user (never root), and go through the tetra-shell PAM
  * stack: nologin, expiry, the SELinux context, loginuid, limits, and a logind
  * session with XDG_RUNTIME_DIR so systemctl --user and rootless podman work
  */
@@ -26,14 +26,14 @@ use tokio::io::{AsyncRead, AsyncWrite, unix::AsyncFd};
 use super::frames::WindowSize;
 use crate::auth::shell::ShellGrant;
 
-pub const DEFAULT_PAM_SERVICE: &str = "kermo-shell";
+pub const DEFAULT_PAM_SERVICE: &str = "tetra-shell";
 // what xterm.js emulates
 pub const TERM: &str = "xterm-256color";
 const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(15);
 const HANGUP_GRACE: Duration = Duration::from_secs(5);
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
-const UNIT_PREFIX: &str = "kermo-shell-";
-const UNIT_GLOB: &str = "kermo-shell-*.service";
+const UNIT_PREFIX: &str = "tetra-shell-";
+const UNIT_GLOB: &str = "tetra-shell-*.service";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ShellUnit(String);

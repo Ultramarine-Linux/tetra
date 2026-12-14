@@ -1,36 +1,36 @@
 [workspace]
-members = ["crates/kermo-recipe"]
+members = ["crates/tetra-recipe"]
 # so plain `cargo build/test/clippy` (what the shared CI workflow runs) covers
 # the recipe crate too
-default-members = [".", "crates/kermo-recipe"]
+default-members = [".", "crates/tetra-recipe"]
 
 [workspace.package]
 edition = "2024"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/Ultramarine-Linux/kermo"
+repository = "https://github.com/Ultramarine-Linux/tetra"
 
 [workspace.dependencies]
 anyhow = "1"
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# only the deserializer, kermo_recipe::yaml sets the options
+# only the deserializer, tetra_recipe::yaml sets the options
 serde-saphyr = { version = "2.0", default-features = false, features = ["deserialize"] }
 sha2 = "0.11"
 tempfile = "3"
 tera = "2.0"
 
 [package]
-name = "kermo"
+name = "tetra"
 version = "0.2.3"
 edition.workspace = true
 license.workspace = true
 description = "A modular host agent for Ultramarine Server and cloud hosts"
 repository.workspace = true
-documentation = "https://developer.fyralabs.com/kermo"
+documentation = "https://developer.fyralabs.com/tetra"
 
 [features]
-# fakes for PAM, accounts, the sealer and the host (`kermo::auth::testing`)
+# fakes for PAM, accounts, the sealer and the host (`tetra::auth::testing`)
 testing = []
 default = [
     "apps",
@@ -73,7 +73,7 @@ dev-listener = []
 
 
 [dependencies]
-kermo-recipe = { path = "crates/kermo-recipe" }
+tetra-recipe = { path = "crates/tetra-recipe" }
 anyhow.workspace = true
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
@@ -120,7 +120,7 @@ webauthn-rs = { version = "0.6.2", features = ["conditional-ui"] }
 
 [dev-dependencies]
 nix = { version = "0.32.0", features = ["term"] }
-kermo = { path = ".", default-features = false, features = ["testing"] }
+tetra = { path = ".", default-features = false, features = ["testing"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 tempfile.workspace = true
 time = "0.3"

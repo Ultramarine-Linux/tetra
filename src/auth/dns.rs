@@ -179,7 +179,7 @@ pub fn validate(provider: DnsProvider, credentials: &DnsCredentials) -> Result<(
 
 #[must_use]
 fn env_var(key: &str) -> String {
-    format!("KERMO_DNS_{}", key.to_ascii_uppercase())
+    format!("TETRA_DNS_{}", key.to_ascii_uppercase())
 }
 
 #[must_use]
@@ -205,7 +205,7 @@ pub fn caddy_fields(
 #[must_use]
 pub fn env_file(provider: DnsProvider, credentials: &DnsCredentials) -> String {
     let mut out = String::from(
-        "# Managed by Kermo (access.set): DNS-01 credentials for the dashboard's\n\
+        "# Managed by Tetra (access.set): DNS-01 credentials for the dashboard's\n\
          # certificate. Loaded by caddy.service; do not edit.\n",
     );
     for field in provider.fields().iter().filter(|field| field.secret) {
@@ -280,7 +280,7 @@ mod tests {
         for (provider, value) in [
             (
                 DnsProvider::Cloudflare,
-                json!({"api_token": "line\nKERMO_DNS_X=1"}),
+                json!({"api_token": "line\nTETRA_DNS_X=1"}),
             ),
             (DnsProvider::Cloudflare, json!({"api_token": ""})),
             (
@@ -296,7 +296,7 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                !error.contains("KERMO_DNS_X=1") && !error.contains("passwd"),
+                !error.contains("TETRA_DNS_X=1") && !error.contains("passwd"),
                 "{error}"
             );
         }
@@ -319,11 +319,11 @@ mod tests {
                 ("server_url", literal("https://auth.acme-dns.io")),
                 ("subdomain", literal("d420c923-bbd7-4056-ab64-c3ca54c9b3cf")),
                 ("username", literal("c36f50e8-4632-44f0-83fe-e070fef28a10")),
-                ("password", DnsValue::Env("KERMO_DNS_PASSWORD".into())),
+                ("password", DnsValue::Env("TETRA_DNS_PASSWORD".into())),
             ]
         );
         let env = env_file(DnsProvider::Acmedns, &acmedns);
-        assert!(env.contains("KERMO_DNS_PASSWORD=\"htB9mR9DYgcu9bX_afHF62erXaH2TS7bg9KW3F7Z\"\n"));
+        assert!(env.contains("TETRA_DNS_PASSWORD=\"htB9mR9DYgcu9bX_afHF62erXaH2TS7bg9KW3F7Z\"\n"));
         assert!(!env.contains("acme-dns.io"));
     }
 
@@ -331,14 +331,14 @@ mod tests {
     fn env_file_values_are_escaped() {
         let tsig = credentials(json!({
             "server": "ns1.example.com:53",
-            "key_name": "kermo.",
+            "key_name": "tetra.",
             "key_alg": "hmac-sha256",
             "key": "a\"b\\c$d`e"
         }));
         validate(DnsProvider::Rfc2136, &tsig).unwrap();
         assert!(
             env_file(DnsProvider::Rfc2136, &tsig)
-                .ends_with("KERMO_DNS_KEY=\"a\\\"b\\\\c\\$d\\`e\"\n")
+                .ends_with("TETRA_DNS_KEY=\"a\\\"b\\\\c\\$d\\`e\"\n")
         );
     }
 

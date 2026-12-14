@@ -28,7 +28,7 @@ pub const BOOTC_TIMER: &str = "bootc-fetch-apply-updates.timer";
 pub const DNF_TIMER: &str = "dnf5-automatic.timer";
 const DNF_SERVICE: &str = "dnf5-automatic.service";
 // `dnf5 automatic` only downloads by default (`apply_updates = no`), so force it to install
-const DNF_DROP_IN: &str = "# Managed by Kermo (updates.set_policy).\n\
+const DNF_DROP_IN: &str = "# Managed by Tetra (updates.set_policy).\n\
      [Service]\n\
      ExecStart=\n\
      ExecStart=/usr/bin/dnf5 automatic --timer --installupdates\n";
@@ -358,10 +358,10 @@ mod tests {
         assert_eq!(
             fs::read_to_string(
                 dir.path()
-                    .join("systemd/dnf5-automatic.service.d/50-kermo.conf")
+                    .join("systemd/dnf5-automatic.service.d/50-tetra.conf")
             )
             .unwrap(),
-            "# Managed by Kermo (updates.set_policy).\n[Service]\nExecStart=\n\
+            "# Managed by Tetra (updates.set_policy).\n[Service]\nExecStart=\n\
              ExecStart=/usr/bin/dnf5 automatic --timer --installupdates\n"
         );
         let response = plan(&paths, Variant::Mutable, Policy::Automatic).unwrap();
@@ -512,9 +512,9 @@ mod tests {
 
     #[test]
     fn the_auth_config_places_the_files() {
-        let config = AuthConfig::system("/srv/kermo".into());
+        let config = AuthConfig::system("/srv/tetra".into());
         let paths = Paths::for_config(&config);
-        assert_eq!(paths.policy, Path::new("/srv/kermo/updates.json"));
+        assert_eq!(paths.policy, Path::new("/srv/tetra/updates.json"));
         assert_eq!(paths.systemd_dir, config.systemd_dir);
     }
 

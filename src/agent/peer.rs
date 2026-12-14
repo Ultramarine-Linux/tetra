@@ -1,5 +1,5 @@
 // account names get resolved on every connection, so accounts
-// systemd-sysusers creates after kermo started still get picked up
+// systemd-sysusers creates after tetra started still get picked up
 
 use nix::unistd::{Group, User};
 
@@ -7,7 +7,7 @@ use crate::auth::sessions::ClientKind;
 
 pub const DEFAULT_DASHBOARD_USER: &str = "ultramarine-dashboard";
 pub const DEFAULT_OOBE_USER: &str = "ultramarine-oobe";
-pub const SOCKET_GROUP: &str = "kermo";
+pub const SOCKET_GROUP: &str = "tetra";
 // the dashboard's rootful quadlet adds the group by this number
 pub const SOCKET_GID: u32 = 241;
 
@@ -103,19 +103,19 @@ mod tests {
 
     #[test]
     fn missing_accounts_match_nobody() {
-        let policy = PeerPolicy::from_users("kermo-test-no-such-user", "kermo-test-no-such-oobe");
+        let policy = PeerPolicy::from_users("tetra-test-no-such-user", "tetra-test-no-such-oobe");
         assert_eq!(policy.classify(0), None);
     }
 
     #[test]
     fn sysusers_declares_the_fixed_socket_gid() {
-        let sysusers = include_str!("../../systemd/kermo.sysusers.conf");
+        let sysusers = include_str!("../../systemd/tetra.sysusers.conf");
         let line = sysusers
             .lines()
             .find(|line| line.starts_with("g "))
             .unwrap();
         assert_eq!(line, format!("g {SOCKET_GROUP} {SOCKET_GID}"));
-        let socket = include_str!("../../systemd/kermo.socket");
+        let socket = include_str!("../../systemd/tetra.socket");
         assert!(socket.contains(&format!("SocketGroup={SOCKET_GROUP}")));
     }
 

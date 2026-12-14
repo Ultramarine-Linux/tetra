@@ -16,7 +16,7 @@ const ENROLLMENT_VERSION: u32 = 2;
 #[derive(Debug, Clone, clap::Args)]
 pub struct Options {
     /// Controller base URL that serves the enrollment API.
-    #[arg(long, env = "KERMO_DASHBOARD_URL")]
+    #[arg(long, env = "TETRA_DASHBOARD_URL")]
     pub dashboard_url: Option<String>,
 
     /// Display name for this host on the controller.
@@ -32,11 +32,11 @@ pub struct Options {
     pub verification_url: Option<String>,
 
     /// Runtime config; enrollment refuses to run unless `remote.enabled` is true.
-    #[arg(long = "config", env = "KERMO_CONFIG", default_value = crate::agent::config::DEFAULT_CONFIG_PATH)]
+    #[arg(long = "config", env = "TETRA_CONFIG", default_value = crate::agent::config::DEFAULT_CONFIG_PATH)]
     pub runtime_config: PathBuf,
 
     /// Root-only directory for the client key, certificate and controller record.
-    #[arg(long, env = "KERMO_ENROLLMENT_DIR", default_value = store::DEFAULT_ENROLLMENT_DIR)]
+    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = store::DEFAULT_ENROLLMENT_DIR)]
     pub enrollment_dir: PathBuf,
 
     #[arg(long)]

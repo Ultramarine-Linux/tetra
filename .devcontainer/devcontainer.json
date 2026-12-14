@@ -1,5 +1,5 @@
 {
-  "name": "Kermo",
+  "name": "Tetra",
   "build": {
     "context": ".",
     "dockerfile": "Containerfile",

@@ -1,8 +1,8 @@
 mod common;
 
 use common::{Dashboard, Oobe, access_set, call, fails, fresh, login, ok};
-use kermo::auth::{api::ErrorCode, testing::TestHost};
 use serde_json::json;
+use tetra::auth::{api::ErrorCode, testing::TestHost};
 
 fn published_code(host: &TestHost) -> String {
     std::fs::read_to_string(host.config.run_dir.join("setup-code"))
@@ -18,12 +18,12 @@ async fn the_oobe_redeems_the_published_code_for_a_limited_session() {
     let code = host.service.publish_setup_code().unwrap().unwrap();
     assert_eq!(published_code(&host), code);
     let banner =
-        std::fs::read_to_string(host.config.issue_dir.join("50-kermo-setup.issue")).unwrap();
+        std::fs::read_to_string(host.config.issue_dir.join("50-tetra-setup.issue")).unwrap();
     assert!(banner.contains(&code));
     assert!(banner.contains(r"https://\4:6623"));
     assert!(banner.contains(r"https://[\6]:6623"));
     let mode = std::os::unix::fs::PermissionsExt::mode(
-        &std::fs::metadata(host.config.issue_dir.join("50-kermo-setup.issue"))
+        &std::fs::metadata(host.config.issue_dir.join("50-tetra-setup.issue"))
             .unwrap()
             .permissions(),
     );
@@ -209,7 +209,7 @@ async fn completing_setup_needs_an_admin_and_disables_the_code_for_good() {
 
     assert!(host.config.state_dir.join("setup-complete").exists());
     assert!(!host.config.run_dir.join("setup-code").exists());
-    assert!(!host.config.issue_dir.join("50-kermo-setup.issue").exists());
+    assert!(!host.config.issue_dir.join("50-tetra-setup.issue").exists());
     assert!(!host.service.hello().await.unwrap().setup_required);
     fails(
         &host.service,
@@ -321,7 +321,7 @@ async fn the_console_can_complete_setup_when_an_admin_exists() {
         .unwrap();
 
     assert!(host.config.state_dir.join("setup-complete").exists());
-    assert!(!host.config.issue_dir.join("50-kermo-setup.issue").exists());
+    assert!(!host.config.issue_dir.join("50-tetra-setup.issue").exists());
     fails(
         &host.service,
         Oobe,

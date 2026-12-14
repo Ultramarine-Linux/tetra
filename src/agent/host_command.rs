@@ -299,7 +299,7 @@ impl<'a> HostCommand<'a> {
             Some(user) if RUNUSER_SUPPORT && nix::unistd::geteuid().is_root() => {
                 let mut command = Command::new("runuser");
                 command.args(["-u", user, "--", self.program]);
-                // runuser keeps kermo's environment, which has no runtime dir, so point
+                // runuser keeps tetra's environment, which has no runtime dir, so point
                 // rootless podman and systemctl --user at the user's manager
                 if let Some(runtime_dir) = user_runtime_dir(user) {
                     command.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -326,7 +326,7 @@ pub fn unit_enabled(unit: &str) -> bool {
 
 #[must_use]
 pub fn drop_in(systemd_dir: &Path, unit: &str) -> PathBuf {
-    systemd_dir.join(format!("{unit}.d")).join("50-kermo.conf")
+    systemd_dir.join(format!("{unit}.d")).join("50-tetra.conf")
 }
 
 pub fn install_drop_in(path: &Path, contents: &str, dry_run: bool) -> Result<bool> {
@@ -461,7 +461,7 @@ mod tests {
     fn drop_ins_are_installed_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = drop_in(dir.path(), "example.service");
-        assert_eq!(path, dir.path().join("example.service.d/50-kermo.conf"));
+        assert_eq!(path, dir.path().join("example.service.d/50-tetra.conf"));
         assert!(install_drop_in(&path, "[Service]\n", true).unwrap());
         assert!(!path.exists());
         assert!(install_drop_in(&path, "[Service]\n", false).unwrap());

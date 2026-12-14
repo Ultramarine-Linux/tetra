@@ -1,7 +1,7 @@
 use crate::agent::transport::TransportConfig;
 use crate::prelude::*;
 
-pub const DEFAULT_ENROLLMENT_DIR: &str = "/var/lib/kermo/remote";
+pub const DEFAULT_ENROLLMENT_DIR: &str = "/var/lib/tetra/remote";
 
 const RECORD_FILE: &str = "controller.json";
 const CLIENT_KEY_FILE: &str = "client.key";
@@ -128,7 +128,7 @@ mod tests {
     fn record() -> ControllerRecord {
         ControllerRecord {
             host_id: "host-01".into(),
-            control_plane_url: "wss://control.example.test/kermo/agent".into(),
+            control_plane_url: "wss://control.example.test/tetra/agent".into(),
             dashboard_url: "https://control.example.test".into(),
         }
     }
@@ -155,7 +155,7 @@ mod tests {
         let transport = saved.transport();
         assert_eq!(
             transport.control_plane_url,
-            "wss://control.example.test/kermo/agent"
+            "wss://control.example.test/tetra/agent"
         );
         assert_eq!(
             transport.client_key_path,

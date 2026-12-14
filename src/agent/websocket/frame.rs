@@ -62,12 +62,12 @@ impl TransportFrame {
                     Err(QueueError::Full) => {
                         Self::send_error(
                             socket,
-                            "Kermo command queue is full; retry after backoff",
+                            "Tetra command queue is full; retry after backoff",
                         )
                         .await?;
                     }
                     Err(QueueError::Closed) => {
-                        Self::send_error(socket, "Kermo command queue is unavailable").await?;
+                        Self::send_error(socket, "Tetra command queue is unavailable").await?;
                         bail!("dispatch queue closed")
                     }
                 }

@@ -1,6 +1,6 @@
 /* the apps home belongs to an account that runs third-party containers, so
  * anything under it can change between a check by path and a use by path.
- * kermo works there as root, so it never uses a path below the home. every
+ * tetra works there as root, so it never uses a path below the home. every
  * directory gets opened with openat2 relative to its parent's fd
  * (RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS), files get
  * written to an O_TMPFILE that's linked and renameat'd over the target, and
@@ -255,7 +255,7 @@ impl Tree {
         }
     }
 
-    // with create, the parent has to be kermo's and writable by nobody else so
+    // with create, the parent has to be tetra's and writable by nobody else so
     // the home's entry can't get swapped out from under us
     fn open_home(&self, create: bool) -> Result<Option<OwnedFd>> {
         let home = &self.anchor;
@@ -313,9 +313,9 @@ impl Tree {
             let uid = rfs::fstat(&fd)?.st_uid;
             ensure!(
                 owner.may_own_home(uid, created),
-                "`{}` belongs to UID {uid}, not to `{APPS_USER}`, and Kermo did not just \
+                "`{}` belongs to UID {uid}, not to `{APPS_USER}`, and Tetra did not just \
                  create it; refusing to write to it (give it to `{APPS_USER}`, or remove it \
-                 to have Kermo create it)",
+                 to have Tetra create it)",
                 home.display()
             );
             owner.claim(fd.as_fd(), home)?;
@@ -936,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_home_kermo_just_made_is_taken_over() {
+    fn only_a_home_tetra_just_made_is_taken_over() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let account = AppsAccount {

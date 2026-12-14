@@ -1,25 +1,25 @@
 [Unit]
-Description=Kermo Host Agent
-Requires=kermo.socket
-After=kermo.socket
+Description=Tetra Host Agent
+Requires=tetra.socket
+After=tetra.socket
 # no network-online.target on purpose. clients come in over the Unix socket and
-# the OOBE needs Kermo to bring the network up in the first place (Wi-Fi). the
+# the OOBE needs Tetra to bring the network up in the first place (Wi-Fi). the
 # outbound control-plane connection just retries with backoff.
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/kermo agent-serve --identity-dir /var/lib/kermo/identity
+ExecStart=/usr/bin/tetra agent-serve --identity-dir /var/lib/tetra/identity
 ExecReload=/bin/kill -HUP $MAINPID
 # web shells are their own transient units and a shell that ignores SIGHUP
-# can't outlive Kermo (the next start sweeps leftovers too)
-ExecStopPost=-/usr/bin/systemctl stop --no-block --no-ask-password kermo-shell-*.service
+# can't outlive Tetra (the next start sweeps leftovers too)
+ExecStopPost=-/usr/bin/systemctl stop --no-block --no-ask-password tetra-shell-*.service
 Restart=on-failure
 RestartSec=5
 # credentials, grants, sessions, the setup marker and the dashboard's
 # pam_faillock tally, root only
-StateDirectory=kermo kermo/faillock
+StateDirectory=tetra tetra/faillock
 StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target
-Also=kermo.socket
+Also=tetra.socket

@@ -233,7 +233,7 @@ impl ShellServer {
                 );
                 Err(ApiError::new(
                     ErrorCode::Internal,
-                    "the shell could not be started; see the Kermo journal",
+                    "the shell could not be started; see the Tetra journal",
                 ))
             }
         }

@@ -19,7 +19,7 @@ use super::{
 };
 
 const UNPARSEABLE_ADDRESS: &str = "unparseable";
-const HANDOFF_UNIT: &str = "kermo-setup-handoff";
+const HANDOFF_UNIT: &str = "tetra-setup-handoff";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Handoff {
@@ -208,7 +208,7 @@ impl AuthService {
         let config = &self.inner.config;
         let on_active = format!("--on-active={HANDOFF_SECONDS}");
         let unit = format!("--unit={HANDOFF_UNIT}");
-        let binary = config.kermo_binary.to_string_lossy();
+        let binary = config.tetra_binary.to_string_lossy();
         let state_dir = config.state_dir.to_string_lossy();
         let caddy_sites_dir = config.caddy_sites_dir.to_string_lossy();
         self.inner.host.run(

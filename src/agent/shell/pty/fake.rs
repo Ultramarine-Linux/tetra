@@ -117,7 +117,7 @@ impl ShellProcess for FakeProcess {
 impl PtySpawner for FakeSpawner {
     fn spawn(&self, request: &ShellRequest<'_>) -> Result<SpawnedShell> {
         anyhow::ensure!(!self.fail.load(Ordering::SeqCst), "spawning failed");
-        let (kermo, terminal) = tokio::io::duplex(BUFFER);
+        let (tetra, terminal) = tokio::io::duplex(BUFFER);
         let resizes = Arc::new(Mutex::new(Vec::new()));
         let terminated = Arc::new(AtomicBool::new(false));
         let (exit, receiver) = watch::channel(Status::Running);
@@ -138,7 +138,7 @@ impl PtySpawner for FakeSpawner {
             })
             .ok();
         Ok(SpawnedShell {
-            io: Box::new(kermo),
+            io: Box::new(tetra),
             resizer: Box::new(FakeResizer(resizes)),
             process: Box::new(process),
         })

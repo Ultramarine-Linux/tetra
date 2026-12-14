@@ -1,9 +1,9 @@
 # remote enrollment: controller changes
 
-`kermo enroll` gets mTLS credentials for an **outbound** control-plane
+`tetra enroll` gets mTLS credentials for an **outbound** control-plane
 connection, nothing else. it doesn't register or enable an inbound listener.
 production local clients use the Unix socket, and the optional
-`agent-ws-serve` listener is a dev-only loopback server for the same Kermo
+`agent-ws-serve` listener is a dev-only loopback server for the same Tetra
 session protocol ([auth-protocol.md](auth-protocol.md)). that command uses
 `--client dashboard|oobe` (default `dashboard`) because TCP has no peer
 credentials, and it has nothing to do with this device flow
@@ -17,16 +17,16 @@ controller side yet
 - the host submits a CSR with `enrollment_version: 2` and a display name
 - the controller approves it and returns a stable `host_id`, a `wss://`
   endpoint, a client certificate, and the server CA bundle
-- the host stores that under `/var/lib/kermo/remote` and connects to the
+- the host stores that under `/var/lib/tetra/remote` and connects to the
   control plane over mTLS. no inbound network address involved
 
 ## endpoints
 
-paths are unchanged. both requests are JSON over HTTPS. Kermo refuses a plain
+paths are unchanged. both requests are JSON over HTTPS. Tetra refuses a plain
 `http://` controller URL unless run with `--insecure`, because the server CA
 in the approval response is trusted purely on the strength of that connection
 
-### `POST /api/kermo/device`
+### `POST /api/tetra/device`
 
 request:
 
@@ -50,7 +50,7 @@ response (unchanged):
 {
   "device_code": "opaque, secret to the host",
   "user_code": "ABCD-EFGH",
-  "verification_uri": "https://control.example.com/kermo/device",
+  "verification_uri": "https://control.example.com/tetra/device",
   "expires_in": 600,
   "interval": 5
 }
@@ -59,7 +59,7 @@ response (unchanged):
 the controller should verify the CSR signature here and reject key types it
 won't sign, so the host fails before an admin approves anything
 
-### `PUT /api/kermo/device`
+### `PUT /api/tetra/device`
 
 request (unchanged): `{ "device_code": "..." }`
 
@@ -74,19 +74,19 @@ responses:
 {
   "status": "approved",
   "host_id": "host-01",
-  "control_plane_url": "wss://control.example.com/kermo/agent",
+  "control_plane_url": "wss://control.example.com/tetra/agent",
   "client_certificate": "-----BEGIN CERTIFICATE-----\n...leaf...\n-----END CERTIFICATE-----\n",
   "server_ca_certificate": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
 }
 ```
 
-- `host_id`: stable id for this host. Kermo sends it in the `hello` frame
-- `control_plane_url`: has to be `wss://`, Kermo rejects anything else
+- `host_id`: stable id for this host. Tetra sends it in the `hello` frame
+- `control_plane_url`: has to be `wss://`, Tetra rejects anything else
 - `client_certificate`: PEM, leaf first, optionally followed by intermediates
 - `server_ca_certificate`: PEM bundle that verifies the certificate served at
   `control_plane_url`. can be a private CA or the public chain root
 
-Kermo rejects the approval (and stores nothing) unless the leaf certificate's
+Tetra rejects the approval (and stores nothing) unless the leaf certificate's
 public key matches the CSR key, its extended key usage includes `clientAuth`,
 and it's currently valid. return the approval once. later polls with the same
 `device_code` should get `expired_token`
@@ -102,9 +102,9 @@ certificate
 - set extended key usage to `clientAuth` only, key usage to
   `digitalSignature`, and basic constraints to `CA:FALSE`
 - bind the certificate to the host, e.g. set the subject CN to `host_id` or
-  add a `URI` SAN like `urn:ultramarine:kermo:host:<host_id>`. record the
+  add a `URI` SAN like `urn:ultramarine:tetra:host:<host_id>`. record the
   serial number and SPKI fingerprint against the host
-- pick a validity period with renewal in mind. Kermo renews at two-thirds of
+- pick a validity period with renewal in mind. Tetra renews at two-thirds of
   the lifetime (see [certificate renewal](#certificate-renewal)), so 90 days
   gives you a 30-day window to fix a broken renewal before the host drops off
 
@@ -119,7 +119,7 @@ the endpoint at `control_plane_url` has to:
 3. check that the `host_id` in the first `hello` frame matches the host the
    certificate maps to, and close the connection if it doesn't
 4. speak TLS 1.3 with a hybrid post-quantum key exchange (`X25519MLKEM768`
-   or `SecP256r1MLKEM768`). Kermo offers nothing else, so a classical-only
+   or `SecP256r1MLKEM768`). Tetra offers nothing else, so a classical-only
    endpoint fails the handshake. this applies to the HTTPS enrollment API too
 
 the frame protocol after the handshake is in
@@ -216,7 +216,7 @@ new pair, never a key that doesn't match its certificate
 
 ## unenrollment and revocation
 
-`kermo unenroll` is local only. it deletes the key, certificate, server CA and
+`tetra unenroll` is local only. it deletes the key, certificate, server CA and
 controller record (and any renewal in progress) and makes the running agent
 drop its session. it doesn't call the controller. the controller should:
 
@@ -231,5 +231,5 @@ connecting, so the controller sees the host go offline instead of disappearing
 ## open questions
 
 - **unenroll notification.** a future `DELETE` endpoint, authenticated with
-  the client certificate, would let `kermo unenroll` revoke the certificate
+  the client certificate, would let `tetra unenroll` revoke the certificate
   itself

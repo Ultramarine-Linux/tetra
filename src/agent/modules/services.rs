@@ -258,7 +258,7 @@ mod tests {
             .handle(
                 "start",
                 json!({
-                    "service": "kermo-demo.service",
+                    "service": "tetra-demo.service",
                     "scope": ServiceScope::User,
                     "dry_run": true,
                 }),
@@ -268,7 +268,7 @@ mod tests {
 
         assert_eq!(
             response["command"],
-            "systemctl --user start kermo-demo.service"
+            "systemctl --user start tetra-demo.service"
         );
     }
 

@@ -2,8 +2,8 @@ use crate::prelude::*;
 
 use super::{seal::Sealer, store};
 
-pub const DNS_CREDENTIALS: &str = "kermo-dns-credentials";
-pub const CLOUDFLARED_TOKEN: &str = "kermo-cloudflared-token";
+pub const DNS_CREDENTIALS: &str = "tetra-dns-credentials";
+pub const CLOUDFLARED_TOKEN: &str = "tetra-cloudflared-token";
 
 #[derive(Debug, Clone)]
 pub struct SecretStore {
@@ -72,7 +72,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             path,
-            dir.path().join("secrets/kermo-cloudflared-token.cred")
+            dir.path().join("secrets/tetra-cloudflared-token.cred")
         );
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn names_cannot_escape_the_directory() {
-        let secrets = SecretStore::new("/var/lib/kermo/secrets".into());
+        let secrets = SecretStore::new("/var/lib/tetra/secrets".into());
         for name in ["", "../x", "a/b", "UPPER", "x.cred"] {
             secrets.path(name).unwrap_err();
         }

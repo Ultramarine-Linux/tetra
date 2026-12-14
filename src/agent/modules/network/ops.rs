@@ -133,7 +133,7 @@ pub(super) fn configure(
 fn cert_roots<'a>(certs_dir: &'a Path, profile: &'a str) -> keyfile::CertRoots<'a> {
     keyfile::CertRoots {
         pki: Path::new(keyfile::PKI_DIR),
-        kermo: certs_dir,
+        tetra: certs_dir,
         profile,
     }
 }

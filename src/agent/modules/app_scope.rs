@@ -46,7 +46,7 @@ impl QuadletLocation {
         let base = match (&self.files_base_dir, self.scope) {
             (Some(files_base_dir), _) => files_base_dir.clone(),
             (None, AppScope::Apps) => AppsAccount::resolve().data_dir(),
-            (None, AppScope::System) => PathBuf::from("/var/lib/kermo/quadlets"),
+            (None, AppScope::System) => PathBuf::from("/var/lib/tetra/quadlets"),
         };
         if let Some(bundle_name) = bundle_name {
             safe_join(&base, bundle_name)

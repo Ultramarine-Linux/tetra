@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn pam_service_file_uses_faillock_around_pam_unix() {
         let file = include_str!("../../pam/ultramarine-dashboard");
-        let tally = format!("dir=/var/lib/kermo/{FAILLOCK_DIR}");
+        let tally = format!("dir=/var/lib/tetra/{FAILLOCK_DIR}");
         for line in file.lines().filter(|line| line.contains("pam_faillock.so")) {
             assert!(
                 line.starts_with("auth") && line.contains(&tally),

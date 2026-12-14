@@ -1,14 +1,14 @@
 mod common;
 
 use common::{Dashboard, Oobe, call, fails, host, login, ok, setup_token};
-use kermo::auth::{
+use serde_json::{Value, json};
+use tetra::auth::{
     AuthService,
     api::ErrorCode,
     sessions::SessionPolicy,
     shell::{ShellGrant, TICKET_TTL},
     testing::TEST_EPOCH,
 };
-use serde_json::{Value, json};
 
 async fn ticket(service: &AuthService, token: &str) -> Value {
     ok(service, Dashboard, Some(token), "shell.ticket", json!({})).await
@@ -136,7 +136,7 @@ async fn tickets_are_bound_to_the_account() {
     let token = login(&host.service, "alice").await;
     let issued = ticket(&host.service, &token).await;
     host.accounts.update("alice", |account| {
-        account.shadow = kermo::auth::accounts::ShadowState::Locked;
+        account.shadow = tetra::auth::accounts::ShadowState::Locked;
     });
     assert_eq!(
         redeem(&host.service, ticket_id(&issued)),
@@ -204,7 +204,7 @@ async fn pending_tickets_are_bounded_per_user() {
     let token = login(&host.service, "alice").await;
     let first = ticket(&host.service, &token).await;
     let mut last = Value::Null;
-    for _ in 0..kermo::auth::pending::MAX_PER_OWNER {
+    for _ in 0..tetra::auth::pending::MAX_PER_OWNER {
         last = ticket(&host.service, &token).await;
     }
     assert_eq!(

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use kermo::{
+use tetra::{
     catalog::{RenderedResource, ResourceKind, verification::*},
     types::{AppManifest, AppRecipeSource},
 };
@@ -83,7 +83,7 @@ fn old_manifest_loads_without_provenance() {
 #[cfg(feature = "recipes")]
 #[test]
 fn file_render_checks_before_any_output_writes() {
-    use kermo::agent::modules::{Mod, RecipesModule};
+    use tetra::agent::modules::{Mod, RecipesModule};
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("recipe.yaml"), RECIPE).unwrap();
     let templates = bundle(PIN);
@@ -119,7 +119,7 @@ fn file_render_checks_before_any_output_writes() {
 #[cfg(all(feature = "apps", feature = "recipes"))]
 #[test]
 fn install_records_provenance_updates_and_rejects_before_writing() {
-    use kermo::agent::modules::{AppsModule, Mod, RecipesModule};
+    use tetra::agent::modules::{AppsModule, Mod, RecipesModule};
     let units = tempfile::tempdir().unwrap();
     let files = tempfile::tempdir().unwrap();
     let templates = bundle(PIN);

@@ -1,14 +1,14 @@
 mod common;
 
 use common::{Dashboard, StubUsers, call, dispatch, fails, host, host_with_dispatcher, login, ok};
-use kermo::auth::{
+use serde_json::json;
+use tetra::auth::{
     api::ErrorCode,
     audit::{AuditLog, Origin},
 };
-use serde_json::json;
 
 async fn allowed(
-    service: &kermo::auth::AuthService,
+    service: &tetra::auth::AuthService,
     token: &str,
     module: &str,
     action: &str,
@@ -335,11 +335,11 @@ async fn files_cannot_be_granted_and_config_dir_is_admin_only() {
 
 #[tokio::test]
 async fn dispatch_outside_auth_invalidates_live_and_persisted_sessions() {
-    use kermo::{
+    use std::sync::Arc;
+    use tetra::{
         agent::{AgentCommand, queue::DispatchQueue},
         auth::users::UserStore,
     };
-    use std::sync::Arc;
     for (action, queued) in [
         ("set_password", false),
         ("delete", false),
@@ -351,7 +351,7 @@ async fn dispatch_outside_auth_invalidates_live_and_persisted_sessions() {
         // simulate agent-dispatch: a separate store/cache instance, while the daemon
         // keeps its live session store. the same dispatcher also serves remote commands
         // through the queue.
-        let dispatcher = kermo::agent::Dispatcher::new()
+        let dispatcher = tetra::agent::Dispatcher::new()
             .with_module(users_stub())
             .with_session_revocation(
                 UserStore::new(host.config.auth_dir().join("users")),
@@ -527,20 +527,20 @@ async fn grant_changes_are_in_the_action_log() {
 
 struct StubPodman;
 
-impl kermo::agent::modules::Mod for StubPodman {
-    fn info(&self) -> kermo::agent::module_support::ModuleInfo {
-        kermo::agent::module_support::ModuleInfo {
+impl tetra::agent::modules::Mod for StubPodman {
+    fn info(&self) -> tetra::agent::module_support::ModuleInfo {
+        tetra::agent::module_support::ModuleInfo {
             name: "podman",
             feature: "podman",
             description: "Stub podman module",
-            status: kermo::agent::module_support::ModuleStatus::Available,
+            status: tetra::agent::module_support::ModuleStatus::Available,
             actions: &["containers", "inspect"],
             privileged_actions: &[],
         }
     }
 
-    fn default_run_as(&self, _: &str, _: &serde_json::Value) -> kermo::agent::dispatcher::RunAs {
-        kermo::agent::dispatcher::RunAs::Apps
+    fn default_run_as(&self, _: &str, _: &serde_json::Value) -> tetra::agent::dispatcher::RunAs {
+        tetra::agent::dispatcher::RunAs::Apps
     }
 
     fn handle(

@@ -348,7 +348,7 @@ fn apps_scope_bundles_are_handed_to_the_account() {
     let home = dir.path().join("apps");
     let (owner, chowned) = crate::agent::apps_account::tests::recording_owner(&home);
     let base_dir = home.join(".config/containers/systemd");
-    let files_root = home.join(".local/share/kermo/quadlets");
+    let files_root = home.join(".local/share/tetra/quadlets");
     let dirs = AppDirs::with_trees(
         AppScope::Apps,
         base_dir.clone(),
@@ -389,11 +389,11 @@ fn apps_scope_bundles_are_handed_to_the_account() {
         ".config",
         ".config/containers/systemd",
         ".config/containers/systemd/demo-web.container",
-        ".local/share/kermo/quadlets",
-        ".local/share/kermo/quadlets/demo",
-        ".local/share/kermo/quadlets/demo/site",
-        ".local/share/kermo/quadlets/demo/site/index.html",
-        ".local/share/kermo/quadlets/demo/app.json",
+        ".local/share/tetra/quadlets",
+        ".local/share/tetra/quadlets/demo",
+        ".local/share/tetra/quadlets/demo/site",
+        ".local/share/tetra/quadlets/demo/site/index.html",
+        ".local/share/tetra/quadlets/demo/app.json",
     ] {
         assert!(
             chowned.iter().any(|entry| entry == path),

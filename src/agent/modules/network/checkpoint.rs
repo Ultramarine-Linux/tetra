@@ -1,5 +1,5 @@
 // a checkpoint lives in the NetworkManager daemon, not the D-Bus client that
-// made it, so it outlasts a `busctl` call and a Kermo restart. NetworkManager
+// made it, so it outlasts a `busctl` call and a Tetra restart. NetworkManager
 // drops it (without rolling back) when it stops. busctl is on every systemd
 // host and `--json=short` is easy to parse, so no D-Bus library needed.
 // https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html

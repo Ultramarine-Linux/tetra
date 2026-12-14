@@ -11,14 +11,14 @@ use super::{
 const MARKER_FILE: &str = "setup-complete";
 const CODE_FILE: &str = "setup-code.json";
 const RUN_CODE_FILE: &str = "setup-code";
-const ISSUE_FILE: &str = "50-kermo-setup.issue";
+const ISSUE_FILE: &str = "50-tetra-setup.issue";
 const CODE_PURPOSE: &str = "setup-code";
 const CODE_CHARS: usize = 8;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const FREE_ATTEMPTS: u32 = 3;
 // this global counter is what stops guessing from many addresses.
 // AddressThrottle only slows down one noisy address way sooner. the count is
-// stored, so restarting Kermo doesn't reset it
+// stored, so restarting Tetra doesn't reset it
 const ROTATE_AFTER: u32 = 20;
 const MAX_BACKOFF: i64 = 300;
 
@@ -140,7 +140,7 @@ impl Setup {
     }
 
     pub fn publish(&self, code: &str) -> Result<()> {
-        // /run/kermo also holds the OOBE's socket so it has to stay traversable, only
+        // /run/tetra also holds the OOBE's socket so it has to stay traversable, only
         // the code file is private
         fs::create_dir_all(&self.paths.run_dir)
             .with_context(|| format!("failed to create `{}`", self.paths.run_dir.display()))?;
@@ -269,7 +269,7 @@ mod tests {
         let paths = SetupPaths {
             state_dir: dir.path().join("lib"),
             auth_dir: dir.path().join("lib/auth"),
-            run_dir: dir.path().join("run/kermo"),
+            run_dir: dir.path().join("run/tetra"),
             issue_dir: dir.path().join("run/issue.d"),
         };
         let key = StoreKey::load_or_create(&paths.auth_dir.join("key"), &FakeSealer).unwrap();

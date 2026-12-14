@@ -14,7 +14,7 @@ use crate::{
 
 use super::AuthService;
 
-const CADDY_DROP_IN: &str = "caddy.service.d/50-kermo.conf";
+const CADDY_DROP_IN: &str = "caddy.service.d/50-tetra.conf";
 
 pub(super) struct CaddyPlan {
     site: String,
@@ -60,8 +60,8 @@ impl CaddyPlan {
                         .context("failed to encode DNS credentials")?,
                     env: crate::auth::dns::env_file(stored.provider, &stored.credentials),
                     drop_in: format!(
-                        "# Managed by Kermo (access.set): DNS-01 credentials for the dashboard's\n\
-                         # certificate, referenced by the site as {{env.KERMO_DNS_*}}.\n\
+                        "# Managed by Tetra (access.set): DNS-01 credentials for the dashboard's\n\
+                         # certificate, referenced by the site as {{env.TETRA_DNS_*}}.\n\
                          [Service]\n\
                          EnvironmentFile=-{}\n",
                         paths.caddy_env_file.display()

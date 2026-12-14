@@ -57,7 +57,7 @@ pub fn bundle_sha256(recipe: &str, templates: &BTreeMap<String, String>) -> Stri
         hash.update(bytes);
     }
     let mut hash = Sha256::new();
-    hash.update(b"kermo-recipe-bundle-v1\0");
+    hash.update(b"tetra-recipe-bundle-v1\0");
     field(&mut hash, recipe.as_bytes());
     hash.update((templates.len() as u64).to_be_bytes());
     for (name, body) in templates {

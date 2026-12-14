@@ -17,8 +17,8 @@ use tokio::net::UnixListener;
 
 use super::{local_protocol::LocalServer, peer::PeerPolicy};
 
-// has to match ListenStream= in systemd/kermo.socket
-pub const DEFAULT_SOCKET_PATH: &str = "/run/kermo/kermo.sock";
+// has to match ListenStream= in systemd/tetra.socket
+pub const DEFAULT_SOCKET_PATH: &str = "/run/tetra/tetra.sock";
 const LISTEN_FDS_START: i32 = 3;
 const SOCKET_MODE: u32 = 0o660;
 pub(crate) const MAX_CONNECTIONS: usize = 64;
@@ -211,7 +211,7 @@ mod tests {
 
     fn serve_as(dir: &Path, dashboard: u32) -> (PathBuf, TestHost) {
         let host = TestHost::new(&dir.join("host")).unwrap();
-        let path = dir.join("kermo.sock");
+        let path = dir.join("tetra.sock");
         let server = LocalServer {
             auth: host.service.clone(),
             host_fingerprint: "fingerprint".into(),
@@ -308,7 +308,7 @@ mod tests {
     #[tokio::test]
     async fn bind_replaces_stale_socket_and_restricts_mode() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run/kermo.sock");
+        let path = dir.path().join("run/tetra.sock");
         drop(bind(&path).unwrap());
         let _listener = bind(&path).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -318,7 +318,7 @@ mod tests {
     #[tokio::test]
     async fn bind_refuses_to_replace_regular_file() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kermo.sock");
+        let path = dir.path().join("tetra.sock");
         fs::write(&path, "not a socket").unwrap();
         bind(&path).unwrap_err();
     }

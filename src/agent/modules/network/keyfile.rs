@@ -48,7 +48,7 @@ trait Method: Copy {
 pub(super) struct CertRoots<'a> {
     pub pki: &'a Path,
     // each dir is pruned to what its own profile names, so a path in it is only ok for that profile
-    pub kermo: &'a Path,
+    pub tetra: &'a Path,
     pub profile: &'a str,
 }
 
@@ -139,8 +139,8 @@ pub(super) fn connection_name(request: &NetworkConfigureRequest) -> &str {
 impl CertRoots<'_> {
     fn allow(&self, real: &Path) -> bool {
         let under = |root: &Path| fs::canonicalize(root).is_ok_and(|root| real.starts_with(root));
-        if under(self.kermo) {
-            under(&self.kermo.join(self.profile))
+        if under(self.tetra) {
+            under(&self.tetra.join(self.profile))
         } else {
             under(self.pki)
         }
@@ -245,7 +245,7 @@ fn validate_8021x_file(
         "{section}.{field} must be a regular file under {}, and not in another \
          profile's directory in {}",
         cert_roots.pki.display(),
-        cert_roots.kermo.display(),
+        cert_roots.tetra.display(),
     );
     Ok(real)
 }
@@ -478,7 +478,7 @@ pub(super) fn render_connection(
     kind: &str,
     interface: &str,
 ) -> std::fmt::Result {
-    writeln!(out, "# Managed by Kermo (network.{action}).")?;
+    writeln!(out, "# Managed by Tetra (network.{action}).")?;
     writeln!(out, "[connection]")?;
     writeln!(out, "id={id}")?;
     writeln!(out, "uuid={uuid}")?;
@@ -674,7 +674,7 @@ mod tests {
     fn no_roots() -> CertRoots<'static> {
         CertRoots {
             pki: Path::new("/nonexistent"),
-            kermo: Path::new("/nonexistent"),
+            tetra: Path::new("/nonexistent"),
             profile: "eth0",
         }
     }
@@ -701,7 +701,7 @@ mod tests {
 
     fn header(interface: &str) -> String {
         format!(
-            "# Managed by Kermo (network.configure).\n[connection]\nid={interface}\nuuid={UUID}\n\
+            "# Managed by Tetra (network.configure).\n[connection]\nid={interface}\nuuid={UUID}\n\
              type=ethernet\ninterface-name={interface}\nautoconnect=true\n\n[ethernet]\n\n"
         )
     }
@@ -846,7 +846,7 @@ mod tests {
         }));
         assert_eq!(
             keyfile,
-            "# Managed by Kermo (network.configure).\n[connection]\nid=uplink\n".to_owned()
+            "# Managed by Tetra (network.configure).\n[connection]\nid=uplink\n".to_owned()
                 + &format!("uuid={UUID}\n")
                 + "type=ethernet\ninterface-name=eth0\nautoconnect=true\n\n[ethernet]\n\n\
                    [ipv4]\nmethod=manual\naddress1=203.0.113.20/28\ngateway=203.0.113.17\n\
@@ -1211,21 +1211,21 @@ mod tests {
 
     #[test]
     fn stored_certificates_only_serve_their_own_profile() {
-        // Kermo's store inside the host's, with a file for `eth0` and
+        // Tetra's store inside the host's, with a file for `eth0` and
         // one for `eth1` (which pruning `eth1`'s dir would delete)
         let (store, ca) = store();
-        let kermo = store.path().join("kermo");
+        let tetra = store.path().join("tetra");
         for profile in ["eth0", "eth1"] {
-            fs::create_dir_all(kermo.join(profile)).unwrap();
+            fs::create_dir_all(tetra.join(profile)).unwrap();
             fs::write(
-                kermo.join(profile).join("ca-cert.pem"),
+                tetra.join(profile).join("ca-cert.pem"),
                 "-----BEGIN CERTIFICATE-----\n",
             )
             .unwrap();
         }
         let roots = CertRoots {
             pki: store.path(),
-            kermo: &kermo,
+            tetra: &tetra,
             profile: "eth0",
         };
         let check = |path: &Path| {
@@ -1239,16 +1239,16 @@ mod tests {
         };
 
         check(Path::new(&ca)).unwrap();
-        check(&kermo.join("eth0/ca-cert.pem")).unwrap();
-        let error = check(&kermo.join("eth1/ca-cert.pem"))
+        check(&tetra.join("eth0/ca-cert.pem")).unwrap();
+        let error = check(&tetra.join("eth1/ca-cert.pem"))
             .unwrap_err()
             .to_string();
         assert!(error.contains("another profile's directory"), "{error}");
         let alias = store.path().join("alias.pem");
-        std::os::unix::fs::symlink(kermo.join("eth1/ca-cert.pem"), &alias).unwrap();
+        std::os::unix::fs::symlink(tetra.join("eth1/ca-cert.pem"), &alias).unwrap();
         check(&alias).unwrap_err();
-        fs::write(kermo.join("loose.pem"), "-----BEGIN CERTIFICATE-----\n").unwrap();
-        check(&kermo.join("loose.pem")).unwrap_err();
+        fs::write(tetra.join("loose.pem"), "-----BEGIN CERTIFICATE-----\n").unwrap();
+        check(&tetra.join("loose.pem")).unwrap_err();
     }
 
     #[test]
@@ -1256,15 +1256,15 @@ mod tests {
         // pruning only keeps stored files a keyfile names by their real path, so `eth0`'s own
         // file reached another way has to be rendered by that path or pruning would delete it
         let (store, _) = store();
-        let kermo = store.path().join("kermo");
-        fs::create_dir_all(kermo.join("eth0")).unwrap();
-        let real = kermo.join("eth0/ca-cert.pem");
+        let tetra = store.path().join("tetra");
+        fs::create_dir_all(tetra.join("eth0")).unwrap();
+        let real = tetra.join("eth0/ca-cert.pem");
         fs::write(&real, "-----BEGIN CERTIFICATE-----\n").unwrap();
         let alias = store.path().join("alias.pem");
         std::os::unix::fs::symlink(&real, &alias).unwrap();
         let roots = CertRoots {
             pki: store.path(),
-            kermo: &kermo,
+            tetra: &tetra,
             profile: "eth0",
         };
         let real = fs::canonicalize(&real)
@@ -1274,7 +1274,7 @@ mod tests {
 
         for path in [
             alias.to_string_lossy().into_owned(),
-            format!("{}//eth0/./ca-cert.pem", kermo.display()),
+            format!("{}//eth0/./ca-cert.pem", tetra.display()),
         ] {
             let mut request = request(json!({
                 "interface": "eth0",

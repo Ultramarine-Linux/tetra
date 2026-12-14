@@ -1,12 +1,12 @@
 # troubleshooting
 
-common problems running, developing, and deploying Kermo
+common problems running, developing, and deploying Tetra
 
 ## build issues
 
 ### `cargo build` fails with missing OpenSSL / rustls errors
 
-Kermo uses `tokio-tungstenite` with `rustls-tls-native-roots`. make sure you
+Tetra uses `tokio-tungstenite` with `rustls-tls-native-roots`. make sure you
 have system CA certificates and an up to date Rust (it needs edition 2024)
 
 ```sh
@@ -38,41 +38,41 @@ files and that the server CA is trusted:
 
 ```json
 {
-  "control_plane_url": "wss://dashboard.example.com/kermo/agent",
-  "client_cert_path": "/var/lib/kermo/remote/client.crt",
-  "client_key_path": "/var/lib/kermo/remote/client.key",
-  "server_ca_path": "/var/lib/kermo/remote/server-ca.crt"
+  "control_plane_url": "wss://dashboard.example.com/tetra/agent",
+  "client_cert_path": "/var/lib/tetra/remote/client.crt",
+  "client_key_path": "/var/lib/tetra/remote/client.key",
+  "server_ca_path": "/var/lib/tetra/remote/server-ca.crt"
 }
 ```
 
 usual suspects:
-- `control_plane_url` isn't `wss://`. Kermo refuses `ws://` and any other
+- `control_plane_url` isn't `wss://`. Tetra refuses `ws://` and any other
   scheme, and also refuses a config without all three TLS paths
 - files are missing or have the wrong permissions
 - `server_ca_path` doesn't match the CA that signed the server certificate
 - the hostname in `control_plane_url` doesn't match the certificate SAN
 
-### leftover files in `/etc/kermo` from the old `kermo enroll`
+### leftover files in `/etc/tetra` from the old `tetra enroll`
 
 hosts enrolled before outbound enrollment might still have these from the old
 inbound flow:
 
-- `/etc/kermo/enrollment.json`
-- `/etc/kermo/enrollment.env`
-- `/etc/kermo/kermo.key`
-- `/etc/kermo/kermo.crt`
+- `/etc/tetra/enrollment.json`
+- `/etc/tetra/enrollment.env`
+- `/etc/tetra/tetra.key`
+- `/etc/tetra/tetra.crt`
 
-Kermo doesn't read them anymore and the dev `agent-ws-serve` listener doesn't
-use them either. outbound enrollment lives in `/var/lib/kermo/remote`. just
+Tetra doesn't read them anymore and the dev `agent-ws-serve` listener doesn't
+use them either. outbound enrollment lives in `/var/lib/tetra/remote`. just
 delete them:
 
 ```sh
-sudo rm -f /etc/kermo/enrollment.json /etc/kermo/enrollment.env \
-  /etc/kermo/kermo.key /etc/kermo/kermo.crt
+sudo rm -f /etc/tetra/enrollment.json /etc/tetra/enrollment.env \
+  /etc/tetra/tetra.key /etc/tetra/tetra.crt
 ```
 
-keep `/etc/kermo/kermo.json`, that's the runtime config. a host enrolled the
-old way has no outbound enrollment, so run `kermo enroll` again if it should
+keep `/etc/tetra/tetra.json`, that's the runtime config. a host enrolled the
+old way has no outbound enrollment, so run `tetra enroll` again if it should
 be remotely controlled
 
 ### `unrecognized subcommand 'agent-ws-serve'`
@@ -80,7 +80,7 @@ be remotely controlled
 the TCP listener is dev-only and only compiled with the `dev-listener`
 feature. build with `cargo build --features dev-listener`. release builds
 leave it out on purpose, local clients use the Unix socket at
-`/run/kermo/kermo.sock`
+`/run/tetra/tetra.sock`
 
 ### `agent-ws-serve` refuses to bind to a non-loopback address
 
@@ -92,17 +92,17 @@ socket and outbound remote control uses mTLS WSS
 ### host identity is not generated
 
 the host Ed25519 identity is generated on first start and stored under
-`/var/lib/kermo/identity` by default. Kermo runs as root and keeps
-`/var/lib/kermo` root-only (`0700`), so make sure root can write to it:
+`/var/lib/tetra/identity` by default. Tetra runs as root and keeps
+`/var/lib/tetra` root-only (`0700`), so make sure root can write to it:
 
 ```sh
-sudo mkdir -p /var/lib/kermo/identity
-sudo chown -R root:root /var/lib/kermo
-sudo chmod 0700 /var/lib/kermo
+sudo mkdir -p /var/lib/tetra/identity
+sudo chown -R root:root /var/lib/tetra
+sudo chmod 0700 /var/lib/tetra
 ```
 
 `--identity-dir` (on `agent-serve` and `agent-ws-serve`) overrides the default
-path. the `KERMO_IDENTITY_DIR` env var is NOT read
+path. the `TETRA_IDENTITY_DIR` env var is NOT read
 
 ## development TCP listener
 
@@ -123,8 +123,8 @@ which is why the listener has to stay loopback-only and unshipped
 the dev listener uses the same PAM service as `agent-serve` (default
 `ultramarine-dashboard`), account eligibility rules, rate limits,
 TOTP/passkey setup, and session state. set up the host's PAM stack and run
-Kermo with the same privileges and state directory as the daemon. a
-successful login returns a Kermo session token, send it on every later request
+Tetra with the same privileges and state directory as the daemon. a
+successful login returns a Tetra session token, send it on every later request
 
 ## recipe rendering
 
@@ -166,7 +166,7 @@ duplicates, including parameters that only differ in `label`
 
 ## SELinux
 
-### files created by Kermo are not labeled correctly
+### files created by Tetra are not labeled correctly
 
 modules that manage paths take a shared `selinux` payload. make sure the
 controller includes it when calling actions that create or modify files:
@@ -207,7 +207,7 @@ the bounded dispatch queue holds 64 commands by default and runs them one at a
 time. if the host is busy with a slow mutation (like an image pull during
 `systemctl start`), new commands get rejected until there's room. the local
 socket answers `queue_full` and the outbound WSS session sends an `error`
-frame (`Kermo command queue is full; retry after backoff`)
+frame (`Tetra command queue is full; retry after backoff`)
 
 what to do:
 - retry with exponential backoff
@@ -234,77 +234,77 @@ the transport response
 
 a `network.configure` or `network.connect_wifi` change that cut the host off
 needs `network.confirm` within 60 seconds (see `network` in
-[agent-protocol.md](agent-protocol.md)). Kermo arms that rollback as a
-NetworkManager checkpoint, so NetworkManager rolls back even if Kermo is
+[agent-protocol.md](agent-protocol.md)). Tetra arms that rollback as a
+NetworkManager checkpoint, so NetworkManager rolls back even if Tetra is
 stopped or restarting. `confirm` fails with "already rolled back" if it shows
-up after that. `network.pending` (which survives Kermo restarts) shows the
-token and the seconds left. to see checkpoints and the record Kermo keeps:
+up after that. `network.pending` (which survives Tetra restarts) shows the
+token and the seconds left. to see checkpoints and the record Tetra keeps:
 
 ```sh
 busctl --json=short get-property org.freedesktop.NetworkManager \
   /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Checkpoints
-sudo cat /var/lib/kermo/network/pending.json
+sudo cat /var/lib/tetra/network/pending.json
 journalctl -u NetworkManager | grep -i checkpoint
 ```
 
-to keep a change by hand (say, with Kermo down), destroy the checkpoint and
-remove the record, otherwise Kermo rolls the change back when it starts:
+to keep a change by hand (say, with Tetra down), destroy the checkpoint and
+remove the record, otherwise Tetra rolls the change back when it starts:
 
 ```sh
 sudo busctl call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
   org.freedesktop.NetworkManager CheckpointDestroy o /org/freedesktop/NetworkManager/Checkpoint/N
-sudo rm /var/lib/kermo/network/pending.json
+sudo rm /var/lib/tetra/network/pending.json
 ```
 
 ### "no NetworkManager checkpoint" in the journal
 
-Kermo couldn't create a checkpoint. either NetworkManager's D-Bus API is
+Tetra couldn't create a checkpoint. either NetworkManager's D-Bus API is
 unreachable (`busctl` missing, D-Bus down) or too old, or another checkpoint
 (Cockpit's, or a stale one) already covers the device, which NetworkManager
-refuses. Kermo then rolls back by itself, and a Kermo restart inside the
-window delays that until Kermo is back. list checkpoints like above. one left
+refuses. Tetra then rolls back by itself, and a Tetra restart inside the
+window delays that until Tetra is back. list checkpoints like above. one left
 by another tool rolls back or expires on its own
 
 ## web shell
 
 ### `shell.open` fails with `internal`, or the terminal closes right away
 
-the `kermo.service` journal has the reason (`failed to start a web shell`)
+the `tetra.service` journal has the reason (`failed to start a web shell`)
 and the shell's own unit has the rest:
 
 ```sh
-journalctl -u kermo.service -g "web shell"
-journalctl -t systemd -g kermo-shell     # or: journalctl -u 'kermo-shell-*'
+journalctl -u tetra.service -g "web shell"
+journalctl -t systemd -g tetra-shell     # or: journalctl -u 'tetra-shell-*'
 ```
 
-- `/etc/pam.d/kermo-shell` is missing: PAM falls back to `/etc/pam.d/other`,
+- `/etc/pam.d/tetra-shell` is missing: PAM falls back to `/etc/pam.d/other`,
   which denies, and the unit fails with "PAM failed". install
-  `pam/kermo-shell` there, or point `agent-serve --shell-pam-service`
-  (`KERMO_SHELL_PAM_SERVICE`) at another service like `login`
+  `pam/tetra-shell` there, or point `agent-serve --shell-pam-service`
+  (`TETRA_SHELL_PAM_SERVICE`) at another service like `login`
 - `/run/nologin` exists (during boot or shutdown): `pam_nologin` refuses
   everyone but root, and web shells are never root's
 - the account's login shell isn't an absolute path, or the account can't log
-  in anymore (locked, expired): Kermo refuses before starting anything
+  in anymore (locked, expired): Tetra refuses before starting anything
 
-running shells show up as `kermo-shell-<uid>-<random>.service`
-(`systemctl list-units 'kermo-shell-*'`) and as logind sessions
-(`loginctl`). `systemctl stop` on the unit ends one. Kermo stops a shell's
-unit whenever the shell ends, and on startup stops any `kermo-shell-*` units
+running shells show up as `tetra-shell-<uid>-<random>.service`
+(`systemctl list-units 'tetra-shell-*'`) and as logind sessions
+(`loginctl`). `systemctl stop` on the unit ends one. Tetra stops a shell's
+unit whenever the shell ends, and on startup stops any `tetra-shell-*` units
 a previous run left behind (journal: `stopping … leftover web shell unit(s)`)
 
 ## logging and debugging
 
-### where Kermo logs
+### where Tetra logs
 
-Kermo writes to stderr, which systemd sends to the journal:
+Tetra writes to stderr, which systemd sends to the journal:
 
 ```sh
-journalctl -u kermo.service
+journalctl -u tetra.service
 ```
 
 there's no log level to raise, `RUST_LOG` isn't read. module actions, access
 changes and grant changes are also in the action log (`admin.actions`, or
-`/var/lib/kermo/audit/actions.jsonl`)
+`/var/lib/tetra/audit/actions.jsonl`)
 
 ### dry-run before applying mutations
 

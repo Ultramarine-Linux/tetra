@@ -1,4 +1,4 @@
-pub use kermo_recipe::*;
+pub use tetra_recipe::*;
 
 use crate::agent::tree::write_under;
 use crate::prelude::*;

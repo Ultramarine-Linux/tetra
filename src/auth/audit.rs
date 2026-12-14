@@ -10,7 +10,7 @@ use crate::prelude::*;
 
 use super::{sessions::ClientKind, store};
 
-pub const DEFAULT_DIR: &str = "/var/lib/kermo/audit";
+pub const DEFAULT_DIR: &str = "/var/lib/tetra/audit";
 const FILE: &str = "actions.jsonl";
 const ROTATED: &str = "actions.jsonl.1";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -24,7 +24,7 @@ pub enum Origin {
 }
 
 // never log payloads, they can have secrets in them. `detail` is built by
-// Kermo, never from client text
+// Tetra, never from client text
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub at: i64,

@@ -13,10 +13,6 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use kermo::{
-    agent::{config::RuntimeConfig, remote},
-    enrollment::{self, store::Enrollment},
-};
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
     ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData,
@@ -29,6 +25,10 @@ use rustls::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tetra::{
+    agent::{config::RuntimeConfig, remote},
+    enrollment::{self, store::Enrollment},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UnixStream},
@@ -224,7 +224,7 @@ impl DeviceState {
         json!({
             "device_code": "device-code",
             "user_code": "ABCD-EFGH",
-            "verification_uri": "/kermo/device",
+            "verification_uri": "/tetra/device",
             "expires_in": 60,
             "interval": 1
         })
@@ -319,8 +319,8 @@ async fn serve_http(mut stream: TcpStream, state: Arc<DeviceState>) {
 
     state.requests.fetch_add(1, Ordering::SeqCst);
     let body = match head.split_whitespace().take(2).collect::<Vec<_>>()[..] {
-        ["POST", "/api/kermo/device"] => state.create(&request),
-        ["PUT", "/api/kermo/device"] => {
+        ["POST", "/api/tetra/device"] => state.create(&request),
+        ["PUT", "/api/tetra/device"] => {
             assert_eq!(request["device_code"], "device-code");
             state.approve()
         }
@@ -367,7 +367,7 @@ async fn serve_wss(
     };
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("wss://{}/kermo/agent", listener.local_addr().unwrap());
+    let url = format!("wss://{}/tetra/agent", listener.local_addr().unwrap());
     let (sender, events) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         loop {
@@ -456,8 +456,8 @@ impl Host {
     fn new(remote_enabled: Option<bool>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let host = Self {
-            config: root.path().join("kermo.json"),
-            enrollment_dir: root.path().join("var/lib/kermo/remote"),
+            config: root.path().join("tetra.json"),
+            enrollment_dir: root.path().join("var/lib/tetra/remote"),
             root,
         };
         if let Some(enabled) = remote_enabled {
@@ -515,7 +515,7 @@ impl Host {
         files
     }
 
-    // run `agent-serve` the way systemd starts it from `kermo.socket`: the listener is
+    // run `agent-serve` the way systemd starts it from `tetra.socket`: the listener is
     // passed as fd 3 with `LISTEN_PID` and `LISTEN_FDS`
     fn agent_serve(&self, listener: &std::os::unix::net::UnixListener) -> Agent {
         let fd = listener.as_raw_fd();
@@ -525,7 +525,7 @@ impl Host {
             // `exec` keeps the shell's pid, which is the pid LISTEN_PID names
             .arg(r#"LISTEN_PID=$$; export LISTEN_PID; exec "$@""#)
             .arg("sh")
-            .arg(env!("CARGO_BIN_EXE_kermo"))
+            .arg(env!("CARGO_BIN_EXE_tetra"))
             .arg("agent-serve")
             .arg("--config")
             .arg(&self.config)
@@ -562,13 +562,13 @@ impl Host {
 
     fn agent_connect(&self) -> Agent {
         Agent(
-            Command::new(env!("CARGO_BIN_EXE_kermo"))
+            Command::new(env!("CARGO_BIN_EXE_tetra"))
                 .arg("agent-connect")
                 .arg("--runtime-config")
                 .arg(&self.config)
                 .arg("--enrollment-dir")
                 .arg(&self.enrollment_dir)
-                .env_remove("KERMO_HOST_ID")
+                .env_remove("TETRA_HOST_ID")
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -886,7 +886,7 @@ async fn agent_serve_stays_connected_with_no_local_clients() {
     let host = Host::new(Some(true));
     host.enroll(&controller).await.unwrap();
 
-    let socket_path = host.root.path().join("kermo.sock");
+    let socket_path = host.root.path().join("tetra.sock");
     let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
     let agent = host.agent_serve(&listener);
 

@@ -13,7 +13,7 @@ a recipe has these top-level sections:
 
 | Section | Purpose |
 |---------|---------|
-| `recipe_id`, `name`, `description`, `category`, `icon`, `homepage`, `documentation`, `version` | metadata the dashboard/catalog shows. `homepage` (the project's site) and `documentation` (its docs) are optional and have to be `https://` URLs, Kermo rejects anything else |
+| `recipe_id`, `name`, `description`, `category`, `icon`, `homepage`, `documentation`, `version` | metadata the dashboard/catalog shows. `homepage` (the project's site) and `documentation` (its docs) are optional and have to be `https://` URLs, Tetra rejects anything else |
 | `requires` | host capabilities the recipe expects (like `podman`, `quadlets`). metadata for the dashboard/catalog, the renderer doesn't check that they're installed |
 | `parameters` | user-facing inputs that become template variables |
 | `resources` | files to render (Quadlet units and companion files) |
@@ -125,7 +125,7 @@ when a recipe renders, each parameter resolves in this order:
 
 ## resources
 
-resources are the files Kermo produces from a recipe. each one declares a
+resources are the files Tetra produces from a recipe. each one declares a
 `type`, output `filename`, source `template`, and optionally `condition` and
 `depends_on`.
 
@@ -165,7 +165,7 @@ resources:
 ## templates
 
 resources come from rendering [Tera](https://keats.github.io/tera/docs/)
-templates. Kermo renders in two passes, each with its own context:
+templates. Tetra renders in two passes, each with its own context:
 
 1. **base context**, used to render `filename`:
    - `recipe_id`
@@ -248,7 +248,7 @@ host_port: 8081
 
 ### validation errors
 
-Kermo validates recipes before rendering. common ones:
+Tetra validates recipes before rendering. common ones:
 
 - missing or empty `recipe_id`, `name`, or `version`
 - duplicate parameter `key` values
@@ -268,7 +268,7 @@ agent `recipes.render_inline` and `recipes.context_inline` actions (and
   doesn't use it)
 - `values`: the parameter value map
 
-so a remote catalog can publish new recipes without a Kermo update, as long
+so a remote catalog can publish new recipes without a Tetra update, as long
 as the agent understands the recipe schema.
 
 ## install-time source verification and image pinning
@@ -282,13 +282,13 @@ official/community opting out is an error. verification happens before any
 output/install writes, even in dry runs. the CLI `render` command runs the
 same pipeline as `recipes.render`, as a custom recipe with unpinned images
 refused. context-only actions don't enforce this install policy.
-Kermo never fetches catalogs, recipe URLs, or registry metadata.
+Tetra never fetches catalogs, recipe URLs, or registry metadata.
 
 ### canonical bundle digest (v1)
 
 SHA-256 covers this byte stream:
 
-1. ASCII `kermo-recipe-bundle-v1` followed by one NUL byte
+1. ASCII `tetra-recipe-bundle-v1` followed by one NUL byte
 2. recipe byte length (unsigned 64-bit big-endian), then the exact UTF-8 recipe bytes
 3. template count (unsigned 64-bit big-endian)
 4. templates in ascending UTF-8 name byte order: name byte length (u64 BE), exact
@@ -339,7 +339,7 @@ explicit custom-only opt-out. this is an image policy, not a sandbox for
 arbitrary host config in admin-supplied recipes.
 see the [Quadlet documentation](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html).
 
-Kermo doesn't ship recipes. the official and community ones live in
+Tetra doesn't ship recipes. the official and community ones live in
 [Ultramarine-Linux/recipes](https://github.com/Ultramarine-Linux/recipes),
 and its checks require every `Image=` to be pinned as `name@sha256:<digest>`.
 tags stay in for humans, Podman accepts `tag@digest` and pulls the digest.
@@ -365,7 +365,7 @@ newly rendered images.
   bundle root. the official `nginx-site` recipe puts content in `site/` and its
   nginx config in `conf/`, and mounts `Volume={{ bundle_dir }}/site:/usr/share/nginx/html:ro,z`.
   use `,z` (shared `container_file_t`), not `,Z`. the bundle belongs to the
-  apps account so rootless Podman can relabel it, but Kermo rewrites its files
+  apps account so rootless Podman can relabel it, but Tetra rewrites its files
   on every update, and `,Z`'s per-container MCS categories would get relabeled
   recursively on every start without isolating anything (all apps share the
   account, and the content is public anyway)

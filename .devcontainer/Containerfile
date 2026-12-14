@@ -1,6 +1,6 @@
 FROM ghcr.io/ultramarine-linux/ultramarine:44
 
-# Native build tools and host-management CLIs used by Kermo's modules.
+# Native build tools and host-management CLIs used by Tetra's modules.
 RUN dnf do -y --action=install \
     clang-devel \
     cmake \

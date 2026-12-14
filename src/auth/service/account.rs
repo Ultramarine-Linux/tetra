@@ -400,7 +400,7 @@ impl AuthService {
     }
 }
 
-// this works without the store key on purpose, so `kermo auth reset-2fa` also
+// this works without the store key on purpose, so `tetra auth reset-2fa` also
 // recovers from a lost TPM
 pub fn reset_second_factor(
     state_dir: &Path,

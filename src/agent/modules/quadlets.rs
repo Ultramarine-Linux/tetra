@@ -337,7 +337,7 @@ mod tests {
             location(AppScope::System, None)
                 .files_dir(Some("app"))
                 .unwrap(),
-            PathBuf::from("/var/lib/kermo/quadlets/app")
+            PathBuf::from("/var/lib/tetra/quadlets/app")
         );
     }
 
@@ -354,7 +354,7 @@ mod tests {
             location(AppScope::Apps, None)
                 .files_dir(Some("app"))
                 .unwrap(),
-            home.join(".local/share/kermo/quadlets/app")
+            home.join(".local/share/tetra/quadlets/app")
         );
         assert_eq!(
             location(AppScope::Apps, Some("/srv/q")).quadlet_dir(),
@@ -387,7 +387,7 @@ mod tests {
         let home = dir.path().join("apps");
         let (owner, chowned) = crate::agent::apps_account::tests::recording_owner(&home);
         let base = home.join(".config/containers/systemd");
-        let files = home.join(".local/share/kermo/quadlets/site");
+        let files = home.join(".local/share/tetra/quadlets/site");
         let tree = Tree::new(&base, Some(&home), Some(owner));
         tree.create_dir(&base).unwrap();
         tree.create_dir(&files).unwrap();
@@ -403,9 +403,9 @@ mod tests {
         for path in [
             ".config/containers/systemd",
             ".config/containers/systemd/site.container",
-            ".local/share/kermo/quadlets/site",
-            ".local/share/kermo/quadlets/site/nginx",
-            ".local/share/kermo/quadlets/site/nginx/default.conf",
+            ".local/share/tetra/quadlets/site",
+            ".local/share/tetra/quadlets/site/nginx",
+            ".local/share/tetra/quadlets/site/nginx/default.conf",
         ] {
             assert!(
                 chowned.iter().any(|chowned| chowned == path),

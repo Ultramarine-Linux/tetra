@@ -1,10 +1,10 @@
 [Unit]
-Description=Kermo Host Agent local socket
+Description=Tetra Host Agent local socket
 
 [Socket]
-ListenStream=/run/kermo/kermo.sock
+ListenStream=/run/tetra/tetra.sock
 SocketUser=root
-SocketGroup=kermo
+SocketGroup=tetra
 SocketMode=0660
 DirectoryMode=0755
 RemoveOnStop=yes

@@ -62,7 +62,7 @@ fn validate_file_name(name: &str) -> Result<()> {
         !stem.is_empty(),
         "keyfile `{name}` needs a name before the extension"
     );
-    // NetworkManager ignores hidden files and Kermo's own temp
+    // NetworkManager ignores hidden files and Tetra's own temp
     // files are hidden, so never let a payload address one
     ensure!(
         !stem.starts_with('.'),

@@ -23,7 +23,7 @@ pub(super) enum Security {
     Open,
     WpaPersonal,
     WpaEnterprise,
-    // WEP, OWE, WPA3-Enterprise 192-bit and anything else Kermo can't connect to
+    // WEP, OWE, WPA3-Enterprise 192-bit and anything else Tetra can't connect to
     Unknown,
 }
 
@@ -106,7 +106,7 @@ fn classify(security: &str, flags: &[&str]) -> Security {
     if flags.iter().any(|flag| flag.eq_ignore_ascii_case("802.1X")) {
         Security::WpaEnterprise
     } else if flags.contains(&"eap_suite_b_192") {
-        // WPA3-Enterprise 192-bit only. the profile Kermo
+        // WPA3-Enterprise 192-bit only. the profile Tetra
         // writes uses `wpa-eap`, which those networks refuse
         Security::Unknown
     } else if flags.iter().any(|flag| matches!(*flag, "psk" | "sae")) {
@@ -305,7 +305,7 @@ mod tests {
     fn no_roots() -> CertRoots<'static> {
         CertRoots {
             pki: Path::new("/nonexistent"),
-            kermo: Path::new("/nonexistent"),
+            tetra: Path::new("/nonexistent"),
             profile: "wifi-wlan0",
         }
     }
@@ -373,7 +373,7 @@ mod tests {
         let keyfile = render(&request, KeyManagement::WpaPsk, false, "u");
         assert_eq!(
             keyfile,
-            "# Managed by Kermo (network.connect_wifi).\n\
+            "# Managed by Tetra (network.connect_wifi).\n\
              [connection]\nid=wifi-wlan0\nuuid=u\ntype=wifi\ninterface-name=wlan0\nautoconnect=true\n\n\
              [wifi]\nmode=infrastructure\nssid=72;111;109;101;\n\n\
              [wifi-security]\nkey-mgmt=wpa-psk\npsk=correct horse\n\n\

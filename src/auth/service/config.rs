@@ -15,7 +15,7 @@ pub struct AuthConfig {
     pub caddy_root_ca: PathBuf,
     pub systemd_dir: PathBuf,
     pub dashboard_env_file: PathBuf,
-    pub kermo_binary: PathBuf,
+    pub tetra_binary: PathBuf,
     pub dashboard_upstream: String,
     pub public_dir: PathBuf,
     pub session_policy: SessionPolicy,
@@ -26,17 +26,17 @@ impl AuthConfig {
     pub fn system(state_dir: PathBuf) -> Self {
         Self {
             state_dir,
-            run_dir: "/run/kermo".into(),
+            run_dir: "/run/tetra".into(),
             issue_dir: "/run/issue.d".into(),
             caddy_sites_dir: CADDY_SITES_DIR.into(),
-            caddy_env_file: "/etc/caddy/kermo-dns.env".into(),
+            caddy_env_file: "/etc/caddy/tetra-dns.env".into(),
             // `caddy.service` runs as `caddy` with HOME=/var/lib/caddy, so its
             // data dir is ~/.local/share/caddy
             caddy_root_ca: "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
                 .into(),
             systemd_dir: "/etc/systemd/system".into(),
             dashboard_env_file: "/etc/ultramarine-dashboard/env".into(),
-            kermo_binary: "/usr/bin/kermo".into(),
+            tetra_binary: "/usr/bin/tetra".into(),
             dashboard_upstream: crate::auth::access::DEFAULT_DASHBOARD_UPSTREAM.to_owned(),
             public_dir: crate::auth::launcher::DEFAULT_PUBLIC_DIR.into(),
             session_policy: SessionPolicy::default(),

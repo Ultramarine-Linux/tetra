@@ -24,7 +24,7 @@ fn grant(uid: u32, shell: &str) -> ShellGrant {
 fn systemd_run_runs_the_login_shell_as_the_user() {
     let spawner = SystemdRun::new(DEFAULT_PAM_SERVICE.into());
     let grant = grant(1000, "/bin/bash");
-    let unit = unit("kermo-shell-1000-abc.service");
+    let unit = unit("tetra-shell-1000-abc.service");
     let request = ShellRequest {
         grant: &grant,
         unit: &unit,
@@ -34,9 +34,9 @@ fn systemd_run_runs_the_login_shell_as_the_user() {
     for expected in [
         "--pty",
         "--uid=1000",
-        "PAMName=kermo-shell",
+        "PAMName=tetra-shell",
         "WorkingDirectory=-~",
-        "--unit=kermo-shell-1000-abc",
+        "--unit=tetra-shell-1000-abc",
         "--expand-environment=no",
         "--send-sighup",
         "--setenv=TERM=xterm-256color",
@@ -49,7 +49,7 @@ fn systemd_run_runs_the_login_shell_as_the_user() {
 #[test]
 fn systemd_run_refuses_root_and_odd_shells() {
     let spawner = SystemdRun::new(DEFAULT_PAM_SERVICE.into());
-    let unit = unit("kermo-shell-1000-abc.service");
+    let unit = unit("tetra-shell-1000-abc.service");
     for grant in [grant(0, "/bin/bash"), grant(1000, "bash")] {
         let request = ShellRequest {
             grant: &grant,
@@ -151,7 +151,7 @@ async fn programs_start_on_their_own_controlling_terminal() {
 fn process(child: tokio::process::Child, systemctl: &FakeSystemctl) -> SystemdRunProcess {
     SystemdRunProcess {
         child,
-        unit: unit("kermo-shell-1000-abc.service"),
+        unit: unit("tetra-shell-1000-abc.service"),
         systemctl: systemctl.path(),
     }
 }
@@ -169,7 +169,7 @@ async fn terminate_stops_the_unit_after_systemd_run_exited() {
     process.terminate().await;
     assert_eq!(
         systemctl.calls(),
-        ["stop --no-block --no-ask-password -- kermo-shell-1000-abc.service"]
+        ["stop --no-block --no-ask-password -- tetra-shell-1000-abc.service"]
     );
 }
 
@@ -189,18 +189,18 @@ async fn terminate_stops_the_unit_and_hangs_up_a_running_systemd_run() {
     assert!(matches!(process.child.try_wait(), Ok(Some(status)) if status.code().is_none()));
     assert_eq!(
         systemctl.calls(),
-        ["stop --no-block --no-ask-password -- kermo-shell-1000-abc.service"]
+        ["stop --no-block --no-ask-password -- tetra-shell-1000-abc.service"]
     );
 }
 
 #[test]
 fn shell_units_are_read_from_the_listing() {
-    let listing = "kermo-shell-1000-1a2b3c.service loaded active running Kermo web shell of alice\n\
-                       ● kermo-shell-1001-ffff.service loaded failed failed Kermo web shell of bob\n\
-                       * kermo-shell-test-42.service not-found inactive dead kermo-shell-test-42.service\n\
-                       kermo.service loaded active running Kermo\n\
-                       kermo-shell-x;rm.service loaded active running odd\n\
-                       kermo-shell-.service loaded active running odd\n\
+    let listing = "tetra-shell-1000-1a2b3c.service loaded active running Tetra web shell of alice\n\
+                       ● tetra-shell-1001-ffff.service loaded failed failed Tetra web shell of bob\n\
+                       * tetra-shell-test-42.service not-found inactive dead tetra-shell-test-42.service\n\
+                       tetra.service loaded active running Tetra\n\
+                       tetra-shell-x;rm.service loaded active running odd\n\
+                       tetra-shell-.service loaded active running odd\n\
                        \n";
     let services: Vec<String> = shell_units(listing)
         .iter()
@@ -209,18 +209,18 @@ fn shell_units_are_read_from_the_listing() {
     assert_eq!(
         services,
         [
-            "kermo-shell-1000-1a2b3c.service",
-            "kermo-shell-1001-ffff.service",
-            "kermo-shell-test-42.service",
+            "tetra-shell-1000-1a2b3c.service",
+            "tetra-shell-1001-ffff.service",
+            "tetra-shell-test-42.service",
         ]
     );
     assert_eq!(
-        unit("kermo-shell-1000-abc.service").to_string(),
-        "kermo-shell-1000-abc"
+        unit("tetra-shell-1000-abc.service").to_string(),
+        "tetra-shell-1000-abc"
     );
-    assert_eq!(ShellUnit::from_service("kermo-shell-1000-abc.socket"), None);
+    assert_eq!(ShellUnit::from_service("tetra-shell-1000-abc.socket"), None);
     assert_eq!(
-        ShellUnit::from_service("-kermo-shell-1000-abc.service"),
+        ShellUnit::from_service("-tetra-shell-1000-abc.service"),
         None
     );
 }
@@ -228,37 +228,37 @@ fn shell_units_are_read_from_the_listing() {
 #[tokio::test]
 async fn leftover_units_are_listed_and_stopped_but_live_ones_kept() {
     let systemctl = FakeSystemctl::new(
-        "kermo-shell-1000-aa.service loaded active running a\n\
-             ● kermo-shell-1000-bb.service loaded failed failed b\n\
-             kermo-shell-1001-cc.service loaded active running c\n",
+        "tetra-shell-1000-aa.service loaded active running a\n\
+             ● tetra-shell-1000-bb.service loaded failed failed b\n\
+             tetra-shell-1001-cc.service loaded active running c\n",
     );
     stop_leftover_units(&systemctl.path(), |unit| {
-        unit.service() == "kermo-shell-1001-cc.service"
+        unit.service() == "tetra-shell-1001-cc.service"
     })
     .await;
     assert_eq!(
         systemctl.calls(),
         [
             "list-units --all --plain --no-legend --no-pager --full --type=service -- \
-                 kermo-shell-*.service",
-            "stop --no-block --no-ask-password -- kermo-shell-1000-aa.service \
-                 kermo-shell-1000-bb.service",
+                 tetra-shell-*.service",
+            "stop --no-block --no-ask-password -- tetra-shell-1000-aa.service \
+                 tetra-shell-1000-bb.service",
         ]
     );
 
-    let systemctl = FakeSystemctl::new("kermo.service loaded active running Kermo\n");
+    let systemctl = FakeSystemctl::new("tetra.service loaded active running Tetra\n");
     stop_leftover_units(&systemctl.path(), |_| false).await;
     assert_eq!(systemctl.calls().len(), 1);
     stop_leftover_units(Path::new("/nonexistent/systemctl"), |_| false).await;
 }
 
 // needs root and a user to run as:
-// sudo KERMO_TEST_SHELL_USER=alice cargo test -- --ignored real
+// sudo TETRA_TEST_SHELL_USER=alice cargo test -- --ignored real
 #[tokio::test]
-#[ignore = "needs root, systemd and the kermo-shell PAM service"]
+#[ignore = "needs root, systemd and the tetra-shell PAM service"]
 async fn real_systemd_shell_runs_as_the_user() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let name = std::env::var("KERMO_TEST_SHELL_USER").unwrap();
+    let name = std::env::var("TETRA_TEST_SHELL_USER").unwrap();
     let user = nix::unistd::User::from_name(&name).unwrap().unwrap();
     let grant = ShellGrant {
         client: ClientKind::Dashboard,
@@ -267,9 +267,9 @@ async fn real_systemd_shell_runs_as_the_user() {
         username: name,
         shell: user.shell.to_string_lossy().into_owned(),
     };
-    let pam = std::env::var("KERMO_TEST_SHELL_PAM").unwrap_or_else(|_| "login".into());
+    let pam = std::env::var("TETRA_TEST_SHELL_PAM").unwrap_or_else(|_| "login".into());
     let spawner = SystemdRun::new(pam);
-    let unit = unit(&format!("kermo-shell-test-{}.service", std::process::id()));
+    let unit = unit(&format!("tetra-shell-test-{}.service", std::process::id()));
     let mut shell = spawner
         .spawn(&ShellRequest {
             grant: &grant,

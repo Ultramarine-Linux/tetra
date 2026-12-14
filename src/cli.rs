@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use kermo::{
+use tetra::{
     agent::{config, local_socket, peer, shell},
-    auth::{self, access::DEFAULT_DASHBOARD_UPSTREAM, pam as kermo_pam},
+    auth::{self, access::DEFAULT_DASHBOARD_UPSTREAM, pam as tetra_pam},
     enrollment::{self, store::DEFAULT_ENROLLMENT_DIR},
 };
 
@@ -11,7 +11,7 @@ use kermo::{
 #[command(
     author,
     version,
-    about = "Kermo agent and recipe tooling for managing hosts"
+    about = "Tetra agent and recipe tooling for managing hosts"
 )]
 pub(crate) struct Cli {
     #[command(subcommand)]
@@ -20,7 +20,7 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Commands {
-    /// Render a Kermo app recipe into container unit files with Tera templates.
+    /// Render a Tetra app recipe into container unit files with Tera templates.
     Render(RenderCli),
 
     /// Run the host agent daemon, serving local clients over a Unix socket.
@@ -73,12 +73,12 @@ pub(crate) struct SetupCompleteCli {
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct ConsolePaths {
-    /// Kermo state directory.
-    #[arg(long, env = "KERMO_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
+    /// Tetra state directory.
+    #[arg(long, env = "TETRA_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
     pub state_dir: PathBuf,
 
     /// Caddy site directory for the OOBE's and the dashboard's sites.
-    #[arg(long, env = "KERMO_CADDY_SITES_DIR", default_value = auth::service::CADDY_SITES_DIR)]
+    #[arg(long, env = "TETRA_CADDY_SITES_DIR", default_value = auth::service::CADDY_SITES_DIR)]
     pub caddy_sites_dir: PathBuf,
 }
 
@@ -98,15 +98,15 @@ pub(crate) struct ResetSecondFactorCli {
     #[arg(long)]
     pub passkeys: bool,
 
-    /// Kermo state directory.
-    #[arg(long, env = "KERMO_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
+    /// Tetra state directory.
+    #[arg(long, env = "TETRA_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
     pub state_dir: PathBuf,
 }
 
 #[derive(Debug, Parser)]
 pub(crate) struct SetupCodeCli {
-    /// Do not print the code. It is always written to /run/kermo/setup-code
-    /// and the getty banner (run at boot by kermo-setup-code.service).
+    /// Do not print the code. It is always written to /run/tetra/setup-code
+    /// and the getty banner (run at boot by tetra-setup-code.service).
     #[arg(long)]
     pub publish: bool,
 
@@ -120,7 +120,7 @@ pub(crate) struct SetupCodeCli {
 
 #[derive(Debug, Parser)]
 pub(crate) struct RenderCli {
-    /// Kermo recipe YAML.
+    /// Tetra recipe YAML.
     pub recipe: PathBuf,
 
     /// User values YAML for recipe parameters.
@@ -152,50 +152,50 @@ pub(crate) struct AgentServeCli {
     pub daemon: DaemonArgs,
 
     /// Unix socket to bind when not started by systemd socket activation.
-    #[arg(long, env = "KERMO_SOCKET", default_value = local_socket::DEFAULT_SOCKET_PATH)]
+    #[arg(long, env = "TETRA_SOCKET", default_value = local_socket::DEFAULT_SOCKET_PATH)]
     pub socket: PathBuf,
 
     /// Account whose UID identifies the dashboard on the local socket.
-    #[arg(long, env = "KERMO_DASHBOARD_USER", default_value = peer::DEFAULT_DASHBOARD_USER)]
+    #[arg(long, env = "TETRA_DASHBOARD_USER", default_value = peer::DEFAULT_DASHBOARD_USER)]
     pub dashboard_user: String,
 
     /// Account whose UID identifies the server OOBE on the local socket.
-    #[arg(long, env = "KERMO_OOBE_USER", default_value = peer::DEFAULT_OOBE_USER)]
+    #[arg(long, env = "TETRA_OOBE_USER", default_value = peer::DEFAULT_OOBE_USER)]
     pub oobe_user: String,
 }
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct DaemonArgs {
     /// Runtime config (`remote.enabled`, ...). Re-read on SIGHUP.
-    #[arg(long, env = "KERMO_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
+    #[arg(long, env = "TETRA_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
     pub config: PathBuf,
 
-    /// Mutable identity directory. Defaults to /var/lib/kermo/identity.
-    #[arg(long, default_value = "/var/lib/kermo/identity")]
+    /// Mutable identity directory. Defaults to /var/lib/tetra/identity.
+    #[arg(long, default_value = "/var/lib/tetra/identity")]
     pub identity_dir: PathBuf,
 
     /// Root-only state directory for credentials, grants and sessions.
-    #[arg(long, env = "KERMO_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
+    #[arg(long, env = "TETRA_STATE_DIR", default_value = auth::service::DEFAULT_STATE_DIR)]
     pub state_dir: PathBuf,
 
     /// PAM service used to verify dashboard passwords.
-    #[arg(long, default_value = kermo_pam::DEFAULT_SERVICE)]
+    #[arg(long, default_value = tetra_pam::DEFAULT_SERVICE)]
     pub pam_service: String,
 
     /// PAM service the web shell's sessions run (account and session
     /// stacks), as the transient unit's `PAMName=`.
-    #[arg(long, env = "KERMO_SHELL_PAM_SERVICE", default_value = shell::pty::DEFAULT_PAM_SERVICE)]
+    #[arg(long, env = "TETRA_SHELL_PAM_SERVICE", default_value = shell::pty::DEFAULT_PAM_SERVICE)]
     pub shell_pam_service: String,
 
     /// Caddy site directory where `access.set` writes the dashboard site
     /// (terra-caddy's Caddyfile imports `Caddyfile.d/*.caddyfile`).
-    #[arg(long, env = "KERMO_CADDY_SITES_DIR", default_value = auth::service::CADDY_SITES_DIR)]
+    #[arg(long, env = "TETRA_CADDY_SITES_DIR", default_value = auth::service::CADDY_SITES_DIR)]
     pub caddy_sites_dir: PathBuf,
 
     /// Where the dashboard container listens, used for the dashboard's Caddy
     /// site when `access.set` does not name one. Must match the dashboard
     /// Quadlet's published port.
-    #[arg(long, env = "KERMO_DASHBOARD_UPSTREAM", default_value = DEFAULT_DASHBOARD_UPSTREAM)]
+    #[arg(long, env = "TETRA_DASHBOARD_UPSTREAM", default_value = DEFAULT_DASHBOARD_UPSTREAM)]
     pub dashboard_upstream: String,
 
     /// Directory of the launcher's public page, which the dashboard's Caddy
@@ -203,8 +203,8 @@ pub(crate) struct DaemonArgs {
     #[arg(long, default_value = auth::launcher::DEFAULT_PUBLIC_DIR)]
     pub public_dir: PathBuf,
 
-    /// Remote-control enrollment written by `kermo enroll`.
-    #[arg(long, env = "KERMO_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
+    /// Remote-control enrollment written by `tetra enroll`.
+    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
     pub enrollment_dir: PathBuf,
 }
 
@@ -215,7 +215,7 @@ pub(crate) struct AgentWsServeCli {
     pub daemon: DaemonArgs,
 
     /// Loopback address to listen on. Non-loopback addresses are refused.
-    #[arg(long, default_value = kermo::agent::dev_listener::DEFAULT_LISTEN)]
+    #[arg(long, default_value = tetra::agent::dev_listener::DEFAULT_LISTEN)]
     pub listen: std::net::SocketAddr,
 
     /// The client every connection is treated as. Development only: any
@@ -233,11 +233,11 @@ pub(crate) enum DevClient {
 
 #[derive(Debug, Parser)]
 pub(crate) struct UnenrollCli {
-    /// Directory written by `kermo enroll`.
-    #[arg(long, env = "KERMO_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
+    /// Directory written by `tetra enroll`.
+    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
     pub enrollment_dir: PathBuf,
 
-    /// Do not reload kermo.service after removing the enrollment.
+    /// Do not reload tetra.service after removing the enrollment.
     #[arg(long)]
     pub skip_service: bool,
 }
@@ -250,11 +250,11 @@ pub(crate) struct AgentConnectCli {
     pub config: Option<PathBuf>,
 
     /// Stable control-plane host id for this agent. Defaults to the enrollment.
-    #[arg(long, env = "KERMO_HOST_ID")]
+    #[arg(long, env = "TETRA_HOST_ID")]
     pub host_id: Option<String>,
 
-    /// Remote-control enrollment written by `kermo enroll`.
-    #[arg(long, env = "KERMO_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
+    /// Remote-control enrollment written by `tetra enroll`.
+    #[arg(long, env = "TETRA_ENROLLMENT_DIR", default_value = DEFAULT_ENROLLMENT_DIR)]
     pub enrollment_dir: PathBuf,
 
     /// Reconnect with exponential backoff when the control-plane session closes.
@@ -262,6 +262,6 @@ pub(crate) struct AgentConnectCli {
     pub reconnect: bool,
 
     /// Runtime config whose `remote.enabled` gates this connection. Re-read on SIGHUP.
-    #[arg(long, env = "KERMO_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
+    #[arg(long, env = "TETRA_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
     pub runtime_config: PathBuf,
 }

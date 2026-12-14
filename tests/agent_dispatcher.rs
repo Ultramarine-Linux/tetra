@@ -1,7 +1,7 @@
-use kermo::agent::{AgentCommand, Dispatcher, queue::DispatchQueue};
 use serde_json::{Value, json};
+use tetra::agent::{AgentCommand, Dispatcher, queue::DispatchQueue};
 
-fn dispatch(module: &str, action: &str, payload: Value) -> kermo::agent::AgentResponse {
+fn dispatch(module: &str, action: &str, payload: Value) -> tetra::agent::AgentResponse {
     Dispatcher::full().dispatch(AgentCommand {
         id: format!("{module}-{action}"),
         module: module.into(),
@@ -447,12 +447,12 @@ fn selinux_mutations_support_dry_run() {
     let restore = dispatch(
         "selinux",
         "restore_context",
-        json!({ "path": "/srv/kermo", "recursive": true, "dry_run": true }),
+        json!({ "path": "/srv/tetra", "recursive": true, "dry_run": true }),
     );
     assert!(restore.ok, "{restore:?}");
     assert_eq!(
         restore.payload.unwrap()["command"],
-        "restorecon -R -v /srv/kermo"
+        "restorecon -R -v /srv/tetra"
     );
 }
 

@@ -14,7 +14,7 @@ We post these updates on our [Twitter](https://twitter.com/TeamFyraLabs), [Fedi]
 
 ## Reporting a Vulnerability
 
-If you find a vulnerability in Kermo, report it through [GitHub's security advisory system](https://github.com/Ultramarine-Linux/kermo/security/advisories).
+If you find a vulnerability in Tetra, report it through [GitHub's security advisory system](https://github.com/Ultramarine-Linux/tetra/security/advisories).
 We'll respond as soon as we can, within 24 hours at most. Please don't publicize the vulnerability until we've published the security advisory, so end users aren't put at risk.
 
 ## Contact Us

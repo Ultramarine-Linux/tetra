@@ -2,15 +2,15 @@ mod common;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use common::{Dashboard, fails, host, login, ok};
-use kermo::auth::{AuthService, accounts::ShadowState, api::ErrorCode};
 use serde_json::{Value, json};
+use tetra::auth::{AuthService, accounts::ShadowState, api::ErrorCode};
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
 use webauthn_rs::prelude::{Url, Uuid};
 
 const ORIGIN: &str = "https://server.example.com";
 
 fn authenticator() -> SoftPasskey {
-    // `true`: report user verification, which Kermo requires
+    // `true`: report user verification, which Tetra requires
     SoftPasskey::new(true)
 }
 
@@ -94,7 +94,7 @@ async fn passkey_login(
 // handle, so the test plays the browser: it points the authenticator at the user's stored
 // credential and adds the handle (which the assertion signature does not cover).
 async fn discoverable_login(
-    host: &kermo::auth::testing::TestHost,
+    host: &tetra::auth::testing::TestHost,
     token: &str,
     uid: u32,
     authenticator: &mut SoftPasskey,
@@ -201,7 +201,7 @@ async fn passkeys_are_unavailable_without_a_domain() {
 #[cfg(feature = "reverse-proxy")]
 #[tokio::test]
 async fn access_set_writes_the_dashboard_site_and_needs_an_admin() {
-    use kermo::agent::modules::reverse_proxy::DASHBOARD_SITE_FILE;
+    use tetra::agent::modules::reverse_proxy::DASHBOARD_SITE_FILE;
     let host = host();
     let alice = login(&host.service, "alice").await;
     let admin = login(&host.service, "admin").await;
@@ -230,7 +230,7 @@ async fn access_set_writes_the_dashboard_site_and_needs_an_admin() {
     let contents = std::fs::read_to_string(&site).unwrap();
     assert!(contents.contains("server.example.com {"), "{contents}");
     assert!(contents.contains("reverse_proxy 127.0.0.1:3972"));
-    // the launcher's public page is routed even while it is disabled. Kermo only writes
+    // the launcher's public page is routed even while it is disabled. Tetra only writes
     // the file once an administrator turns it on
     assert!(contents.contains("handle_path /public/*"), "{contents}");
 
@@ -456,7 +456,7 @@ async fn one_address_cannot_block_passkey_logins_for_others() {
     register(&host.service, &alice, &mut key, ORIGIN)
         .await
         .unwrap();
-    for _ in 0..kermo::auth::pending::MAX_PENDING {
+    for _ in 0..tetra::auth::pending::MAX_PENDING {
         ok(
             &host.service,
             Dashboard,

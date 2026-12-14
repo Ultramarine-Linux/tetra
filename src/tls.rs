@@ -47,7 +47,7 @@ mod tests {
     ) -> Result<NamedGroup> {
         let key = rcgen::KeyPair::generate()?;
         let cert =
-            rcgen::CertificateParams::new(vec!["kermo.test".to_owned()])?.self_signed(&key)?;
+            rcgen::CertificateParams::new(vec!["tetra.test".to_owned()])?.self_signed(&key)?;
         let server_provider = CryptoProvider {
             kx_groups: server_kx,
             ..aws_lc_rs::default_provider()
@@ -66,7 +66,7 @@ mod tests {
             .with_no_client_auth();
 
         let mut client =
-            ClientConnection::new(Arc::new(client), ServerName::try_from("kermo.test")?)?;
+            ClientConnection::new(Arc::new(client), ServerName::try_from("tetra.test")?)?;
         let mut server = ServerConnection::new(Arc::new(server))?;
         while client.is_handshaking() || server.is_handshaking() {
             let mut buffer = Vec::new();

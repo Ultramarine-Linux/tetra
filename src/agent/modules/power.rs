@@ -32,8 +32,8 @@ actions!(Action [payload user action] => {
 // transient unit name is taken
 fn schedule(verb: &str, dry_run: bool) -> Result<Value> {
     let on_active = format!("--on-active={DELAY_SECONDS}");
-    let unit = format!("--unit=kermo-power-{verb}");
-    let description = format!("--description=Kermo {verb} requested through power.{verb}");
+    let unit = format!("--unit=tetra-power-{verb}");
+    let description = format!("--description=Tetra {verb} requested through power.{verb}");
     let result = HostCommand::new("systemd-run")
         .args([
             on_active.as_str(),
@@ -72,8 +72,8 @@ mod tests {
             assert_eq!(
                 response["command"]["command"],
                 format!(
-                    "systemd-run --on-active={DELAY_SECONDS} --unit=kermo-power-{verb} \
-                     --description=Kermo {verb} requested through power.{verb} --collect \
+                    "systemd-run --on-active={DELAY_SECONDS} --unit=tetra-power-{verb} \
+                     --description=Tetra {verb} requested through power.{verb} --collect \
                      systemctl {verb}"
                 )
             );

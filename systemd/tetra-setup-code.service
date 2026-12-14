@@ -1,7 +1,7 @@
 [Unit]
 Description=Show the Ultramarine Server setup code on the console
-Documentation=https://github.com/Ultramarine-Linux/kermo/blob/main/docs/auth-protocol.md
-ConditionPathExists=!/var/lib/kermo/setup-complete
+Documentation=https://github.com/Ultramarine-Linux/tetra/blob/main/docs/auth-protocol.md
+ConditionPathExists=!/var/lib/tetra/setup-complete
 # the store key might be sealed to the TPM
 After=tpm2.target
 # the login prompts read /run/issue.d and Caddy loads the OOBE site we write
@@ -13,10 +13,10 @@ Type=oneshot
 RemainAfterExit=yes
 # republishes the same code every boot until setup completes, then
 # setup.complete disables this unit.
-# if a drop-in moves Kermo's dirs for kermo.service (KERMO_STATE_DIR,
-# KERMO_CADDY_SITES_DIR) it HAS to set them here too
-ExecStart=/usr/bin/kermo setup code --publish
-StateDirectory=kermo
+# if a drop-in moves Tetra's dirs for tetra.service (TETRA_STATE_DIR,
+# TETRA_CADDY_SITES_DIR) it HAS to set them here too
+ExecStart=/usr/bin/tetra setup code --publish
+StateDirectory=tetra
 StateDirectoryMode=0700
 
 [Install]
