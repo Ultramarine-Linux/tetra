@@ -118,6 +118,9 @@ the endpoint at `control_plane_url` has to:
    host record, and refuse revoked or unknown certificates
 3. check that the `host_id` in the first `hello` frame matches the host the
    certificate maps to, and close the connection if it doesn't
+4. speak TLS 1.3 with a hybrid post-quantum key exchange (`X25519MLKEM768`
+   or `SecP256r1MLKEM768`). Kermo offers nothing else, so a classical-only
+   endpoint fails the handshake. this applies to the HTTPS enrollment API too
 
 the frame protocol after the handshake is in
 [agent-protocol.md](agent-protocol.md). hosts that renew certificates send

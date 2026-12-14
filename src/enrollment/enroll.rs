@@ -75,12 +75,10 @@ fn resolve_inputs(options: &mut Options) -> Result<Inputs> {
 }
 
 fn http_client(insecure: bool) -> Result<Client> {
-    // reqwest uses the process-wide provider. `main` installs it but library callers
-    // might not have.
-    rustls::crypto::aws_lc_rs::default_provider()
-        .install_default()
-        .ok();
+    // `main` installs the provider but library callers might not have
+    crate::tls::install_default_provider();
     Client::builder()
+        .tls_version_min(reqwest::tls::Version::TLS_1_3)
         .danger_accept_invalid_certs(insecure)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
@@ -276,15 +274,10 @@ pub(super) fn check_client_certificate(pem: &str, key_pair: &KeyPair) -> Result<
     );
 
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der()));
-    // explicit provider bc library callers might not have installed a default
-    rustls::ClientConfig::builder_with_provider(
-        rustls::crypto::aws_lc_rs::default_provider().into(),
-    )
-    .with_safe_default_protocol_versions()
-    .context("failed to configure TLS")?
-    .with_root_certificates(rustls::RootCertStore::empty())
-    .with_client_auth_cert(chain, key)
-    .context("client certificate and key cannot be used for mTLS")?;
+    crate::tls::client_config_builder()?
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_client_auth_cert(chain, key)
+        .context("client certificate and key cannot be used for mTLS")?;
     Ok(())
 }
 

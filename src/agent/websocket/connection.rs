@@ -284,7 +284,7 @@ fn tls_connector(endpoint: &MtlsEndpoint) -> Result<Connector> {
         .context("failed to parse client certificate")?;
     let key = PrivateKeyDer::from_pem_file(&endpoint.key)
         .with_context(|| format!("failed to read client key `{}`", endpoint.key.display()))?;
-    let client = rustls::ClientConfig::builder()
+    let client = crate::tls::client_config_builder()?
         .with_root_certificates(roots)
         .with_client_auth_cert(certificates, key)
         .context("invalid client certificate/private-key pair")?;

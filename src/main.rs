@@ -63,8 +63,7 @@ enum Listener {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    // reqwest is built without its own crypto provider and uses this one
-    rustls::crypto::aws_lc_rs::default_provider()
+    kermo::tls::provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("a rustls crypto provider was already installed"))?;
 
